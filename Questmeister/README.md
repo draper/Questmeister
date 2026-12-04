@@ -1,0 +1,110 @@
+# Questmeister
+
+Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 16001), shown in game as **Questmeister**. Split out of Grokbot Connect 0.6.10 on Dec 4 2026: the Zone Feed ranking (XP per minute, travel distance and zone proximity, route clustering with quest density, trip value), the Three Lanes panel (Pick Up, Questing, Turn In), the turn-in strip, navigation, the world map and minimap buttons, and the new route picker. Grokbot Connect keeps only telemetry.
+
+Standalone addon, not a Questie plugin. Questie is read-only. Shortest Path Forever (SPF) does all routing (`API.NavigateRoute`) and is optional. No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
+
+## Version 0.1.0 (Dec 4 2026): first build after the split, with the route picker
+
+Not tested in game yet. Built and checked on the box only (syntax, TOC files, cross-addon globals, stubbed load test).
+
+- Everything that moved behaves as it did in Grokbot Connect 0.6.10, except the renames below and the route picker, which is on by default.
+- Route picker (Ed's picker model): see "Route picker" below.
+
+## Install
+
+Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\Questmeister`. The key-assignment XML is new, so a full client restart is needed the first time (`/reload` is not enough). Grokbot Connect is optional; install 0.7.0-dev of it at the same time so the quest commands are not doubled (0.6.10 still contains the old optimizer).
+
+## Files (load order, from `Questmeister.toc`)
+
+| File | What |
+| --- | --- |
+| `Core.lua` | Version, `QUESTMEISTER_DB`, defaults, shared helpers, key-assignment labels, read-only Grokbot Connect view, one-time settings copy |
+| `Routing.lua` | SPF bridge: `Questmeister.RouteTo` |
+| `SeenData.lua` | ForeverDB 0.80.0 player-seen quest spots (data) |
+| `TurnIns.lua` | Turn-in and objective stop lookups |
+| `PickList.lua` | Lakeshire pick list (`/questmeister picks`) and elite/gear helpers |
+| `QuestLog.lua` | Zone grouping helpers for the live quest log |
+| `ZoneFeed.lua` | Questie adapter (`QuestieFeedAdapter`, the only Questie reader), ranking, trip value, explain |
+| `Panel.lua` | 0.5.0 single quest list, `Questmeister.ShowQuestLog`, repaint on quest events |
+| `QuestTimes.lua` | Learned quest times (feed XP per minute) |
+| `Lanes.lua` | Three Lanes panel |
+| `Navigation.lua` | Merged trip, turn-in strip, auto turn-in |
+| `Buttons.lua` | Options column, minimap button, world map button, navigation events |
+| `Picker.lua` | Route picker (new) |
+| `Slash.lua` | Options page, `/questmeister`, start-up and settings copy |
+| `B*.xml` (key-assignment file) | Key-assignment entry, category tab "Questmeister" (auto-loaded, not in the TOC) |
+| `qm-icon-64.tga` | Singularity Bang (byte copy of `gbc-icon-64.tga`) on the minimap and world map buttons |
+
+Each moved file starts with a comment naming its 0.6.10 line range. Files share locals through the addon's private namespace table (`local _, QM = ...`); the import line at the top and the export lines at the bottom are split plumbing, not an API.
+
+## Saved data
+
+`QUESTMEISTER_DB` (file `SavedVariables\Questmeister.lua`): `settings`, `questPickList` (custom pick list, if any), `questTimes` (learned quest times), `migratedFromGrokbotConnect`. Trips, picker state and the Zone Feed cache are session-only.
+
+On the first load where Grokbot Connect's `EDDRAPER_DB` is present, Questmeister copies these settings once: `shortestPathIntegration`, `includeDungeonQuests`, `showEliteQuests`, all `nav*` settings, `minimapHide`, `minimapAngle`, `minimapLDB`, `zoneFeedGoal`, `zoneFeedGoalFaction`, plus `questPickList` and `questTimes`. It copies (deep copy) and never deletes or edits `EDDRAPER_DB`. `zoneFeed` is not copied: the Zone Feed is the mandatory baseline and starts on for every install. `/questmeister status` shows whether the copy ran.
+
+## Commands
+
+`/questmeister` with: `quests` (also `quest`, `log`, `questlog`, `lanes`), `quests old`, `quests print`, `quests elites [on|off]`, `quest N`, `picks` / `list`, `feed`, `feed N`, `feed why <questID>`, `feed status`, `feed on|off`, `goal xp`, `goal rep <faction>`, `picker`, `picker on|off`, `picker routes N` (1 to 5), `picker clear`, `trip`, `trip clear`, `trip reroute`, `trip show`, `strip`, `times`, `options`, `minimap [on|off]`, `status`, `verbose [off]`. These are the 0.6.10 `/grokbotconnect` quest words, unchanged apart from the command name.
+
+No short alias yet: `/qm` and similar were not checked against other addons, so none is registered (open decision).
+
+## Macros
+
+Same rule as Grokbot Connect: the addon name goes only in the macro name, never in the macro text. The text calls the real command.
+
+| Macro name | Macro text |
+| --- | --- |
+| `QM Quests` | `/questmeister quests` |
+| `QM Picker` | `/questmeister picker` |
+| `QM Trip` | `/questmeister trip` |
+
+Questmeister does not create macros. An old `GBC Quests` macro (text `/grokbotconnect quests`) keeps working with Grokbot Connect 0.7.0-dev because it forwards quest words to Questmeister; rename it to `QM Quests` with `/questmeister quests`.
+
+## Key assignment
+
+The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS` ("Toggle Quests (Three Lanes)") in its own "Questmeister" category, same pattern as Grokbot Connect 0.6.10, calling `Questmeister.ShowQuestLog()`. No key is pre-set. Grokbot Connect 0.7.0-dev has no key-assignment file any more; a key assigned to the old Grokbot Connect entry does not carry over.
+
+## Route picker
+
+Ed's picker model (Dec 4 2026). With the picker on (default), a left click on a quest in Pick Up, Questing or Turn In:
+
+1. Builds the candidate routes, up to `pickerRoutes` (default 3; 1 to 5 on the options page or `/questmeister picker routes N`).
+2. Opens the world map on the first candidate's map (out of combat only) and draws every candidate at once: a colored line from you to each destination, and a numbered marker on it. A small chooser lists them with a label, a straight-line time estimate and a compass direction.
+3. Does nothing else. No candidate is preselected and nothing is sent to SPF.
+4. When you click a marker or a chooser row, only that route is kept on the map and only that route goes to SPF (`Questmeister.RouteTo`; one stop, or two for "on the way to turn-in"). If the SPF integration is off or SPF is missing, the chooser says so and the line stays on the map.
+
+Where candidates come from, labelled honestly:
+
+- Questing: the first unfinished objective's spawn points from Questie (read-only), grouped into clusters (points within 120 yards of a cluster's first point). Labels: `nearest cluster`, `densest cluster (N spawns)`, `on the way to turn-in` (the cluster that makes you-to-cluster-to-finisher shortest, sent as two stops), `next nearest cluster`. When the nearest is also the densest the label says so.
+- Pick Up and Turn In: every known spawn of the giver or finisher, grouped the same way: `nearest giver spot`, `next nearest giver spot` (turn-in spot for Turn In). One known spot gives one candidate, labelled `only known giver spot`.
+- Every destination is a real spawn point (the cluster member closest to the cluster's middle), never an invented coordinate.
+- The lines are straight-line previews. SPF's public API plans one path per request; Questmeister does not ask it for alternatives and copies none of its code. After a pick, SPF plans the actual walk.
+- The minimap is not drawn on; the chooser shows a compass direction instead.
+- With the picker off (`/questmeister picker off`), clicks build the 0.6.10 merged trip again. With it on, accepting a quest never auto-routes (`navAutoAfterAccept` is ignored).
+- Explicit route commands still route straight away: `feed N`, `quest N`, the turn-in strip's Best set button.
+
+## Interfaces
+
+Neither addon needs the other.
+
+- **Questmeister reads Grokbot Connect** (`GrokbotConnect.Telemetry`, API_VERSION 1, read-only): `Snapshot(key)` as the last fallback for equipped item level (elite demotion), and `LastCapturedAt()` for the "Data saved N min ago" line in Three Lanes. Without Grokbot Connect those fall back to "none" and "No data saved yet".
+- **Questmeister exposes** `Questmeister` (API_VERSION 1): `Version`, `ShowQuestLog`, `RefreshQuestLog`, `PrintQuestLog`, `ShowOldQuestList`, `RankQuestZones`, `ZoneFeed`, `ZoneFeedAdapter`, `RouteZoneFeedPick`, `RouteTo`, `RouteToQuestGiver`, `QuestPickList`, `SetQuestPickList`, `SelectQuestPick`, `ShowQuestPickList`, `RefreshQuestPickList`, `Trip`, `ClearTrip`, `OpenOptions`, `Picker.Open/Clear/Candidates`. These are the 0.6.10 `GrokbotConnect.*` functions under the new name. Grokbot Connect only calls `SlashCmdList.QUESTMEISTER` to forward old quest commands.
+
+## What changed in the move (everything else is byte-for-byte the 0.6.10 code)
+
+- Renames in moved code: `GrokbotConnect` to `Questmeister` (global table, frame names such as `QuestmeisterLanesFrame`, `QuestmeisterMinimapButton`, `QuestmeisterMapButton`, `QuestmeisterOptionsPanel`, the LibDBIcon name), "Grokbot Connect" to "Questmeister" (chat prefix, tooltips, SPF route owner), `/grokbotconnect` to `/questmeister`, `EDDRAPER_DB` to `QUESTMEISTER_DB`, `NAV.GBC_MAP_ICON` to `NAV.QM_MAP_ICON` and the icon path.
+- `PickList.lua`: the item-level fallback reads `GrokbotConnect.Telemetry.Snapshot` instead of `EDDRAPER_DB.characters`.
+- `Lanes.lua`: "Data saved" reads `GrokbotConnect.Telemetry.LastCapturedAt` instead of `EDDRAPER_DB.lastCapturedAt`.
+- `Panel.lua`: owns `questLogFrame`, `questLogSelectedID` and `questLogRefreshQueued` (declared in the quest log helpers before) and the repaint-on-quest-events frame (was after Three Lanes); `Navigation.lua` sets the highlighted quest through `setQuestLogSelectedID`.
+- Options: Questmeister has its own options page (Integrations, the 0.6.10 navigation column, Route picker). Grokbot Connect's page lost those.
+
+## Known issues carried over (not fixed in the split)
+
+- `pickNeedsGroup` and the pick-list rank helper in `PickList.lua` call the dungeon-type helper (declared further down, around 0.6.10 line 6075) before it is declared, so they read a nil global (same in 0.6.10). Left as is: no behavior change in the split.
+- `feed off` turns the Zone Feed off, which conflicts with the mandatory baseline. Kept for now; Ed to decide.
+
+## Not tested in game
+
+Everything above. Checked on the box: `luac5.1 -p`, TOC file lists, cross-addon globals, key-assignment XML and labels, icon TGA, and `tools/precheck_split.py`'s stubbed load test (both addons alone and together, settings copy, snapshot shape against 0.6.10, picker candidate labels). Real map drawing, `CreateLine` on Forever's map canvas, marker clicks and SPF hand-off need Ed's in-game test.

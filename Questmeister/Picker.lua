@@ -364,9 +364,22 @@ function PK.layer()
     f:SetAllPoints(canvas)
     pcall(f.SetFrameLevel, f, (canvas:GetFrameLevel() or 1) + 500)
     PK.frame = f
+    return f
+end
+
+-- Redraw when the map opens or changes map. Installed once, as soon as the map exists.
+function PK.hookMap()
+    local W = PK.map()
+    if PK.hooked or not W then
+        return
+    end
+    PK.hooked = true
     if W.HookScript then
         pcall(W.HookScript, W, "OnShow", function()
             PK.Draw()
+            if PK.chooser and PK.chooser:IsShown() then
+                PK.placeChooser()
+            end
         end)
     end
     if hooksecurefunc and W.OnMapChanged then
@@ -374,7 +387,6 @@ function PK.layer()
             PK.Draw()
         end)
     end
-    return f
 end
 
 function PK.hideDrawn()
@@ -649,6 +661,10 @@ function PK.Open(row)
         return true
     end
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
+    if not PK.map() and type(ToggleWorldMap) == "function" and not NAV.inCombat() then
+        pcall(ToggleWorldMap) -- the world map may be load-on-demand; this loads and opens it
+    end
+    PK.hookMap()
     local W = PK.map()
     if W and not NAV.inCombat() then
         if not (W.IsShown and W:IsShown()) and type(ShowUIPanel) == "function" then
