@@ -1,0 +1,270 @@
+-- Questmeister Slash.lua (new in the split).
+local _, QM = ...
+local ADDON_NAME, INTEGRATION_DEFAULTS, INTEGRATION_LABELS, NAV, QuestieFeedAdapter, ZF = QM.ADDON_NAME, QM.INTEGRATION_DEFAULTS, QM.INTEGRATION_LABELS, QM.NAV, QM.QuestieFeedAdapter, QM.ZF
+local db, eliteQuestsShown, log, migrateFromGrokbotConnect, printQuestZoneLog, selectQuestPick = QM.db, QM.eliteQuestsShown, QM.log, QM.migrateFromGrokbotConnect, QM.printQuestZoneLog, QM.selectQuestPick
+local setEliteQuestsShown, settingOn, toggleQuestLogFrame, toggleQuestPickFrame = QM.setEliteQuestsShown, QM.settingOn, QM.toggleQuestLogFrame, QM.toggleQuestPickFrame
+
+-- Questmeister options page, slash commands and start-up.
+-- Slash branches are the optimizer branches of Grokbot Connect 0.6.10's /grokbotconnect,
+-- renamed to /questmeister, plus verbose and picker. Macro convention: the Questmeister
+-- prefix goes only in macro names (for example "QM Quests"); macro text calls the real
+-- command (/questmeister quests). Questmeister never creates or edits macros itself.
+
+local P = "|cff88ccffQuestmeister|r "
+
+local optionsRegistered = false
+local function registerOptionsPanel()
+    if optionsRegistered then
+        return
+    end
+    if not CreateFrame then
+        return
+    end
+
+    local panel = CreateFrame("Frame", "QuestmeisterOptionsPanel")
+    panel.name = "Questmeister"
+
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("Questmeister")
+
+    local verLine = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    verLine:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
+    verLine:SetText("Version " .. tostring(Questmeister.Version()))
+
+    local note = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    note:SetPoint("TOPLEFT", verLine, "BOTTOMLEFT", 0, -8)
+    note:SetPoint("RIGHT", -16, 0)
+    note:SetJustifyH("LEFT")
+    note:SetText("Quest ranking, Three Lanes and the route picker. The ranking baseline is always on. Details: /questmeister feed why <questID>.")
+
+    local y = -100
+    local checks = {}
+    local sub = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    sub:SetPoint("TOPLEFT", 16, y)
+    sub:SetText("Integrations")
+    y = y - 26
+    for _, spec in ipairs(INTEGRATION_LABELS) do
+        local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        check:SetSize(26, 26)
+        check:SetPoint("TOPLEFT", 16, y)
+        check.settingKey = spec.key
+        local label = check.Text or check:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        if not check.Text then
+            label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+        end
+        label:SetText(spec.label)
+        check:SetScript("OnClick", function(self)
+            db().settings[self.settingKey] = self:GetChecked() and true or false
+            log(self.settingKey .. " = " .. tostring(settingOn(self.settingKey, false)))
+            if self.settingKey == "includeDungeonQuests" then
+                if type(Questmeister.RefreshQuestPickList) == "function" then
+                    Questmeister.RefreshQuestPickList()
+                end
+            end
+        end)
+        checks[#checks + 1] = check
+        y = y - 28
+    end
+
+    local navRefresh
+    if type(NAV.BuildOptions) == "function" then
+        local okNav, fn = pcall(NAV.BuildOptions, panel)
+        if okNav and type(fn) == "function" then
+            navRefresh = fn
+        else
+            log("navigation options not built: " .. tostring(fn))
+        end
+    end
+    local pickRefresh
+    if type(NAV.PK) == "table" and type(NAV.PK.BuildOptions) == "function" then
+        local okPk, fn = pcall(NAV.PK.BuildOptions, panel, 16, y - 10)
+        if okPk and type(fn) == "function" then
+            pickRefresh = fn
+        else
+            log("picker options not built: " .. tostring(fn))
+        end
+    end
+
+    panel:SetScript("OnShow", function()
+        db()
+        if navRefresh then
+            pcall(navRefresh)
+        end
+        if pickRefresh then
+            pcall(pickRefresh)
+        end
+        for _, check in ipairs(checks) do
+            check:SetChecked(settingOn(check.settingKey, INTEGRATION_DEFAULTS[check.settingKey]))
+        end
+    end)
+
+    local modern = Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory
+    if modern then
+        local ok, category = pcall(Settings.RegisterCanvasLayoutCategory, panel, "Questmeister")
+        if ok and category then
+            local added = pcall(Settings.RegisterAddOnCategory, category)
+            if added then
+                optionsRegistered = true
+                panel.category = category
+                return
+            end
+        end
+    end
+    if type(InterfaceOptions_AddCategory) == "function" then
+        local ok = pcall(InterfaceOptions_AddCategory, panel)
+        if ok then
+            optionsRegistered = true
+        end
+    end
+end
+
+SLASH_QUESTMEISTER1 = "/questmeister"
+SlashCmdList.QUESTMEISTER = function(msg)
+    msg = string.lower(strtrim(msg or ""))
+    local store = db()
+    if msg == "verbose" or msg == "verbose on" then
+        store.settings.verbose = true
+        print(P .. "verbose logging on")
+    elseif msg == "verbose off" then
+        store.settings.verbose = false
+        print(P .. "verbose logging off")
+    elseif msg == "picks" or msg == "list" then
+        toggleQuestPickFrame()
+    elseif msg == "quests elites on" or msg == "quest elites on" or msg == "elites on" then
+        setEliteQuestsShown(true)
+        print(P .. "elite quests shown on the zone-grouped log (listed last in each zone)")
+    elseif msg == "quests elites off" or msg == "quest elites off" or msg == "elites off" then
+        setEliteQuestsShown(false)
+        print(P .. "elite quests hidden on the zone-grouped log (default)")
+    elseif msg == "quests elites" or msg == "quest elites" or msg == "elites" then
+        local on = not eliteQuestsShown()
+        setEliteQuestsShown(on)
+        if on then
+            print(P .. "elite quests shown on the zone-grouped log (listed last in each zone)")
+        else
+            print(P .. "elite quests hidden on the zone-grouped log (default)")
+        end
+    elseif msg == "quests" or msg == "quest" or msg == "log" or msg == "questlog" or msg == "lanes" then
+        toggleQuestLogFrame()
+    elseif msg == "quests old" or msg == "oldlist" then
+        Questmeister.ShowOldQuestList()
+    elseif msg == "quests print" or msg == "quest print" or msg == "log print" or msg == "questlog print" then
+        printQuestZoneLog()
+    elseif msg == "feed" or msg == "zonefeed" or msg == "feed print" then
+        ZF.printZoneFeed()
+    elseif msg == "feed on" or msg == "feed off" then
+        -- Kept from Grokbot Connect 0.6.10 unchanged. Open decision for Ed: the mandatory
+        -- baseline says the feed has no off switch; this command predates that rule.
+        store.settings.zoneFeed = (msg == "feed on")
+        ZF.zoneFeedCache.signature = nil
+        print(P .. "Zone Feed " .. ((msg == "feed on") and "on" or "off") .. " on the zone-grouped quest log")
+        Questmeister.RefreshQuestLog()
+    elseif msg:match("^feed %d+$") then
+        Questmeister.RouteZoneFeedPick(tonumber(msg:match("%d+")))
+    elseif msg:match("^feed why") then
+        ZF.zoneFeedExplain(tonumber(strtrim(msg:gsub("^feed why", "", 1))))
+    elseif msg == "feed status" then
+        local st, why = QuestieFeedAdapter.Status()
+        local c = ZF.zoneFeedCache
+        print(string.format(P .. "Zone Feed %s, Questie %s%s, catalog %s",
+            ZF.zoneFeedOn() and "on" or "off", st, why and (" (" .. why .. ")") or "",
+            c.catalog and (tostring(#c.catalog) .. " quests from " .. tostring(c.catalogSource)) or (c.building and "building" or "not built")))
+    elseif msg == "goal" or msg == "goal xp" then
+        if msg == "goal xp" then
+            store.settings.zoneFeedGoal = "xp"
+            store.settings.zoneFeedGoalFaction = nil
+            ZF.zoneFeedCache.signature = nil
+            Questmeister.RefreshQuestLog()
+        end
+        local g, fid = ZF.zoneFeedGoal()
+        print(P .. "Zone Feed hunting goal: " .. (g == "rep" and ("reputation with " .. tostring(ZF.zoneFeedFactionName(fid))) or "XP") .. ". Set with /questmeister goal xp or goal rep <faction name or ID>.")
+    elseif msg:match("^goal rep") then
+        local want = strtrim(msg:gsub("^goal rep", "", 1))
+        local fid, fname = ZF.zoneFeedFactionByName(want)
+        if fid then
+            store.settings.zoneFeedGoal = "rep"
+            store.settings.zoneFeedGoalFaction = fid
+            ZF.zoneFeedCache.signature = nil
+            print(P .. "Zone Feed now hunts reputation with " .. tostring(fname or ZF.zoneFeedFactionName(fid)) .. ".")
+            Questmeister.RefreshQuestLog()
+        else
+            print(P .. "no faction matches '" .. tostring(want) .. "'. Use a name from your reputation panel or a faction ID.")
+        end
+    elseif msg == "picker" or msg == "picker status" then
+        print(P .. "route picker " .. (NAV.on("pickerMode") and "on" or "off") .. ", up to " .. tostring(NAV.num("pickerRoutes", 1, 5)) .. " routes. /questmeister picker on | off | routes <1-5> | clear")
+    elseif msg == "picker on" or msg == "picker off" then
+        store.settings.pickerMode = (msg == "picker on")
+        if msg == "picker off" then
+            NAV.PK.Clear()
+        end
+        print(P .. "route picker " .. ((msg == "picker on") and "on: a quest click draws routes to choose from" or "off: a quest click joins the merged trip (0.6.10 behavior)"))
+    elseif msg:match("^picker routes") then
+        local v = NAV.setNum("pickerRoutes", strtrim(msg:gsub("^picker routes", "", 1)), 1, 5)
+        print(P .. "route picker draws up to " .. tostring(v or NAV.num("pickerRoutes", 1, 5)) .. " routes")
+    elseif msg == "picker clear" then
+        NAV.PK.Clear()
+        print(P .. "route picker cleared")
+    elseif msg:match("^quest") then
+        local rest = strtrim(msg:gsub("^quest", "", 1))
+        local n = tonumber(rest)
+        if n then
+            toggleQuestPickFrame(true)
+            selectQuestPick(n)
+        else
+            print(P .. "/questmeister quests shows Three Lanes (quest is an alias). /questmeister quests elites shows or hides elite quests. /questmeister quest N selects a Lakeshire pick-list row and routes to its giver. /questmeister picks or list opens the pick list.")
+        end
+    elseif msg == "trip" or msg == "trip print" then
+        NAV.Recalc("print")
+        NAV.PrintTrip()
+    elseif msg == "trip clear" then
+        NAV.Clear()
+        NAV.PK.Clear()
+    elseif msg == "trip reroute" then
+        NAV.routedSig = nil
+        NAV.Recalc("reroute")
+    elseif msg == "trip show" then
+        NAV.readoutHidden = false
+        NAV.UpdateReadout()
+    elseif msg == "strip" then
+        NAV.PrintStrip()
+    elseif msg == "times" or msg == "time" then
+        NAV.QT.Print()
+    elseif msg == "options" or msg == "settings" then
+        NAV.OpenOptions()
+    elseif msg == "minimap" or msg == "minimap on" or msg == "minimap off" then
+        local hide
+        if msg == "minimap" then
+            hide = not NAV.on("minimapHide")
+        else
+            hide = (msg == "minimap off")
+        end
+        store.settings.minimapHide = hide
+        pcall(NAV.SetupMinimap)
+        NAV.ApplyMinimapHide()
+        print(P .. "minimap button " .. (hide and "hidden" or "shown"))
+    elseif msg == "version" or msg == "status" then
+        local m = store.migratedFromGrokbotConnect
+        print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
+            .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
+    else
+        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | status | verbose | verbose off")
+    end
+end
+
+local boot = CreateFrame("Frame")
+boot:RegisterEvent("ADDON_LOADED")
+boot:SetScript("OnEvent", function(_, event, name)
+    if event == "ADDON_LOADED" and name == ADDON_NAME then
+        local ok, migrated, copied = pcall(migrateFromGrokbotConnect)
+        if ok and migrated then
+            log("copied " .. tostring(copied) .. " settings from Grokbot Connect (EDDRAPER_DB left as is)")
+        elseif not ok then
+            log("settings copy failed: " .. tostring(migrated))
+        end
+        db()
+        registerOptionsPanel()
+    end
+end)
+
+registerOptionsPanel()

@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="QUESTMEISTER_QUESTS" header="QUESTMEISTER" category="Questmeister">
+        Questmeister.ShowQuestLog();
+    </Binding>
+</Bindings>

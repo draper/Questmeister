@@ -1,0 +1,800 @@
+-- Questmeister Picker.lua (new in the split).
+local _, QM = ...
+local NAV, QuestieFeedAdapter, ZF, asNumber, db, log = QM.NAV, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.db, QM.log
+local normalizePoint, pcallVal, public, qfSeenStop, questMapPoiStop, questReadyForTurnIn = QM.normalizePoint, QM.pcallVal, QM.public, QM.qfSeenStop, QM.questMapPoiStop, QM.questReadyForTurnIn
+local settingOn, spfApi = QM.settingOn, QM.spfApi
+
+-- Route picker (Questmeister 0.1.0). Ed's picker model, Dec 4 2026: clicking a Pick Up,
+-- Questing or Turn In quest draws every candidate route on the world map at once and the
+-- player chooses one. Nothing is auto-selected and nothing goes to Shortest Path Forever
+-- until the player picks. Only the picked route is sent (Questmeister.RouteTo).
+--
+-- Where the candidates come from (honest labels, no invented spots):
+--   Questing: the first unfinished objective's spawn points (Questie, read-only), grouped
+--     into clusters. Candidates: nearest cluster, densest cluster, on the way to the
+--     turn-in (cluster, then the finisher), then the next nearest clusters.
+--   Pick Up / Turn In: every known spawn of the giver or finisher (Questie), grouped the
+--     same way. One known spot means one candidate, labelled "only known ...".
+--   Each destination is a real spawn point (the member closest to its cluster's middle).
+-- Shortest Path Forever's public API returns one path per request and is never asked for
+-- alternatives here; the map lines are straight-line previews from the player. After the
+-- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
+-- Drawn with stock Line regions (dotted textures when CreateLine is missing) on the
+-- world map canvas. No libraries. The minimap is not drawn on (chooser shows a bearing).
+
+local PK = { lines = {}, dots = {}, pins = {}, rows = {} }
+NAV.PK = PK
+PK.CLUSTER_YARDS = 120
+PK.COLORS = {
+    { 0.53, 0.80, 1.00 }, -- brand cyan
+    { 1.00, 0.82, 0.00 }, -- gold
+    { 0.12, 1.00, 0.00 }, -- green
+    { 1.00, 0.50, 0.00 }, -- orange
+    { 0.80, 0.55, 1.00 }, -- violet
+}
+
+local function hex(c)
+    return string.format("%02x%02x%02x", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255))
+end
+
+function PK.maxRoutes()
+    return NAV.num("pickerRoutes", 1, 5)
+end
+
+-- Every spawn of one NPC or object, as { map, x, y } fractions.
+function PK.spawnPoints(spawns, out, cap)
+    local A = QuestieFeedAdapter
+    out = out or {}
+    cap = cap or 200
+    if type(spawns) ~= "table" or type(A.UiMapForArea) ~= "function" then
+        return out
+    end
+    for areaID, list in pairs(spawns) do
+        local uiMap = pcallVal(A.UiMapForArea, asNumber(areaID))
+        if uiMap and type(list) == "table" then
+            for _, p in ipairs(list) do
+                if #out >= cap then
+                    return out
+                end
+                local px = type(p) == "table" and asNumber(p[1])
+                local py = type(p) == "table" and asNumber(p[2])
+                if px and py and px >= 0 and py >= 0 then
+                    local map, x, y = normalizePoint(uiMap, px / 100, py / 100)
+                    if map then
+                        out[#out + 1] = { map = map, x = x, y = y }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function idList(v)
+    if type(v) == "table" then
+        return v
+    end
+    local id = asNumber(v)
+    return id and { id } or {}
+end
+
+-- Spawns of every NPC and object in a startedBy / finishedBy field, and a name.
+function PK.actorPoints(by)
+    local A = QuestieFeedAdapter
+    local out, name = {}, nil
+    if type(by) ~= "table" then
+        return out, nil
+    end
+    for _, id in pairs(idList(by[1])) do
+        id = asNumber(id)
+        if id then
+            PK.spawnPoints(pcallVal(A.NpcField, id, "spawns"), out)
+            name = name or public(pcallVal(A.NpcField, id, "name"))
+        end
+    end
+    for _, id in pairs(idList(by[2])) do
+        id = asNumber(id)
+        if id then
+            PK.spawnPoints(pcallVal(A.ObjectField, id, "spawns"), out)
+            name = name or public(pcallVal(A.ObjectField, id, "name"))
+        end
+    end
+    return out, type(name) == "string" and name or nil
+end
+
+-- What the click is about: stage, destination points, source, and (questing only)
+-- the finisher spot used by the "on the way to turn-in" candidate.
+function PK.targets(row)
+    local A = QuestieFeedAdapter
+    local qid = asNumber(row.questID)
+    local title = tostring(row.title or ("Quest " .. tostring(qid)))
+    local logRow = (row.turnin and type(row.row) == "table") and row.row or row
+    local t = { qid = qid, title = title, points = {} }
+    if row.available then
+        t.stage, t.noun = "pickup", "giver spot"
+        local pts, name = PK.actorPoints(pcallVal(A.Field, qid, "startedBy"))
+        t.points, t.source, t.who = pts, "Questie giver spawns", name
+        if #pts == 0 then
+            local s = NAV.pickupStop(qid, title)
+            if s then
+                t.points, t.source = { s }, s.source
+            end
+        end
+    elseif row.turnin or questReadyForTurnIn(logRow) then
+        t.stage, t.noun = "turnin", "turn-in spot"
+        local pts, name = PK.actorPoints(pcallVal(A.Field, qid, "finishedBy"))
+        t.points, t.source, t.who = pts, "Questie turn-in spawns", name
+        if #pts == 0 then
+            local s = NAV.turnInStop(qid, title)
+            if s then
+                t.points, t.source = { s }, s.source
+            end
+        end
+    else
+        t.stage, t.noun = "questing", "cluster"
+        local objs = type(logRow.objectives) == "table" and logRow.objectives or {}
+        for n, o in ipairs(objs) do
+            if not o.finished then
+                local okA, pts, src = pcall(A.ObjectivePoints, qid, n, o.text, #objs)
+                if okA and type(pts) == "table" and #pts > 0 then
+                    t.points, t.source, t.objNum, t.objText = pts, src, n, o.text
+                    break
+                end
+                local okQ, s = pcall(qfSeenStop, qid, false, n, title)
+                if okQ and s then
+                    t.points, t.source, t.objNum, t.objText = { { map = s.map, x = s.x, y = s.y } }, "ForeverDB qfSeen objective", n, o.text
+                    break
+                end
+            end
+        end
+        if #t.points == 0 then
+            local okP, s = pcall(questMapPoiStop, qid, title)
+            if okP and s then
+                t.points, t.source = { { map = s.map, x = s.x, y = s.y } }, "game quest map"
+            end
+        end
+        local fin = NAV.turnInStop(qid, title)
+        if fin then
+            t.finish = { map = fin.map, x = fin.x, y = fin.y, title = fin.title }
+        end
+    end
+    return t
+end
+
+-- Group points that lie within CLUSTER_YARDS of a group's first point.
+function PK.cluster(points, here)
+    local groups = {}
+    for _, p in ipairs(points) do
+        local g
+        for _, c in ipairs(groups) do
+            local d = NAV.yards(c.seed, p)
+            if d then
+                if d <= PK.CLUSTER_YARDS then
+                    g = c
+                    break
+                end
+            elseif c.seed.map == p.map and math.abs(c.seed.x - p.x) < 0.03 and math.abs(c.seed.y - p.y) < 0.03 then
+                g = c
+                break
+            end
+        end
+        if not g then
+            g = { seed = p, pts = {} }
+            groups[#groups + 1] = g
+        end
+        g.pts[#g.pts + 1] = p
+    end
+    for _, g in ipairs(groups) do
+        local sx, sy, n = 0, 0, 0
+        for _, p in ipairs(g.pts) do
+            if p.map == g.seed.map then
+                sx, sy, n = sx + p.x, sy + p.y, n + 1
+            end
+        end
+        local cx, cy = sx / math.max(n, 1), sy / math.max(n, 1)
+        local best, bd
+        for _, p in ipairs(g.pts) do
+            if p.map == g.seed.map then
+                local d = (p.x - cx) ^ 2 + (p.y - cy) ^ 2
+                if not bd or d < bd then
+                    best, bd = p, d
+                end
+            end
+        end
+        best = best or g.seed
+        g.dest = { map = best.map, x = best.x, y = best.y }
+        g.count = #g.pts
+        g.dist = here and NAV.yards(here, g.dest) or nil
+    end
+    return groups
+end
+
+local function byDistance(a, b)
+    if a.dist and b.dist then
+        return a.dist < b.dist
+    end
+    if a.dist then
+        return true
+    end
+    if b.dist then
+        return false
+    end
+    return a.count > b.count
+end
+
+-- Turn groups into at most maxN labelled candidates. Never picks one for the player.
+function PK.candidates(t, here, maxN)
+    local groups = PK.cluster(t.points, here)
+    local out, used = {}, {}
+    local function add(g, label, stops)
+        if g and #out < maxN then
+            out[#out + 1] = { group = g, label = label, stops = stops }
+        end
+    end
+    if #groups == 0 then
+        return out
+    end
+    local near = {}
+    for _, g in ipairs(groups) do
+        near[#near + 1] = g
+    end
+    table.sort(near, byDistance)
+    if #groups == 1 then
+        add(groups[1], "only known " .. t.noun, { groups[1].dest })
+    else
+        local first = near[1]
+        local dense = first
+        for _, g in ipairs(groups) do
+            if g.count > dense.count then
+                dense = g
+            end
+        end
+        if t.stage == "questing" and dense == first then
+            add(first, "nearest cluster, also densest (" .. tostring(first.count) .. " spawns)", { first.dest })
+        else
+            add(first, "nearest " .. t.noun, { first.dest })
+        end
+        used[first] = true
+        if t.stage == "questing" and not used[dense] then
+            add(dense, "densest cluster (" .. tostring(dense.count) .. " spawns)", { dense.dest })
+            used[dense] = true
+        end
+    end
+    if t.stage == "questing" and t.finish and #out < maxN then
+        local best, bestCost
+        for _, g in ipairs(groups) do
+            local a = g.dist
+            local b = NAV.yards(g.dest, t.finish)
+            if a and b and (not bestCost or a + b < bestCost) then
+                best, bestCost = g, a + b
+            end
+        end
+        if best then
+            add(best, "on the way to turn-in", { best.dest, t.finish })
+            out[#out].viaTurnIn = true
+        end
+    end
+    for i = 2, #near do
+        if not used[near[i]] then
+            used[near[i]] = true
+            add(near[i], "next nearest " .. t.noun, { near[i].dest })
+        end
+    end
+    return out
+end
+
+-- Approximate compass direction from here to p. Same map: map axes (x east, y south).
+function PK.bearing(here, p)
+    if not (here and p and here.map == p.map) then
+        return nil
+    end
+    local dx, dy = p.x - here.x, here.y - p.y
+    if math.abs(dx) < 0.002 and math.abs(dy) < 0.002 then
+        return "here"
+    end
+    local deg = math.deg(math.atan2(dx, dy)) % 360
+    local names = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
+    return names[(math.floor((deg + 22.5) / 45) % 8) + 1]
+end
+
+function PK.legYards(here, stops)
+    local total, prev = 0, here
+    for _, s in ipairs(stops) do
+        local d = prev and NAV.yards(prev, s)
+        if not d then
+            return nil
+        end
+        total = total + d
+        prev = s
+    end
+    return total
+end
+
+-- ---------------------------------------------------------------- drawing
+function PK.map()
+    local W = rawget(_G, "WorldMapFrame")
+    if type(W) ~= "table" then
+        return nil
+    end
+    return W
+end
+
+-- Map fractions of p on the map the world map is showing, or nil.
+function PK.toShown(p)
+    local W = PK.map()
+    if not (W and p and W.GetMapID) then
+        return nil
+    end
+    local shown = pcallVal(W.GetMapID, W)
+    if not shown then
+        return nil
+    end
+    if p.map == shown then
+        return p.x, p.y
+    end
+    if not (C_Map and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
+        return nil
+    end
+    local cont, wpos = pcallVal(C_Map.GetWorldPosFromMapPos, p.map, CreateVector2D(p.x, p.y))
+    if not (cont and wpos) then
+        return nil
+    end
+    local _, mpos = pcallVal(C_Map.GetMapPosFromWorldPos, cont, wpos, shown)
+    if type(mpos) ~= "table" or type(mpos.GetXY) ~= "function" then
+        return nil
+    end
+    local x, y = pcallVal(mpos.GetXY, mpos)
+    x, y = public(x), public(y)
+    if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+        return x, y
+    end
+    return nil
+end
+
+function PK.layer()
+    if PK.frame then
+        return PK.frame
+    end
+    local W = PK.map()
+    local canvas = W and W.GetCanvas and pcallVal(W.GetCanvas, W)
+    if not canvas then
+        return nil
+    end
+    local f = CreateFrame("Frame", "QuestmeisterPickerLayer", canvas)
+    f:SetAllPoints(canvas)
+    pcall(f.SetFrameLevel, f, (canvas:GetFrameLevel() or 1) + 500)
+    PK.frame = f
+    if W.HookScript then
+        pcall(W.HookScript, W, "OnShow", function()
+            PK.Draw()
+        end)
+    end
+    if hooksecurefunc and W.OnMapChanged then
+        pcall(hooksecurefunc, W, "OnMapChanged", function()
+            PK.Draw()
+        end)
+    end
+    return f
+end
+
+function PK.hideDrawn()
+    for _, l in ipairs(PK.lines) do
+        l:Hide()
+    end
+    for _, d in ipairs(PK.dots) do
+        d:Hide()
+    end
+    for _, b in ipairs(PK.pins) do
+        b:Hide()
+    end
+end
+
+function PK.segment(n, x1, y1, x2, y2, c, thick)
+    local f = PK.frame
+    local w, h = f:GetWidth(), f:GetHeight()
+    if not (w and h and w > 0 and h > 0) then
+        return n
+    end
+    if f.CreateLine then
+        n.line = n.line + 1
+        local L = PK.lines[n.line]
+        if not L then
+            L = f:CreateLine(nil, "OVERLAY")
+            PK.lines[n.line] = L
+        end
+        L:SetThickness(thick)
+        L:SetColorTexture(c[1], c[2], c[3], 0.9)
+        L:SetStartPoint("TOPLEFT", f, x1 * w, -y1 * h)
+        L:SetEndPoint("TOPLEFT", f, x2 * w, -y2 * h)
+        L:Show()
+        return n
+    end
+    local len = math.sqrt(((x2 - x1) * w) ^ 2 + ((y2 - y1) * h) ^ 2)
+    local steps = math.min(80, math.max(1, math.floor(len / 10)))
+    for i = 0, steps do
+        n.dot = n.dot + 1
+        local d = PK.dots[n.dot]
+        if not d then
+            d = f:CreateTexture(nil, "OVERLAY")
+            PK.dots[n.dot] = d
+        end
+        local fx = x1 + (x2 - x1) * i / steps
+        local fy = y1 + (y2 - y1) * i / steps
+        d:SetColorTexture(c[1], c[2], c[3], 0.9)
+        d:SetSize(thick, thick)
+        d:ClearAllPoints()
+        d:SetPoint("CENTER", f, "TOPLEFT", fx * w, -fy * h)
+        d:Show()
+    end
+    return n
+end
+
+function PK.pin(i, x, y, c, cand)
+    local f = PK.frame
+    local b = PK.pins[i]
+    if not b then
+        b = CreateFrame("Button", nil, f)
+        b:SetSize(22, 22)
+        b.bg = b:CreateTexture(nil, "BACKGROUND")
+        b.bg:SetAllPoints(b)
+        b.edge = b:CreateTexture(nil, "BORDER")
+        b.edge:SetPoint("TOPLEFT", -2, 2)
+        b.edge:SetPoint("BOTTOMRIGHT", 2, -2)
+        b.edge:SetColorTexture(0, 0, 0, 0.9)
+        b.num = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        b.num:SetPoint("CENTER")
+        b:RegisterForClicks("LeftButtonUp")
+        b:SetScript("OnClick", function(self)
+            PK.Pick(self.candNum)
+        end)
+        b:SetScript("OnEnter", function(self)
+            if GameTooltip and self.tip then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(self.tip, 1, 1, 1, 1, true)
+                GameTooltip:Show()
+            end
+        end)
+        b:SetScript("OnLeave", function()
+            if GameTooltip then
+                GameTooltip:Hide()
+            end
+        end)
+        PK.pins[i] = b
+    end
+    b.candNum = i
+    b.tip = tostring(i) .. ". " .. cand.label .. (PK.chosen and "" or "\nClick to pick this route.")
+    b.bg:SetColorTexture(c[1], c[2], c[3], 1)
+    b.num:SetText("|cff000000" .. tostring(i) .. "|r")
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
+    b:SetFrameLevel(f:GetFrameLevel() + 10)
+    b:Show()
+end
+
+-- Draw every candidate (before a pick) or only the picked one (after).
+function PK.Draw()
+    if not PK.cands then
+        if PK.frame then
+            PK.hideDrawn()
+        end
+        return
+    end
+    local W = PK.map()
+    if not (W and W.IsShown and W:IsShown()) then
+        return
+    end
+    if not PK.layer() then
+        return
+    end
+    PK.hideDrawn()
+    local here = NAV.playerPos()
+    local hx, hy
+    if here then
+        hx, hy = PK.toShown(here)
+    end
+    local n = { line = 0, dot = 0 }
+    for i, cand in ipairs(PK.cands) do
+        if not PK.chosen or PK.chosen == i then
+            local c = PK.COLORS[i] or PK.COLORS[1]
+            local thick = PK.chosen and 5 or 3
+            local px, py = hx, hy
+            local lastX, lastY
+            for _, s in ipairs(cand.stops) do
+                local sx, sy = PK.toShown(s)
+                if sx then
+                    if px then
+                        PK.segment(n, px, py, sx, sy, c, thick)
+                    end
+                    px, py = sx, sy
+                    lastX, lastY = sx, sy
+                else
+                    px, py = nil, nil
+                end
+            end
+            local dx, dy = PK.toShown(cand.stops[1])
+            if dx then
+                PK.pin(i, dx, dy, c, cand)
+            elseif lastX then
+                PK.pin(i, lastX, lastY, c, cand)
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- chooser
+function PK.ensureChooser()
+    if PK.chooser then
+        return PK.chooser
+    end
+    local f = CreateFrame("Frame", "QuestmeisterPickerFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(340, 90)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetClampedToScreen(true)
+    NAV.TL.bd(f, 0, 0, 0, 0.9, 0.90, 0.76, 0.36, 1, 12)
+    f.title = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", 10, -10)
+    f.title:SetPoint("RIGHT", -30, 0)
+    f.title:SetJustifyH("LEFT")
+    f.note = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    f.note:SetPoint("BOTTOMLEFT", 10, 8)
+    f.note:SetPoint("RIGHT", -10, 0)
+    f.note:SetJustifyH("LEFT")
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function()
+        PK.Clear()
+    end)
+    f:SetScript("OnHide", function()
+        if not PK.chosen then
+            PK.cands = nil
+            PK.Draw()
+        end
+    end)
+    if type(UISpecialFrames) == "table" then
+        table.insert(UISpecialFrames, "QuestmeisterPickerFrame")
+    end
+    f:Hide()
+    PK.chooser = f
+    return f
+end
+
+function PK.placeChooser()
+    local f = PK.chooser
+    local W = PK.map()
+    f:ClearAllPoints()
+    if W and W.IsShown and W:IsShown() then
+        f:SetPoint("TOPRIGHT", W, "TOPRIGHT", -24, -72)
+    else
+        f:SetPoint("TOP", UIParent, "TOP", 0, -120)
+    end
+end
+
+function PK.paintChooser()
+    local f = PK.ensureChooser()
+    local t = PK.target
+    local here = NAV.playerPos()
+    local stageText = ({ pickup = "pick up", questing = "objective", turnin = "turn in" })[t.stage] or t.stage
+    if PK.chosen then
+        f.title:SetText("Route picked: " .. t.title)
+    else
+        f.title:SetText("Pick a route: " .. t.title .. " (" .. stageText .. ")")
+    end
+    local y = -32
+    for _, r in ipairs(PK.rows) do
+        r:Hide()
+    end
+    for i, cand in ipairs(PK.cands) do
+        local r = PK.rows[i]
+        if not r then
+            r = CreateFrame("Button", nil, f)
+            r:SetHeight(20)
+            r:SetPoint("LEFT", 10, 0)
+            r:SetPoint("RIGHT", -10, 0)
+            r.text = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            r.text:SetAllPoints(r)
+            r.text:SetJustifyH("LEFT")
+            local hl = r:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(r)
+            hl:SetColorTexture(0.53, 0.80, 1.00, 0.2)
+            r:SetScript("OnClick", function(self)
+                PK.Pick(self.candNum)
+            end)
+            PK.rows[i] = r
+        end
+        r.candNum = i
+        local c = PK.COLORS[i] or PK.COLORS[1]
+        local yd = PK.legYards(here, cand.stops)
+        local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
+        local dir = PK.bearing(here, cand.stops[1])
+        local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
+        r.text:SetText("|cff" .. hex(c) .. tostring(i) .. ".|r " .. cand.label .. " - " .. mins .. (dir and (", " .. dir) or "") .. mark)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 10, y)
+        r:SetPoint("RIGHT", -10, 0)
+        if PK.chosen and PK.chosen ~= i then
+            r:Hide()
+        else
+            r:Show()
+            y = y - 20
+        end
+    end
+    local W = PK.map()
+    local onMap = W and W.IsShown and W:IsShown()
+    if PK.chosen then
+        f.note:SetText(PK.sentText or "")
+    else
+        f.note:SetText((onMap and "Lines are straight-line previews. " or "Open the world map to see the routes. ")
+            .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
+    end
+    f:SetHeight(-y + 40)
+    PK.placeChooser()
+    f:Show()
+end
+
+-- ---------------------------------------------------------------- flow
+function PK.Open(row)
+    local qid = type(row) == "table" and asNumber(row.questID)
+    if not qid then
+        return false
+    end
+    local ok, t = pcall(PK.targets, row)
+    if not ok then
+        log("picker error: " .. tostring(t))
+        return false
+    end
+    local here = NAV.playerPos()
+    local cands = PK.candidates(t, here, PK.maxRoutes())
+    if #cands == 0 then
+        NAV.P("no known location for " .. t.title .. " (" .. t.stage .. "). Not inventing a route.")
+        return true
+    end
+    PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
+    local W = PK.map()
+    if W and not NAV.inCombat() then
+        if not (W.IsShown and W:IsShown()) and type(ShowUIPanel) == "function" then
+            pcall(ShowUIPanel, W)
+        end
+        local m = cands[1].stops[1].map
+        if m and W.SetMapID and W:IsShown() then
+            pcall(W.SetMapID, W, m)
+        end
+    end
+    PK.Draw()
+    PK.paintChooser()
+    return true
+end
+
+function PK.Pick(i)
+    local cand = PK.cands and PK.cands[i]
+    if not cand or PK.chosen then
+        return
+    end
+    PK.chosen = i
+    local t = PK.target
+    local stops = {}
+    for n, s in ipairs(cand.stops) do
+        local label = (n == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
+        stops[#stops + 1] = { map = s.map, x = s.x, y = s.y, title = label }
+    end
+    if not settingOn("shortestPathIntegration", false) then
+        PK.sentText = "Not sent: turn on Shortest Path Forever integration (/questmeister options). The line stays on the map."
+    elseif not spfApi() then
+        PK.sentText = "Not sent: Shortest Path Forever is not loaded. The line stays on the map."
+    else
+        if next(NAV.sel) ~= nil then
+            NAV.Clear(true) -- the picked route replaces any merged trip
+        end
+        local accepted, why = Questmeister.RouteTo(#stops == 1 and stops[1] or stops)
+        if accepted then
+            PK.sentText = "Sent to Shortest Path Forever (" .. tostring(#stops) .. (#stops == 1 and " stop)." or " stops).")
+        else
+            PK.sentText = "Shortest Path Forever did not accept it: " .. tostring(why or "no reason given")
+        end
+    end
+    NAV.P("route " .. tostring(i) .. " picked for " .. t.title .. ": " .. cand.label .. ". " .. PK.sentText)
+    PK.Draw()
+    PK.paintChooser()
+end
+
+function PK.Clear()
+    PK.cands, PK.chosen, PK.target, PK.sentText = nil, nil, nil, nil
+    if PK.frame then
+        PK.hideDrawn()
+    end
+    if PK.chooser then
+        PK.chooser:Hide()
+    end
+end
+
+-- Options: picker on/off and how many routes (second column, under navigation).
+function PK.BuildOptions(panel, x, y)
+    local head = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    head:SetPoint("TOPLEFT", x, y)
+    head:SetText("Route picker")
+    y = y - 24
+    local c = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    c:SetWidth(26)
+    c:SetHeight(26)
+    c:SetPoint("TOPLEFT", x, y)
+    local l = c.Text or c:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    if not c.Text then
+        l:SetPoint("LEFT", c, "RIGHT", 4, 0)
+    end
+    l:SetText("Click a quest to choose from routes")
+    c:SetScript("OnClick", function(self)
+        db().settings.pickerMode = self:GetChecked() and true or false
+        if not db().settings.pickerMode then
+            PK.Clear()
+        end
+    end)
+    y = y - 30
+    local lab = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    lab:SetPoint("TOPLEFT", x + 4, y - 4)
+    lab:SetText("Routes drawn at once (1-5)")
+    local ok, box = pcall(CreateFrame, "EditBox", "QuestmeisterPickerRoutesBox", panel, "InputBoxTemplate")
+    if not ok or not box then
+        box = CreateFrame("EditBox", "QuestmeisterPickerRoutesBox", panel)
+        box:SetFontObject(ChatFontNormal)
+    end
+    box:SetWidth(30)
+    box:SetHeight(20)
+    box:SetPoint("LEFT", lab, "RIGHT", 10, 0)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(1)
+    local function commit(self)
+        local v = NAV.setNum("pickerRoutes", self:GetText(), 1, 5)
+        self:SetText(tostring(v or PK.maxRoutes()))
+    end
+    box:SetScript("OnEnterPressed", function(self)
+        commit(self)
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", commit)
+    return function()
+        c:SetChecked(NAV.on("pickerMode"))
+        box:SetText(tostring(PK.maxRoutes()))
+    end
+end
+
+-- Hooks: in picker mode a left click on a quest row opens the picker instead of
+-- adding to the merged trip, and accepting a quest never auto-routes.
+local baseRowClick = NAV.OnRowClick
+function NAV.OnRowClick(btn, mouseButton)
+    if NAV.on("pickerMode") and mouseButton ~= "RightButton" then
+        local row = btn and btn.questRow
+        if type(row) == "table" and asNumber(row.questID) then
+            return PK.Open(row)
+        end
+    end
+    return baseRowClick(btn, mouseButton)
+end
+
+local baseOnAccepted = NAV.OnAccepted
+function NAV.OnAccepted(qid)
+    if NAV.on("pickerMode") then
+        return
+    end
+    return baseOnAccepted(qid)
+end
+
+PK.events = CreateFrame("Frame")
+for _, eventName in ipairs({ "QUEST_TURNED_IN", "QUEST_REMOVED" }) do
+    pcall(PK.events.RegisterEvent, PK.events, eventName)
+end
+PK.events:SetScript("OnEvent", function(_, _, qid)
+    if PK.target and asNumber(qid) == PK.target.qid then
+        PK.Clear()
+    end
+end)
+
+Questmeister.Picker = {
+    Open = function(row)
+        return PK.Open(row)
+    end,
+    Clear = function()
+        PK.Clear()
+    end,
+    Candidates = function()
+        return PK.cands
+    end,
+}
