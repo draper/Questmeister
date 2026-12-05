@@ -239,9 +239,57 @@ end
 -- ------------------------------------------------------------------ prompt
 -- "Turn in to <NPC> at <subzone>, <zone>" for a stop. Subzone comes from the area id of the
 -- NPC's spawn (Questie) when it names something other than the zone.
+-- The zone a map belongs to: a micro map (Northshire Valley inside Elwynn) counts as its parent.
+function G.zoneOf(map)
+    local m = tonumber(map)
+    for _ = 1, 6 do
+        local info = m and C_Map and C_Map.GetMapInfo and pcallVal(C_Map.GetMapInfo, m)
+        if type(info) ~= "table" or tonumber(info.mapType) ~= 5 then
+            return m
+        end
+        local parent = tonumber(info.parentMapID)
+        if not parent or parent == 0 then
+            return m
+        end
+        m = parent
+    end
+    return m
+end
+
+-- Same zone: the same map, or maps under the same zone (a subzone map counts as its parent).
+function G.sameZone(a, b)
+    if not (a and b and a.map and b.map) then
+        return false
+    end
+    return a.map == b.map or G.zoneOf(a.map) == G.zoneOf(b.map)
+end
+
+-- The subzone a map point lies in, when the game has a child map there (Echo Ridge Mine), else nil.
+function G.subzoneAt(map, x, y)
+    if not (C_Map and C_Map.GetMapInfoAtPosition and map and x and y) then
+        return nil
+    end
+    local info = pcallVal(C_Map.GetMapInfoAtPosition, map, x, y)
+    if type(info) ~= "table" or tonumber(info.mapID) == tonumber(map) then
+        return nil
+    end
+    local t = tonumber(info.mapType)
+    local name = public(info.name)
+    if (t == 4 or t == 5) and type(name) == "string" and name ~= "" then
+        return name
+    end
+    return nil
+end
+
 function G.where(stop)
     local zone = ZF.mapName(stop.map) or ("map " .. tostring(stop.map))
     local sub = stop.area and ZF.zoneFeedAreaName(stop.area) or nil
+    if sub == zone then
+        sub = nil
+    end
+    if not sub then
+        sub = G.subzoneAt(stop.map, stop.x, stop.y)
+    end
     if sub == zone then
         sub = nil
     end
@@ -255,12 +303,20 @@ end
 --             Collect <item> (2/6) from <mob or object> at <subzone>, <zone>
 --   turn in:  Turn in to <finisher> at <subzone>, <zone>
 -- and once the player is at the spot, the action to take there (Accept ..., Turn in ...).
+-- The name of an objective without its numbers: "3/12 Kobold Laborer", "Kobold Laborer slain: 3/12",
+-- "Kobold Laborer: 3/12" all give "Kobold Laborer". The one count shown is ours (from the quest log).
 local function stripCounts(text)
     local out = tostring(text or "")
-    out = out:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
-    out = out:gsub("%s+slain$", ""):gsub("%s+killed$", "")
-    return out
+    for _ = 1, 3 do
+        out = (out:gsub("^%s*%d+%s*/%s*%d+%s*", ""))
+        out = (out:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", ""))
+        out = (out:gsub("%s*:%s*$", ""))
+        out = (out:gsub("%s+slain$", ""))
+        out = (out:gsub("%s+killed$", ""))
+    end
+    return (out:gsub("^%s+", ""):gsub("%s+$", ""))
 end
+G.stripCounts = stripCounts
 
 -- First unfinished objective of a quest in the live log: { n, cls, name, have, need }.
 function G.objective(qid)
@@ -286,7 +342,7 @@ function G.objectiveLine(o, from, at)
     local count = (o.have and o.need) and string.format(" (%d/%d)", o.have, o.need) or ""
     local line
     if o.cls == "monster" then
-        line = (o.need and o.need > 1) and string.format("Kill %d %s%s", o.need, o.name, count) or ("Kill " .. o.name .. count)
+        line = "Kill " .. o.name .. count
         return at and (line .. " near " .. at) or line
     elseif o.cls == "item" then
         line = "Collect " .. o.name .. count .. (from and (" from " .. from) or "")
@@ -330,7 +386,7 @@ end
 
 -- True when the stop is in another zone (another map) than the player.
 function G.otherZone(here, stop)
-    return here and stop and here.map ~= stop.map
+    return here and stop and not G.sameZone(here, stop)
 end
 
 -- ------------------------------------------------------------------ guiding
@@ -501,7 +557,7 @@ function G.dropFlights(st, here)
             break
         end
     end
-    if not (real and here.map == real.map) then
+    if not (real and G.sameZone(here, real)) then
         return false
     end
     if cur.verb == "fly" then

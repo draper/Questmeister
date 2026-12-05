@@ -164,7 +164,7 @@ function F.plan(here, stop)
     if not (here.wx and stop.wx) or here.wi ~= stop.wi then
         return nil, "other continent"
     end
-    if here.map == stop.map then
+    if here.map == stop.map or (NAV.G and NAV.G.sameZone(here, stop)) then
         return nil, "same zone"
     end
     local straight = NAV.yards(here, stop)

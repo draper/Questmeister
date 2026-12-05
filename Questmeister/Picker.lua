@@ -344,6 +344,10 @@ end
 
 -- Approximate compass direction from here to p. Same map: map axes (x east, y south).
 function PK.bearing(here, p)
+    if here and p and here.map ~= p.map and NAV.G and NAV.G.sameZone(here, p) then
+        local d = NAV.G.compass(here, p) -- a subzone map to its parent: convert through the world
+        return d
+    end
     if not (here and p and here.map == p.map) then
         return nil
     end
@@ -425,7 +429,7 @@ function PK.rowText(t, cand, here)
     else
         step = tostring(t.title)
     end
-    local label = PK.candText(cand)
+    local label = PK.shortLabel(cand)
     local yd = here and PK.legYards(here, cand.stops)
     local dist
     if yd then
@@ -433,7 +437,7 @@ function PK.rowText(t, cand, here)
         dist = string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) .. (dir and (", " .. dir) or "")
     else
         dist = PK.farText(here, cand.stops[1])
-        if not dist and here and first and here.map ~= first.map then
+        if not dist and here and first and not (NAV.G and NAV.G.sameZone(here, first)) then
             dist = "Head to " .. (NAV.G and (NAV.G.where(first)) or ZF.mapName(first.map) or "the next zone")
         end
     end
@@ -1552,6 +1556,22 @@ end
 
 -- A candidate's label for the strip and pin tooltips. A lone option says nothing the
 -- number does not ("only known giver spot"), so it gets no label.
+-- The label a row shows before the step: the spawn count and the cluster talk are left out
+-- ("nearest cluster, also densest (18 spawns)" says nothing the step does not), and the
+-- first route, the nearest one, needs no label.
+function PK.shortLabel(cand)
+    local full = PK.candText(cand)
+    if full == "" then
+        return ""
+    end
+    local s = full:gsub("%s*%(%d+ spawns%)", "")
+    if s:match("^nearest cluster") or s:match("^nearest ") then
+        return ""
+    end
+    s = s:gsub("^densest cluster$", "Densest"):gsub("^next nearest cluster$", "Next nearest")
+    return (s:gsub("^%l", string.upper))
+end
+
 function PK.candText(cand)
     if not cand or not PK.cands or #PK.cands <= 1 or cand.only then
         return ""
