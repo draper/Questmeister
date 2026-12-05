@@ -998,6 +998,12 @@ function G.Command(arg)
     elseif arg == "flights on" or arg == "flights off" then
         db().settings.navFlights = (arg == "flights on")
         P("route through flight masters " .. (arg == "flights on" and "on" or "off") .. ".")
+    elseif arg == "bar" or arg == "bar panel" or arg == "bar minimap" or arg == "bar top" then
+        local B = NAV.Bar
+        if arg ~= "bar" and B then
+            B.setMode(string.sub(arg, 5))
+        end
+        P("route bar sits at: " .. (B and B.mode() or "panel") .. " (panel = under the Questmeister panel, minimap = under the minimap, top = top of the screen).")
     elseif arg == "popup on" or arg == "popup off" then
         db().settings.navPopup = (arg == "popup on")
         if arg == "popup off" and NAV.Pop then
@@ -1015,6 +1021,6 @@ function G.Command(arg)
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | flights on | flights off | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
 end

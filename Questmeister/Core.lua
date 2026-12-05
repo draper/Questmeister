@@ -82,6 +82,7 @@ local NAV = {
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
         navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
         navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Ed, Dec 5: on by default)
+        navBarAt = "panel",         -- Dec 5 2026: where the route bar sits: panel | minimap | top (NavBar.lua)
         navFlights = true,          -- Dec 5 2026: another zone: go to the nearest flight master and fly (Flight.lua)
         navPopup = true,            -- Dec 5 2026: next-step popup beside the clicked row, strip row or pin (Popup.lua)
         navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
@@ -107,6 +108,13 @@ local function db()
     if s.navLiveMigrated == nil then
         s.navLiveMigrated = true
         s.navLiveArrow = true
+    end
+    -- One time (Dec 5 2026): the route bar used to sit at the top of the screen. Move it to the panel; any
+    -- saved top position (navBarPoint, navBarX, navBarY, none are written today) is dropped.
+    if s.navBarMigrated == nil then
+        s.navBarMigrated = true
+        s.navBarAt = "panel"
+        s.navBarPoint, s.navBarX, s.navBarY = nil, nil, nil
     end
     if s.verbose == nil then
         s.verbose = DEFAULTS.verbose
