@@ -102,7 +102,15 @@ local function newObj(objType, parent)
         return v[1], v[2], v[3], v[4]
     end
     o.SetRotation = function(self, ang) self._rot = ang end
-    o.SetText = function(self, s) self._text = s end
+    o.SetFont = function(self, pth, size) self._font = pth; return true end
+    o.SetFontObject = function(self, obj) self._font = obj end
+    o.GetFont = function(self) return self._font end
+    o.SetText = function(self, s)
+        if self._type == "FontString" and not self._font then
+            error("FontString:SetText(): Font not set")
+        end
+        self._text = s
+    end
     o.GetText = function(self) return self._text end
     o.SetTextColor = function(self, r, g, b, a) self._tc = { r, g, b, a or 1 } end
     o.SetAlpha = function(self, a) self._alpha = a end
@@ -419,6 +427,18 @@ for _, r in ipairs(LS.rows) do
     end
 end
 ok(not still, "accent drops when Three Lanes is closed")
+
+-- A row lost to an earlier failed build is made again, and rebuild never reaches for a nil row.
+do
+    local saved = LS.rows[3]
+    LS.rows[3] = nil
+    local fine, msg = pcall(LS.rebuild)
+    ok(fine, "rebuild with a missing row does not error (" .. tostring(msg) .. ")")
+    ok(LS.rows[3] ~= nil, "missing row is made again on the next ensure")
+    if not LS.rows[3] then
+        LS.rows[3] = saved
+    end
+end
 
 -- Hide cancels the ticker.
 f:Hide()

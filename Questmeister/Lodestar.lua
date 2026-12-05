@@ -796,8 +796,34 @@ function LS.onLanesOpened()
 end
 
 -- ------------------------------------------------------------------ paint / life cycle
+local function rowsReady()
+    if not LS.rows then
+        return false
+    end
+    for i = 1, 4 do
+        if not LS.rows[i] then
+            return false
+        end
+    end
+    return true
+end
+LS.rowsReady = rowsReady
+
 function LS.ensure()
     if LS.frame then
+        if not rowsReady() then
+            -- An earlier build of the rows failed part way: make the missing ones now.
+            LS.rows = LS.rows or {}
+            for i = 1, 4 do
+                if not LS.rows[i] then
+                    local ok, r = pcall(makeRow, LS.frame, i)
+                    if ok and r then
+                        LS.rows[i] = r
+                        r:Hide()
+                    end
+                end
+            end
+        end
         return LS.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLodestar", UIParent)
@@ -848,6 +874,9 @@ end
 
 function LS.paint(entries)
     local f = LS.ensure()
+    if not rowsReady() then
+        return
+    end
     entries = entries or LS.entries or {}
     LS.entries = entries
     local n = #entries
@@ -914,6 +943,12 @@ function LS.rebuild(keepList)
         return
     end
     local f = LS.ensure()
+    if not rowsReady() then
+        -- Rows could not be made (see the chat log); stay hidden rather than error every sync.
+        f:Hide()
+        LS.cancelTicker()
+        return
+    end
     local entries = keepList and LS.entries or LS.collect()
     if keepList and (not entries or #entries == 0) then
         entries = LS.collect()
