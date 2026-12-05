@@ -39,7 +39,7 @@ local function newObj(objType, parent)
         "GetName", "GetObjectType", "CreateFontString", "CreateTexture", "CreateLine",
         "SetBlendMode", "SetAlpha", "GetAlpha", "SetShadowColor", "SetShadowOffset",
         "SetFont", "SetWordWrap", "SetRotation", "GetPoint", "RegisterForClicks",
-        "GetVertexColor", "GetTexture",
+        "GetVertexColor", "GetTexture", "SetGradient", "SetGradientAlpha",
     }
     for _, m in ipairs(names) do
         if o[m] == nil then
@@ -114,6 +114,8 @@ local function newObj(objType, parent)
     o.GetText = function(self) return self._text end
     o.SetTextColor = function(self, r, g, b, a) self._tc = { r, g, b, a or 1 } end
     o.SetAlpha = function(self, a) self._alpha = a end
+    o.SetGradientAlpha = function(self, ...) self._gradA = { ... } end
+    o.SetGradient = function(self, ...) self._grad = { ... } end
     o.GetAlpha = function(self) return self._alpha end
     o.SetBlendMode = function(self, m) self._blend = m end
     o.RegisterEvent = function(self, e) self._events[e] = true end
@@ -399,7 +401,11 @@ end
 ok(not rowChrome, "rows have no neon chrome of their own")
 local neo = QM.NeonInfo(f)
 ok(neo and neo.fillAlpha == 0.73, "wrap uses Light 73 percent fill")
+ok(neo and neo.headerAlpha == 0.92, "header band fill is 0.92")
+ok(neo and neo.headerH == LS.TOP_H, "header band covers the active-quest top row")
+ok(neo and neo.fadeH == 16, "header fade is 16 px below the top row")
 ok(f:GetAlpha() == 1, "wrap does not SetAlpha the frame")
+ok(neo.headerFill and neo.headerFill._shown == true, "header band is shown on the wrap")
 
 -- Selected state: wash plus 3 px accent while Three Lanes is open.
 LS.placeLanes()

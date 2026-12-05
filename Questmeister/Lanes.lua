@@ -841,6 +841,10 @@ function NAV.TL.ensure()
     f:Hide()
     if QM.ApplyNeonChrome then
         QM.ApplyNeonChrome(f, { fill = (NAV.on("lanesGlass") and "light" or "solid"), state = "idle" })
+        if QM.ApplyNeonHeaderBand then
+            -- Title, tabs, Show Elite and the summary, down to the top of the lane headers.
+            QM.ApplyNeonHeaderBand(f, -T.TOP)
+        end
     else
         T.bd(f, 0.035, 0.035, 0.04, 0.96, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1, 2)
     end

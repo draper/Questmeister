@@ -1,5 +1,6 @@
--- Questmeister Chrome.lua (0.2.4, Dec 5 2026): shared neon rim and bloom for the
--- route bar, the next-step popup, Three Lanes, and the quest text reader.
+-- Questmeister Chrome.lua (0.2.5.4, Dec 5 2026): shared neon rim and bloom for the
+-- route bar, the next-step popup, Three Lanes, Lodestar, and the quest text reader.
+-- Light fill may add a denser top band (0.92) that fades to the 0.73 body over 16 px.
 -- Same tube art as Traymeister (neon-rim, neon-glow). Glow geometry matches
 -- Traymeister.lua: 9-slice l/r/t/b = 32 (1x units), idle outset 24, glow alpha
 -- capped at 0.8. States only swap vertex, outset, and show/hide. No OnUpdate.
@@ -151,19 +152,121 @@ local function applyState(neo, stateName, height)
     end
 end
 
+local HEADER_A = 0.92
+local LIGHT_A = 0.73
+local FADE_H = 16
+
+local function colourFill(tx, a)
+    if not tx then
+        return
+    end
+    tx:SetVertexColor(FILL_RGB[1], FILL_RGB[2], FILL_RGB[3], a)
+    -- never SetAlpha on the parent frame; texture alpha stays 1, colour carries the value
+    if tx.SetAlpha then
+        pcall(tx.SetAlpha, tx, 1)
+    end
+end
+
+local function placeBodyFill(neo)
+    local f, fill = neo.frame, neo.fill
+    if not (f and fill and fill.ClearAllPoints) then
+        return
+    end
+    fill:ClearAllPoints()
+    if neo.fillMode == "light" and neo.headerH then
+        local top = -(neo.headerH + (neo.fadeH or FADE_H))
+        fill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, top)
+        fill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+    else
+        fill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+        fill:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+    end
+end
+
+local function showTex(tx, on)
+    if not tx then
+        return
+    end
+    if on then
+        tx:Show()
+    else
+        tx:Hide()
+    end
+end
+
+local function syncHeader(neo)
+    if not neo or not neo.headerH then
+        return
+    end
+    local light = neo.fillMode == "light"
+    if not light then
+        showTex(neo.headerFill, false)
+        showTex(neo.headerFade, false)
+        showTex(neo.headerFadeA, false)
+        showTex(neo.headerFadeB, false)
+        placeBodyFill(neo)
+        return
+    end
+    showTex(neo.headerFill, true)
+    if neo.fadeByGradient then
+        showTex(neo.headerFade, true)
+        showTex(neo.headerFadeA, false)
+        showTex(neo.headerFadeB, false)
+    else
+        showTex(neo.headerFade, false)
+        showTex(neo.headerFadeA, true)
+        showTex(neo.headerFadeB, true)
+    end
+    placeBodyFill(neo)
+end
+
 local function setFill(neo, mode)
     mode = (mode == "light") and "light" or "solid"
-    local a = (mode == "light") and 0.73 or 1
+    local a = (mode == "light") and LIGHT_A or 1
     neo.fillMode = mode
     neo.fillAlpha = a
     if neo.fill then
-        neo.fill:SetVertexColor(FILL_RGB[1], FILL_RGB[2], FILL_RGB[3], a)
-        -- never SetAlpha on the parent frame
-        if neo.fill.SetAlpha then
-            -- colour already carries alpha; leave texture alpha at 1
-            pcall(neo.fill.SetAlpha, neo.fill, 1)
+        colourFill(neo.fill, a)
+    end
+    syncHeader(neo)
+end
+
+local function paintFade(tx, topA, botA)
+    local r, g, b = FILL_RGB[1], FILL_RGB[2], FILL_RGB[3]
+    if not tx then
+        return false
+    end
+    -- VERTICAL: first colour is the bottom, second is the top.
+    if tx.SetGradientAlpha then
+        local ok = pcall(tx.SetGradientAlpha, tx, "VERTICAL", r, g, b, botA, r, g, b, topA)
+        if ok then
+            return true
         end
     end
+    if tx.SetGradient then
+        local bot, top
+        if CreateColor then
+            bot = CreateColor(r, g, b, botA)
+            top = CreateColor(r, g, b, topA)
+        end
+        if bot and top then
+            local ok = pcall(tx.SetGradient, tx, "VERTICAL", bot, top)
+            if ok then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function makeBandTex(frame, sub)
+    local tx = frame:CreateTexture(nil, "BACKGROUND", nil, sub or 1)
+    if tx.SetColorTexture then
+        tx:SetColorTexture(1, 1, 1, 1)
+    else
+        tx:SetTexture(MEDIA .. "fill")
+    end
+    return tx
 end
 
 -- ApplyNeonChrome(frame, opts)
@@ -237,7 +340,9 @@ function QM.ApplyNeonChrome(frame, opts)
             thumbHot = MEDIA .. "scroll-thumb-hot",
         }
         frame._neon = neo
+        neo.frame = frame
     end
+    neo.frame = neo.frame or frame
     if opts.shadow then
         local list = opts.shadow
         for i = 1, #list do
@@ -269,6 +374,79 @@ function QM.SetNeonFill(frame, mode)
     end
     setFill(neo, mode)
     return neo
+end
+
+-- ApplyNeonHeaderBand(frame, headerH)
+-- Solid 0.92 fill for headerH pixels at the top, then a 16 px fade to the 0.73 body.
+-- Only shown when the wrap uses light fill. Sits on BACKGROUND sublevel 1, above the
+-- body fill and under child hover wash / selected accent, inside the rim. Never
+-- SetAlpha on the frame.
+function QM.ApplyNeonHeaderBand(frame, headerH)
+    if not frame then
+        return nil
+    end
+    headerH = tonumber(headerH) or 0
+    if headerH < 1 then
+        return nil
+    end
+    local neo = frame._neon
+    if not neo then
+        neo = QM.ApplyNeonChrome(frame, { fill = "light", state = "idle" })
+    end
+    if not neo then
+        return nil
+    end
+    neo.frame = neo.frame or frame
+    neo.headerH = headerH
+    neo.fadeH = FADE_H
+    neo.headerAlpha = HEADER_A
+    if not neo.headerFill then
+        -- sublevel 1: above the body fill (0), under the rim (BORDER)
+        neo.headerFill = makeBandTex(frame, 1)
+        neo.headerFade = makeBandTex(frame, 1)
+        neo.headerFadeA = makeBandTex(frame, 1)
+        neo.headerFadeB = makeBandTex(frame, 1)
+    end
+    neo.headerFill:ClearAllPoints()
+    neo.headerFill:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    neo.headerFill:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    neo.headerFill:SetHeight(headerH)
+    colourFill(neo.headerFill, HEADER_A)
+
+    neo.headerFade:ClearAllPoints()
+    neo.headerFade:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -headerH)
+    neo.headerFade:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -headerH)
+    neo.headerFade:SetHeight(FADE_H)
+    colourFill(neo.headerFade, (HEADER_A + LIGHT_A) * 0.5)
+    local faded = paintFade(neo.headerFade, HEADER_A, LIGHT_A)
+    neo.fadeByGradient = faded and true or false
+    if not faded then
+        local half = FADE_H / 2
+        neo.headerFadeA:ClearAllPoints()
+        neo.headerFadeA:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -headerH)
+        neo.headerFadeA:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -headerH)
+        neo.headerFadeA:SetHeight(half)
+        colourFill(neo.headerFadeA, HEADER_A * (2 / 3) + LIGHT_A * (1 / 3))
+        neo.headerFadeB:ClearAllPoints()
+        neo.headerFadeB:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(headerH + half))
+        neo.headerFadeB:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -(headerH + half))
+        neo.headerFadeB:SetHeight(half)
+        colourFill(neo.headerFadeB, HEADER_A * (1 / 3) + LIGHT_A * (2 / 3))
+    end
+    syncHeader(neo)
+    return neo
+end
+
+function QM.NeonHeaderAlpha()
+    return HEADER_A
+end
+
+function QM.NeonLightFillAlpha()
+    return LIGHT_A
+end
+
+function QM.NeonHeaderFadeH()
+    return FADE_H
 end
 
 function QM.NeonInfo(frame)

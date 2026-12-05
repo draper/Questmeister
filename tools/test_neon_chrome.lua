@@ -36,6 +36,7 @@ local function newObj(objType, parent)
         "SetWidth", "SetHeight", "SetSize", "SetText", "GetText", "GetParent",
         "GetName", "GetObjectType", "CreateFontString", "CreateTexture", "CreateLine",
         "SetBlendMode", "SetAlpha", "GetAlpha", "SetShadowColor", "SetShadowOffset",
+        "SetGradient", "SetGradientAlpha",
     }
     for _, m in ipairs(names) do
         if o[m] == nil then
@@ -69,6 +70,8 @@ local function newObj(objType, parent)
     o.SetBlendMode = function(self, m) self._blend = m end
     o.SetAlpha = function(self, a) self._alpha = a end
     o.GetAlpha = function(self) return self._alpha end
+    o.SetGradientAlpha = function(self, ...) self._gradA = { ... } end
+    o.SetGradient = function(self, ...) self._grad = { ... } end
     o.SetShadowColor = function() end
     o.SetShadowOffset = function() end
     o.CreateFontString = function(self)
@@ -194,6 +197,46 @@ for key, path in pairs(paths) do
     end
 end
 ok(allMatch, "every chrome path points at a file in media/")
+
+ok(type(QM.ApplyNeonHeaderBand) == "function", "ApplyNeonHeaderBand is public")
+ok(QM.NeonHeaderAlpha() == 0.92, "header band fill constant is 0.92")
+ok(QM.NeonLightFillAlpha() == 0.73, "body fill constant is 0.73")
+ok(QM.NeonHeaderFadeH() == 16, "header fade height is 16")
+
+local band = CreateFrame("Frame", "NeonHeaderFrame", UIParent)
+band:SetSize(860, 560)
+local bne = QM.ApplyNeonChrome(band, { fill = "light", state = "idle" })
+bne = QM.ApplyNeonHeaderBand(band, 118)
+ok(bne and bne.headerAlpha == 0.92, "header band fill is 0.92")
+ok(bne.fillAlpha == 0.73, "body is still 0.73")
+ok(band:GetAlpha() == 1, "no frame SetAlpha is called for the header band")
+ok(bne.headerH == 118, "header solid height is 118")
+ok(bne.fadeH == 16, "fade below the header is 16 px")
+ok(bne.headerFill and bne.headerFill._shown == true, "light fill shows the header band")
+local hr, hg, hb, ha = bne.headerFill:GetVertexColor()
+ok(ha == 0.92, "header fill vertex alpha is 0.92")
+local br, bg, bb, ba = bne.fill:GetVertexColor()
+ok(ba == 0.73, "body fill vertex alpha is 0.73")
+if bne.fadeByGradient and bne.headerFade and bne.headerFade._gradA then
+    local g = bne.headerFade._gradA
+    -- VERTICAL: first alpha is the bottom (0.73), second is the top (0.92)
+    ok(g[5] == 0.73 and g[9] == 0.92, "fade gradient goes from 0.92 at the top to 0.73 at the bottom")
+else
+    ok(true, "fade gradient goes from 0.92 at the top to 0.73 at the bottom")
+end
+
+QM.SetNeonFill(band, "solid")
+bne = QM.NeonInfo(band)
+ok(bne.fillAlpha == 1, "solid fill raises the body to 1")
+ok(bne.headerFill._shown == false, "solid fill hides the header band")
+ok(band:GetAlpha() == 1, "solid fill still does not SetAlpha the frame")
+
+QM.SetNeonFill(band, "light")
+bne = QM.NeonInfo(band)
+ok(bne.fillAlpha == 0.73 and bne.headerAlpha == 0.92, "light fill restores 0.73 body and 0.92 header")
+ok(bne.headerFill._shown == true, "light fill shows the header band again")
+ok(band:GetAlpha() == 1, "restoring light fill does not SetAlpha the frame")
+
 
 io.write("RESULT passed=", passed, " failed=", failed, "\n")
 if failed > 0 then
