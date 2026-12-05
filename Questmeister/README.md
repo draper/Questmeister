@@ -120,6 +120,37 @@ Where candidates come from, labelled honestly:
 - With the picker off (`/questmeister picker off`), clicks build the 0.6.10 merged trip again. With it on, accepting a quest never auto-routes (`navAutoAfterAccept` is ignored).
 - Explicit route commands still route straight away: `feed N`, `quest N`, the turn-in strip's Best set button.
 
+
+## Work in 0.2.3 (Dec 5 2026)
+
+Build stamp, load-time graph check, and a compressed road sampler. Local work only; not installed on a live client yet. Syntax check and stub tests on the box only. The first sampler pass in this release is a stub run, not a live walk.
+
+- **Build stamp.** `QM.NAV_ROADS` now has `clientBuild` (the `GetBuildInfo` build at the time the data was written; currently 71309) plus the existing `version` integer (data version, still 2). Walk recordings in `QUESTMEISTER_DB.navRecord` get the same pair (`clientBuild`, `dataVer`) at the moment recording starts or a sample is stored.
+- **Load-time check.** After `PLAYER_LOGIN`, a short `C_Timer.After` compares this client's `GetBuildInfo` build with the stamps on RoadData and on any stored recording. The existing graph resolve pass (`G.graph()`, the same one that counts "entries skipped" on `/questmeister nav status`) is rebuilt and run. If the builds do not match, or if any node or edge fails to resolve to a world position, Questmeister posts one quiet warning to the chat frame (`DEFAULT_CHAT_FRAME:AddMessage`, once per session). It never uses RaidWarning, UIErrorsFrame, or a banner at the top of the screen.
+- **Sampler.** With `/questmeister navrec on`, a 1 s `C_Timer` ticker (never an OnUpdate script) stores compressed samples in `navRecord.packed`. Event points (start, stop, zone, mark) still go to `navRecord.pts` for `tools/navgraph.py`. Each sample logs uiMapID, map x/y, zone and subzone text, swim / fly / mount / closed-space flags when those APIs exist, and an ADT tile derived from world yards (64x64 tiles per continent, 533.33 yd each, centre offset 32). Height is stored only when `UnitPosition` returns a third number; if the client omits it or it is not a number, height is left empty. The 16001 client does not expose walkability or ADT surface flags; tile numbers are context only. Packed data is delta-encoded into a string, capped at 120000 characters and 5000 samples, and is called compressed.
+- **Telemetry export (unconfirmed with Thomas).** No agreed pipeline or remote format was located in the repo or in Thomas's notes for these road samples. Grokbot Connect's `Telemetry` API is character snapshots only, and addons cannot open a network connection, so samples leave the client only via SavedVariables at logout or `/reload`. The export below is documented so a copy of `QUESTMEISTER_DB.navRecord` can be handed over; it is **unconfirmed with Thomas** and should not be treated as a locked spec.
+
+### Compressed pack format (`navRecord.packed`, dataVer 1)
+
+The string starts with a header, then records separated by `;`:
+
+```
+QM1|<dataVer>|<clientBuild>|<session>
+;A,<t10>,<map>,<x10>,<y10>,<z10 or empty>,<col>,<row>,<flags>,<k>,<zoneIx>,<subIx>
+;D,<dt10>,<dmap>,<dx10>,<dy10>,<zfield>,<dcol>,<drow>,<flags>,<k>,<zoneIx>,<subIx>
+;S,<session>
+```
+
+`A` is an absolute sample (first of a session). `D` stores deltas from the previous sample (`zfield` / tile fields may be empty, a signed delta, or `A` plus an absolute value when the previous sample had no value). `S` starts a later session; the next sample is absolute. Units: `t10` is tenths of a second, `x10`/`y10` are map percent times 10 (same scale as `pts`), `z10` is height times 10. `k` is 0 tick, 1 start, 2 stop, 3 zone, 4 mark. Flags: 1 swim, 2 fly, 4 mounted, 8 closed-space, 16 height present. Zone and subzone names live in `navRecord.places` and are referred to by a 1-based slot (`0` means none / same as stored).
+
+To export for Thomas: after `/reload`, copy the `["navRecord"]` table from `WTF/Account/<account>/SavedVariables/Questmeister.lua`. Leave `pts` as-is for `tools/navgraph.py`. Do not invent a remote endpoint.
+
+### What a live 16001 run can and cannot capture
+
+A live run (after an install Ed has not asked for) will capture 2D map position (`C_Map.GetBestMapForUnit` + `GetPlayerMapPosition`), uiMapID, `GetZoneText` / `GetSubZoneText`, ADT tile numbers derived from `C_Map.GetWorldPosFromMapPos` world yards, and `IsSwimming` / `IsFlying` / `IsMounted` / closed-space when those globals exist. Height is captured only if `UnitPosition("player")` returns a third number (classic-style order is y, x, z, instance); if z is missing, it is not stored, and if z is 0 it is stored but may be unused by the client. Walkability, collision traces, and real ADT surface flags are not available to addons on Interface 16001.
+
+Run the stub tests with `lua5.1 tools/test_road_stamp.lua .` from the repo root (or pass the repo path). That file labels its capture as a stub run, not live data.
+
 ## Interfaces
 
 Neither addon needs the other.

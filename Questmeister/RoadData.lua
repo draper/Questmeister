@@ -1,4 +1,4 @@
--- Questmeister RoadData.lua (0.2.2, Dec 5 2026): road graph for Questmeister's own
+-- Questmeister RoadData.lua (0.2.3, Dec 5 2026): road graph for Questmeister's own
 -- navigation (Guide.lua). Our own data. Nothing here comes from Shortest Path Forever.
 --
 -- Where the points come from (see SPEC "Own navigation"):
@@ -20,6 +20,7 @@ local _, QM = ...
 
 QM.NAV_ROADS = {
     version = 2,
+    clientBuild = 71309,
     -- How good each zone's graph is. All are approximate; none is surveyed.
     zones = {
         [1453] = "approximate (guard posts)", [1429] = "approximate, medium", [1436] = "approximate, low-medium",

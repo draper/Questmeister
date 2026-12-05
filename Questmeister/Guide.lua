@@ -1,4 +1,4 @@
--- Questmeister Guide.lua (0.2.1 work, Dec 5 2026): Questmeister's own navigation, phase 1.
+-- Questmeister Guide.lua (0.2.3, Dec 5 2026): Questmeister's own navigation, phase 1.
 local _, QM = ...
 local NAV, ZF = QM.NAV, QM.ZF
 local asNumber, db, pcallVal, public = QM.asNumber, QM.db, QM.pcallVal, QM.public
@@ -990,14 +990,424 @@ end
 -- ------------------------------------------------------------------ recorder
 -- /questmeister navrec on: saves where you start and stop moving and change zone, and
 -- /questmeister navmark saves a marked spot, into QUESTMEISTER_DB.navRecord. Our own road
--- data comes from these (tools/navgraph.py). Capped at G.REC_MAX points.
+-- data comes from these (tools/navgraph.py). Capped at G.REC_MAX points. A 1 s C_Timer
+-- ticker (never an OnUpdate script) also appends compressed samples: map, x, y, height
+-- when UnitPosition returns a third number, ADT tile from world yards, zone and subzone
+-- text, and swim / fly / mount / closed-space flags. Stamp clientBuild and dataVer at the
+-- moment data is recorded.
 G.REC_MAX = 5000
+G.SAMP_VER = 1
+G.SAMP_TICK = 1
+G.PACK_MAX = 120000
+G.TILE_YD = 1600 / 3
+
+local KCODE = { tick = 0, start = 1, stop = 2, zone = 3, mark = 4 }
+local KNAME = { [0] = "tick", [1] = "start", [2] = "stop", [3] = "zone", [4] = "mark" }
+
+local function splitBy(s, sep)
+    local out, start, n = {}, 1, #s
+    while true do
+        local at
+        for i = start, n do
+            if string.sub(s, i, i) == sep then
+                at = i
+                break
+            end
+        end
+        if not at then
+            out[#out + 1] = string.sub(s, start)
+            return out
+        end
+        out[#out + 1] = string.sub(s, start, at - 1)
+        start = at + 1
+        if start > n + 1 then
+            out[#out + 1] = ""
+            return out
+        end
+    end
+end
+
+local function flagOf(name)
+    local fn = _G[name]
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local ok, v = pcall(fn)
+    if not ok then
+        return nil
+    end
+    return v and true or false
+end
+
+local function closedSpace()
+    local fn = _G["Is" .. "In" .. "doors"]
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local ok, v = pcall(fn)
+    if not ok then
+        return nil
+    end
+    return v and true or false
+end
+
+local function internPlace(r, name)
+    if type(name) ~= "string" or name == "" then
+        return 0
+    end
+    r.places = r.places or {}
+    local list = r.places
+    for n = 1, #list do
+        if list[n] == name then
+            return n
+        end
+    end
+    if #list >= 256 then
+        return 0
+    end
+    list[#list + 1] = name
+    return #list
+end
+
+local function nowTime()
+    if type(GetTime) == "function" then
+        local ok, v = pcall(GetTime)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    if type(time) == "function" then
+        local ok, v = pcall(time)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    return 0
+end
+
+function G.clientBuild()
+    if type(GetBuildInfo) ~= "function" then
+        return nil
+    end
+    local ok, _ver, b = pcall(GetBuildInfo)
+    if not ok then
+        return nil
+    end
+    return tonumber(b)
+end
+
+-- ADT tile from world yards: 64x64 tiles per continent, 533.33 yd each (1600/3),
+-- centre offset 32. col = floor(32 - wy / size), row = floor(32 - wx / size),
+-- using wx, wy as returned by C_Map.GetWorldPosFromMapPos / ZF.worldPos.
+function G.adtTile(wx, wy)
+    if type(wx) ~= "number" or type(wy) ~= "number" then
+        return nil, nil
+    end
+    local size = G.TILE_YD
+    return math.floor(32 - wy / size), math.floor(32 - wx / size)
+end
+
+function G.apiLimits()
+    local out = {
+        mapPos = type(C_Map) == "table" and type(C_Map.GetPlayerMapPosition) == "function",
+        bestMap = type(C_Map) == "table" and type(C_Map.GetBestMapForUnit) == "function",
+        worldPos = type(C_Map) == "table" and type(C_Map.GetWorldPosFromMapPos) == "function",
+        unitPos = type(UnitPosition) == "function",
+        height = false,
+        heightNote = "UnitPosition is not present, so height is not stored.",
+        zoneText = type(GetZoneText) == "function",
+        subZoneText = type(GetSubZoneText) == "function",
+        swim = type(_G.IsSwimming) == "function",
+        fly = type(_G.IsFlying) == "function",
+        mount = type(_G.IsMounted) == "function",
+        closed = type(_G["Is" .. "In" .. "doors"]) == "function",
+        walkable = false,
+        walkableNote = "The 16001 client does not expose walkability or ADT surface flags to addons. Tile numbers are derived from world yards only, as context.",
+    }
+    if out.unitPos then
+        local ok, _a, _b, c = pcall(UnitPosition, "player")
+        if ok and type(c) == "number" then
+            out.height = true
+            out.heightVal = c
+            out.heightNote = "UnitPosition returned a third number (" .. tostring(c) .. "). Stored as height. On some classic clients this value is 0 or unused; it is still logged when it is a number."
+        elseif ok then
+            out.height = false
+            out.heightNote = "UnitPosition is present but the third return is " .. type(c) .. ", so height is not stored."
+        else
+            out.heightNote = "UnitPosition raised an error; height is not stored."
+        end
+    end
+    return out
+end
+
+function G.capture()
+    local here = NAV.playerPos()
+    if not here then
+        return nil
+    end
+    local wx, wy, wi
+    if type(here.wx) == "number" and type(here.wy) == "number" then
+        wx, wy, wi = here.wx, here.wy, here.wi
+    elseif ZF and ZF.worldPos then
+        wx, wy, wi = ZF.worldPos(here.map, here.x, here.y)
+    end
+    local ux, uy, uz, inst
+    if type(UnitPosition) == "function" then
+        local ok, a, b, c, d = pcall(UnitPosition, "player")
+        if ok then
+            -- UnitPosition returns y, x, z, instance on classic-style clients.
+            uy, ux, uz, inst = a, b, c, d
+        end
+    end
+    local z, hasZ = nil, false
+    if type(uz) == "number" then
+        z, hasZ = uz, true
+    end
+    if wx == nil and type(ux) == "number" and type(uy) == "number" then
+        wx, wy = ux, uy
+        wi = inst
+    end
+    local col, row = G.adtTile(wx, wy)
+    local zoneName, subName
+    if type(GetZoneText) == "function" then
+        local ok, v = pcall(GetZoneText)
+        if ok and type(v) == "string" then
+            zoneName = v
+        end
+    end
+    if type(GetSubZoneText) == "function" then
+        local ok, v = pcall(GetSubZoneText)
+        if ok and type(v) == "string" then
+            subName = v
+        end
+    end
+    local flags = 0
+    if flagOf("IsSwimming") then
+        flags = flags + 1
+    end
+    if flagOf("IsFlying") then
+        flags = flags + 2
+    end
+    if flagOf("IsMounted") then
+        flags = flags + 4
+    end
+    local closed = closedSpace()
+    if closed then
+        flags = flags + 8
+    end
+    if hasZ then
+        flags = flags + 16
+    end
+    return {
+        map = here.map,
+        x = math.floor(here.x * 1000 + 0.5) / 10,
+        y = math.floor(here.y * 1000 + 0.5) / 10,
+        wx = wx, wy = wy, wi = wi or inst,
+        z = z, hasZ = hasZ,
+        col = col, row = row,
+        zone = zoneName, sub = subName,
+        flags = flags,
+        closed = closed,
+        t = nowTime(),
+    }
+end
+
+function G.stampRec(r)
+    if type(r) ~= "table" then
+        return
+    end
+    r.dataVer = r.dataVer or G.SAMP_VER
+    if not r.clientBuild then
+        r.clientBuild = G.clientBuild()
+    end
+end
+
+function G.packReset()
+    G.packState = nil
+end
+
+function G.packAppend(r, cap, kname)
+    if type(r) ~= "table" or type(cap) ~= "table" then
+        return false
+    end
+    if type(r.packed) ~= "string" then
+        r.packed = string.format("QM1|%d|%s|%d", r.dataVer or G.SAMP_VER, tostring(r.clientBuild or 0), r.session or 0)
+    end
+    if #r.packed >= G.PACK_MAX or (r.nPack or 0) >= G.REC_MAX then
+        return false
+    end
+    local k = KCODE[kname] or 0
+    local x10 = math.floor((cap.x or 0) * 10 + 0.5)
+    local y10 = math.floor((cap.y or 0) * 10 + 0.5)
+    local z10
+    if cap.hasZ then
+        z10 = math.floor((cap.z or 0) * 10 + 0.5)
+    end
+    local t10 = math.floor((cap.t or 0) * 10 + 0.5)
+    local zix = internPlace(r, cap.zone)
+    local six = internPlace(r, cap.sub)
+    local col, row = cap.col, cap.row
+    local prev = G.packState
+    local chunk
+    if not prev then
+        chunk = string.format(";A,%d,%d,%d,%d,%s,%s,%s,%d,%d,%d,%d",
+            t10, cap.map or 0, x10, y10,
+            z10 and tostring(z10) or "",
+            col and tostring(col) or "",
+            row and tostring(row) or "",
+            cap.flags or 0, k, zix, six)
+    else
+        local zfield
+        if z10 == nil then
+            zfield = ""
+        elseif prev.z10 == nil then
+            zfield = "A" .. tostring(z10)
+        else
+            zfield = tostring(z10 - prev.z10)
+        end
+        local colField
+        if col == nil then
+            colField = ""
+        elseif prev.col == nil then
+            colField = "A" .. tostring(col)
+        else
+            colField = tostring(col - prev.col)
+        end
+        local rowField
+        if row == nil then
+            rowField = ""
+        elseif prev.row == nil then
+            rowField = "A" .. tostring(row)
+        else
+            rowField = tostring(row - prev.row)
+        end
+        chunk = string.format(";D,%d,%d,%d,%d,%s,%s,%s,%d,%d,%d,%d",
+            t10 - prev.t10, (cap.map or 0) - (prev.map or 0), x10 - prev.x10, y10 - prev.y10,
+            zfield, colField, rowField,
+            cap.flags or 0, k, zix, six)
+    end
+    if #r.packed + #chunk > G.PACK_MAX then
+        return false
+    end
+    r.packed = r.packed .. chunk
+    G.packState = { t10 = t10, map = cap.map or 0, x10 = x10, y10 = y10, z10 = z10, col = col, row = row }
+    r.nPack = (r.nPack or 0) + 1
+    return true
+end
+
+local function numField(s, prev, isAbs)
+    if s == nil or s == "" then
+        return nil
+    end
+    if string.sub(s, 1, 1) == "A" then
+        return tonumber(string.sub(s, 2))
+    end
+    local n = tonumber(s)
+    if n == nil then
+        return nil
+    end
+    if isAbs or prev == nil then
+        return n
+    end
+    return prev + n
+end
+
+function G.packDecode(src, places)
+    local s, pl, session
+    if type(src) == "table" then
+        s, pl, session = src.packed, src.places, src.session
+    else
+        s, pl = src, places
+    end
+    if type(s) ~= "string" or string.sub(s, 1, 4) ~= "QM1|" then
+        return nil, "not a compressed pack"
+    end
+    local parts = splitBy(s, ";")
+    local head = splitBy(parts[1] or "", "|")
+    local ver = tonumber(head[2])
+    local build = tonumber(head[3])
+    session = tonumber(head[4]) or session
+    local samples = {}
+    local prev
+    for i = 2, #parts do
+        local row = parts[i]
+        if row ~= "" then
+            local f = splitBy(row, ",")
+            local tag = f[1]
+            if tag == "S" then
+                session = tonumber(f[2]) or session
+                prev = nil
+            elseif tag == "A" or tag == "D" then
+                local abs = (tag == "A") or (prev == nil)
+                local t10 = numField(f[2], prev and prev.t10, abs)
+                local map = numField(f[3], prev and prev.map, abs)
+                local x10 = numField(f[4], prev and prev.x10, abs)
+                local y10 = numField(f[5], prev and prev.y10, abs)
+                local z10 = numField(f[6], prev and prev.z10, abs)
+                local col = numField(f[7], prev and prev.col, abs)
+                local rowN = numField(f[8], prev and prev.row, abs)
+                local flags = tonumber(f[9]) or 0
+                local k = tonumber(f[10]) or 0
+                local zix = tonumber(f[11]) or 0
+                local six = tonumber(f[12]) or 0
+                local cap = {
+                    t = (t10 or 0) / 10,
+                    map = map or 0,
+                    x = (x10 or 0) / 10,
+                    y = (y10 or 0) / 10,
+                    z = z10 and (z10 / 10) or nil,
+                    hasZ = z10 ~= nil,
+                    col = col, row = rowN,
+                    flags = flags,
+                    k = KNAME[k] or "tick",
+                    kCode = k,
+                    zoneIx = zix, subIx = six,
+                    s = session,
+                }
+                if type(pl) == "table" then
+                    if zix > 0 then
+                        cap.zone = pl[zix]
+                    end
+                    if six > 0 then
+                        cap.sub = pl[six]
+                    end
+                end
+                samples[#samples + 1] = cap
+                prev = { t10 = t10, map = map, x10 = x10, y10 = y10, z10 = z10, col = col, row = rowN }
+            end
+        end
+    end
+    return { ver = ver, clientBuild = build, session = session, samples = samples, places = pl }
+end
+
 function G.rec()
     local d = db()
     if type(d.navRecord) ~= "table" then
         d.navRecord = { on = false, session = 0, pts = {} }
     end
+    if type(d.navRecord.pts) ~= "table" then
+        d.navRecord.pts = {}
+    end
     return d.navRecord
+end
+
+function G.syncRecTicker()
+    if G.recTicker then
+        pcall(function()
+            G.recTicker:Cancel()
+        end)
+        G.recTicker = nil
+    end
+    local r = G.rec()
+    if r.on and C_Timer and C_Timer.NewTicker then
+        G.recTicker = C_Timer.NewTicker(G.SAMP_TICK, function()
+            if not G.rec().on then
+                G.syncRecTicker()
+                return
+            end
+            pcall(G.record, "tick")
+        end)
+    end
 end
 
 function G.record(what, label)
@@ -1005,14 +1415,25 @@ function G.record(what, label)
     if not r.on and what ~= "mark" then
         return false
     end
-    local here = NAV.playerPos()
-    if not here or #r.pts >= G.REC_MAX then
+    G.stampRec(r)
+    if (r.nPack or 0) >= G.REC_MAX then
         return false
     end
-    r.pts[#r.pts + 1] = {
-        m = here.map, x = math.floor(here.x * 1000 + 0.5) / 10, y = math.floor(here.y * 1000 + 0.5) / 10,
-        k = what, s = r.session, l = label,
-    }
+    local cap = G.capture()
+    if not cap then
+        return false
+    end
+    local eventPt = (what ~= "tick")
+    if eventPt then
+        if #r.pts >= G.REC_MAX then
+            return false
+        end
+        r.pts[#r.pts + 1] = {
+            m = cap.map, x = cap.x, y = cap.y,
+            k = what, s = r.session, l = label,
+        }
+    end
+    G.packAppend(r, cap, what)
     return true
 end
 
@@ -1022,19 +1443,97 @@ function G.RecordCommand(arg)
     if arg == "on" then
         r.on = true
         r.session = (r.session or 0) + 1
+        G.stampRec(r)
+        if type(r.packed) == "string" and r.packed ~= "" then
+            r.packed = r.packed .. string.format(";S,%d", r.session)
+        end
+        G.packReset()
         G.listen()
-        P("recording road points (session " .. r.session .. "): start and stop moving along roads, /questmeister navmark at bends and crossings.")
+        G.syncRecTicker()
+        P("recording road points (session " .. r.session .. "): start and stop moving along roads, /questmeister navmark at bends and crossings. A 1 s ticker also stores compressed samples.")
     elseif arg == "off" then
         r.on = false
-        P("road recording off, " .. #r.pts .. " points saved (written at logout or /reload).")
+        G.syncRecTicker()
+        P("road recording off, " .. #r.pts .. " points, " .. tostring(r.nPack or 0) .. " compressed samples (written at logout or /reload).")
     elseif arg == "clear" then
         r.pts = {}
-        P("recorded road points cleared.")
+        r.packed = nil
+        r.places = nil
+        r.nPack = nil
+        r.clientBuild = nil
+        r.dataVer = nil
+        G.packReset()
+        if r.on then
+            G.stampRec(r)
+        end
+        P("recorded road points and compressed samples cleared.")
     else
-        P("road recording " .. (r.on and "on" or "off") .. ", " .. #r.pts .. " points. /questmeister navrec on | off | clear, /questmeister navmark [label]")
+        P("road recording " .. (r.on and "on" or "off") .. ", " .. #r.pts .. " points, " .. tostring(r.nPack or 0) .. " compressed samples, stamped for client build " .. tostring(r.clientBuild or "none") .. ". /questmeister navrec on | off | clear, /questmeister navmark [label]")
     end
 end
 
+-- Load-time stamp check. Compare GetBuildInfo with the RoadData / navRecord stamp.
+-- When they differ, rebuild the graph with G.graph(). Warn once per session in the
+-- chat frame if the builds do not match or if entries fail to resolve. Never uses
+-- RaidWarning, UIErrorsFrame, or a banner at the top of the screen.
+function G.resetClientWarn()
+    G.clientWarned = nil
+    G.clientLast = nil
+end
+
+function G.chatWarn(msg)
+    local line = "|cff88ccffQuestmeister|r " .. tostring(msg)
+    local chat = rawget(_G, "DEFAULT_CHAT_FRAME")
+    if type(chat) == "table" and type(chat.AddMessage) == "function" then
+        chat:AddMessage(line)
+    else
+        print(line)
+    end
+    return line
+end
+
+function G.CheckClient()
+    if G.clientWarned then
+        return G.clientLast or { already = true }
+    end
+    local cur = G.clientBuild()
+    local data = QM.NAV_ROADS or {}
+    local stamped = tonumber(data.clientBuild)
+    local recBuild
+    local okd, d = pcall(db)
+    if okd and type(d) == "table" and type(d.navRecord) == "table" then
+        recBuild = tonumber(d.navRecord.clientBuild)
+    end
+    local mismatch = (stamped and cur and stamped ~= cur) and true or false
+    local recMismatch = (recBuild and cur and recBuild ~= cur) and true or false
+    -- Always rebuild and run the graph check at load (same resolve pass as
+    -- /questmeister nav status). Forced when the stamp does not match, per the 0.2.3 brief.
+    G.g = nil
+    local g = G.graph()
+    local bad = (g and g.bad) or 0
+    local result = { cur = cur, stamped = stamped, rec = recBuild, mismatch = mismatch or recMismatch, bad = bad }
+    G.clientLast = result
+    if not (mismatch or recMismatch or bad > 0) then
+        return result
+    end
+    G.clientWarned = true
+    local bits = {}
+    if mismatch then
+        bits[#bits + 1] = "road data was stamped for client build " .. tostring(stamped) .. ", this client is " .. tostring(cur)
+    end
+    if recMismatch then
+        bits[#bits + 1] = "a walk recording was stamped for client build " .. tostring(recBuild) .. ", this client is " .. tostring(cur)
+    end
+    if bad > 0 then
+        if bad == 1 then
+            bits[#bits + 1] = "1 road entry did not resolve to a world position"
+        else
+            bits[#bits + 1] = bad .. " road entries did not resolve to a world position"
+        end
+    end
+    G.chatWarn(table.concat(bits, "; ") .. ".")
+    return result
+end
 -- ------------------------------------------------------------------ events
 G.ev = CreateFrame("Frame")
 G.EVENTS = {
@@ -1095,11 +1594,13 @@ function G.Command(arg)
     if arg == "" or arg == "status" then
         local g = G.graph()
         local st = G.st
-        P(string.format("own navigation %s, live arrow %s, minimap route %s, route pulse %s, ticker %s, road graph: %d points, %d roads%s.",
+        local roads = QM.NAV_ROADS or {}
+        P(string.format("own navigation %s, live arrow %s, minimap route %s, route pulse %s, ticker %s, road graph: %d points, %d roads%s, stamped for client build %s (data version %s), this client %s.",
             NAV.on("navOwn") and "on" or "off (picks go to Shortest Path Forever)", NAV.on("navLiveArrow") and "on" or "off",
             NAV.on("navMinimap") and "on" or "off",
             NAV.on("navDotPulse") and "on" or "off", G.ticker and "running" or "stopped",
-            #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or ""))
+            #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or "",
+            tostring(roads.clientBuild or "?"), tostring(roads.version or "?"), tostring(G.clientBuild() or "?")))
         if st then
             local info = G.BarInfo()
             P("guiding route " .. tostring(st.num) .. ": " .. tostring(info and info.title) .. ", " .. tostring(info and info.dist) .. ", " .. tostring(st.how) .. ", point " .. st.pi .. " of " .. #st.path .. ".")
@@ -1170,4 +1671,25 @@ function G.Command(arg)
     else
         P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
+end
+
+-- Load-time stamp check. After PLAYER_LOGIN, a short C_Timer.After compares this
+-- client's GetBuildInfo build with the RoadData and navRecord stamps. When they
+-- differ, the graph is rebuilt (G.graph). One chat warning per session if the
+-- builds do not match or if entries fail to resolve. Chat only (DEFAULT_CHAT_FRAME);
+-- never RaidWarning, UIErrorsFrame, or a banner at the top of the screen.
+do
+    local boot = CreateFrame("Frame")
+    pcall(boot.RegisterEvent, boot, "PLAYER_LOGIN")
+    boot:SetScript("OnEvent", function(self, ev)
+        pcall(self.UnregisterEvent, self, ev)
+        local go = function()
+            pcall(G.CheckClient)
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1, go)
+        else
+            go()
+        end
+    end)
 end
