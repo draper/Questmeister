@@ -429,8 +429,9 @@ end
 
 -- Map fractions of p on the map the world map is showing, or nil. On OpenMap's stitched
 -- map (0.2.1) points a little past 0..1 are kept, because the stitched art carries on into
--- the neighbouring zones there. On the stock map anything outside 0..1 is off the map.
-function PK.toShown(p)
+-- the neighbouring zones there. On the stock map, values outside 0..1 are dropped unless
+-- keepPast is set (used to clip a path that enters from off the shown map).
+function PK.toShown(p, keepPast)
     local W = PK.map()
     if not (W and p and W.GetMapID) then
         return nil
@@ -462,8 +463,12 @@ function PK.toShown(p)
     end
     local x, y = pcallVal(mpos.GetXY, mpos)
     x, y = public(x), public(y)
-    if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-        return x, y
+    if type(x) == "number" and type(y) == "number" then
+        -- keepPast: a path may start off this map (player in Elwynn, map showing
+        -- Westfall) and still be clipped to the visible square and drawn.
+        if keepPast or (x >= 0 and x <= 1 and y >= 0 and y <= 1) then
+            return x, y
+        end
     end
     return nil
 end
@@ -723,6 +728,70 @@ local function mergeDots(ds, corners)
     return out
 end
 
+-- Clip one segment to the axis-aligned square [lo, hi].
+local function clipSeg(ax, ay, bx, by, lo, hi)
+    local dx, dy = bx - ax, by - ay
+    local u0, u1 = 0, 1
+    local function tick(p, q)
+        if math.abs(p) < 1e-12 then
+            return q >= -1e-12
+        end
+        local r = q / p
+        if p < 0 then
+            if r > u1 then
+                return false
+            end
+            if r > u0 then
+                u0 = r
+            end
+        else
+            if r < u0 then
+                return false
+            end
+            if r < u1 then
+                u1 = r
+            end
+        end
+        return true
+    end
+    if not tick(-dx, ax - lo) or not tick(dx, hi - ax) or not tick(-dy, ay - lo) or not tick(dy, hi - ay) then
+        return nil
+    end
+    if u0 > u1 then
+        return nil
+    end
+    return ax + u0 * dx, ay + u0 * dy, ax + u1 * dx, ay + u1 * dy
+end
+
+-- Visible pieces of a path (canvas fractions) inside [lo, hi], default the stock map 0..1.
+function PK.clipPieces(pts, lo, hi)
+    lo, hi = lo or 0, hi or 1
+    local pieces, cur = {}, {}
+    local function flush()
+        if #cur >= 2 then
+            pieces[#pieces + 1] = cur
+        end
+        cur = {}
+    end
+    local function add(x, y)
+        local last = cur[#cur]
+        if not last or math.abs(last.x - x) > 1e-6 or math.abs(last.y - y) > 1e-6 then
+            cur[#cur + 1] = { x = x, y = y }
+        end
+    end
+    for k = 2, #pts do
+        local x1, y1, x2, y2 = clipSeg(pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y, lo, hi)
+        if x1 then
+            add(x1, y1)
+            add(x2, y2)
+        else
+            flush()
+        end
+    end
+    flush()
+    return pieces
+end
+
 -- Sample a path (canvas fractions) into dots. Re-run on every redraw so spacing
 -- stays in screen pixels as the map is zoomed or resized.
 -- Picked: 14 px target, min 10, cap about 60 (spacing grows), a dot on every
@@ -741,7 +810,23 @@ function PK.placeDots(pts, w, h, picked)
     end
     local d0, d1 = PK.DOT_START, total - PK.DOT_END
     if d1 <= d0 then
-        return {}
+        -- Short and Direct legs must still draw dots: a Sentinel Hill giver can sit
+        -- well under 26 px from the player on the zone map. Shrink the usual 16/10 px
+        -- margins, or place one dot in the middle of a very short hop.
+        if total < 2 then
+            return {}
+        end
+        if total < PK.DOT_STEP_MIN then
+            local x, y = atDist(pts, cum, total / 2)
+            local size = picked and ((PK.DOT_MIN + PK.DOT_BIG) / 2) or PK.PREVIEW_DOT
+            local alpha = picked and 1 or PK.PREVIEW_ALPHA
+            return { { x = x, y = y, size = size, alpha = alpha, along = total / 2 } }, { step = total, d0 = 0, d1 = total, total = total }
+        end
+        d0 = math.min(PK.DOT_START, total * 0.25)
+        d1 = math.max(total - PK.DOT_END, total * 0.75)
+        if d1 - d0 < PK.DOT_STEP_MIN then
+            d0, d1 = total * 0.25, total * 0.75
+        end
     end
     if not picked then
         local step = PK.PREVIEW_STEP
@@ -1194,21 +1279,31 @@ function PK.Draw()
             want = want + #cand.stops
             local pts = {}
             if here then
-                local hx, hy = PK.toShown(here)
+                local hx, hy = PK.toShown(here, true)
                 if hx then
                     pts[1] = { x = hx, y = hy }
                 end
             end
             local lastX, lastY
             for _, s in ipairs(route) do
-                local sx, sy = PK.toShown(s)
+                local sx, sy = PK.toShown(s, true)
                 if sx then
                     pts[#pts + 1] = { x = sx, y = sy }
                     lastX, lastY = sx, sy
                 end
             end
-            if #pts >= 2 then
-                PK.dotPath(n, pts, c, picked)
+            local lo, hi = 0, 1
+            if PK.stitchMode then
+                lo, hi = PK.STITCH_MIN, PK.STITCH_MAX
+            end
+            local pieces = PK.clipPieces(pts, lo, hi)
+            local put = 0
+            for _, piece in ipairs(pieces) do
+                if #piece >= 2 then
+                    put = put + PK.dotPath(n, piece, c, picked)
+                end
+            end
+            if put > 0 then
                 drawn = drawn + #cand.stops
                 if picked then
                     PK.armPulse()
