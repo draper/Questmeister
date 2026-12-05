@@ -19,10 +19,11 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- Shortest Path Forever's public API returns one path per request and is never asked for
 -- alternatives here; the map lines are straight-line previews from the player. After the
 -- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
--- Drawn with stock Line regions (dotted textures when CreateLine is missing) on the
--- world map canvas. No libraries. The minimap is not drawn on (the route strip shows a bearing).
+-- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line), numbered diamond
+-- pins with an offset tag, our own textures in media/. Drawn on the world map canvas; no
+-- libraries. The minimap is not drawn on. The active route also shows in NavBar.lua.
 
-local PK = { lines = {}, dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
+local PK = { dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
 -- 0.2.0: a route left by the old Grokbot Connect optimizer used this owner name.
 PK.OLD_OWNER = "Grokbot Connect"
@@ -35,17 +36,30 @@ PK.LEVEL_CAP = 9900
 -- 0.2.1: on OpenMap's stitched map, keep points up to one zone width past the shown map.
 PK.STITCH_MIN, PK.STITCH_MAX = -1, 2
 PK.CLUSTER_YARDS = 120
--- Map pins: lifted this many pixels above their spot, and kept over Questie's map icons
--- (Questie fixes those at frame level 2016 to 2024; QuestieMapUtils.lua SetDrawOrder).
-PK.PIN_LIFT = 6
+-- Map pins stay over Questie's map icons (Questie fixes those at frame level 2016 to 2024;
+-- QuestieMapUtils.lua SetDrawOrder).
 PK.PIN_LEVEL_MIN = 2100
+-- Direction B route slots (Ed, Dec 5 2026): cyan, white, green, violet, pink. No gold or
+-- orange in routes (gold is Questie's and the star's). The Same area bands keep their own.
 PK.COLORS = {
-    { 0.53, 0.80, 1.00 }, -- brand cyan
-    { 1.00, 0.82, 0.00 }, -- gold
+    { 0.53, 0.80, 1.00 }, -- cyan
+    { 1.00, 1.00, 1.00 }, -- white
     { 0.12, 1.00, 0.00 }, -- green
-    { 1.00, 0.50, 0.00 }, -- orange
     { 0.80, 0.55, 1.00 }, -- violet
+    { 1.00, 0.49, 0.71 }, -- pink #FF7EB6
 }
+-- Direction B look. Our own textures (media/), a dark ink for rings and backings.
+PK.TEX_DOT = "Interface\\AddOns\\Questmeister\\media\\qm-dot"
+PK.TEX_DIAMOND = "Interface\\AddOns\\Questmeister\\media\\qm-diamond"
+PK.FONT = "Fonts\\ARIALN.TTF"
+PK.INK = { 0.05, 0.07, 0.10 }
+PK.RING = 3                -- dark ring: this many px wider than the dot
+PK.DOT_STEP = 13           -- picked route: px between dots
+PK.DOT_MIN, PK.DOT_BIG = 4, 9 -- picked dot size at the player and at the goal
+PK.FADE_FROM = 0.25        -- picked route alpha at the player end
+PK.PREVIEW_STEP, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA = 10, 3, 0.7
+PK.DOT_MAX = 400
+PK.TAG_DX, PK.TAG_DY = 7, 9 -- number tag offset from the diamond
 
 local function hex(c)
     return string.format("%02x%02x%02x", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255))
@@ -519,75 +533,134 @@ function PK.hookMap()
 end
 
 function PK.hideDrawn()
-    for _, l in ipairs(PK.lines) do
-        l:Hide()
-    end
     for _, d in ipairs(PK.dots) do
-        d:Hide()
+        d.ring:Hide()
+        d.core:Hide()
     end
     for _, b in ipairs(PK.pins) do
         b:Hide()
     end
 end
 
-function PK.segment(n, x1, y1, x2, y2, c, thick)
+-- One bead: a thin dark ring under a colored core, centered on canvas fractions x, y.
+function PK.bead(n, x, y, c, size, alpha)
     local f = PK.frame
-    local w, h = f:GetWidth(), f:GetHeight()
-    if not (w and h and w > 0 and h > 0) then
-        return n
+    n.dot = n.dot + 1
+    local d = PK.dots[n.dot]
+    if not d then
+        d = {
+            ring = f:CreateTexture(nil, "ARTWORK", nil, 1),
+            core = f:CreateTexture(nil, "ARTWORK", nil, 2),
+        }
+        d.ring:SetTexture(PK.TEX_DOT)
+        d.core:SetTexture(PK.TEX_DOT)
+        PK.dots[n.dot] = d
     end
-    if f.CreateLine then
-        n.line = n.line + 1
-        local L = PK.lines[n.line]
-        if not L then
-            L = f:CreateLine(nil, "OVERLAY")
-            PK.lines[n.line] = L
-        end
-        L:SetThickness(thick)
-        L:SetColorTexture(c[1], c[2], c[3], 0.9)
-        L:SetStartPoint("TOPLEFT", f, x1 * w, -y1 * h)
-        L:SetEndPoint("TOPLEFT", f, x2 * w, -y2 * h)
-        L:Show()
-        n.segs = (n.segs or 0) + 1
-        return n
-    end
-    local len = math.sqrt(((x2 - x1) * w) ^ 2 + ((y2 - y1) * h) ^ 2)
-    local steps = math.min(80, math.max(1, math.floor(len / 10)))
-    for i = 0, steps do
-        n.dot = n.dot + 1
-        local d = PK.dots[n.dot]
-        if not d then
-            d = f:CreateTexture(nil, "OVERLAY")
-            PK.dots[n.dot] = d
-        end
-        local fx = x1 + (x2 - x1) * i / steps
-        local fy = y1 + (y2 - y1) * i / steps
-        d:SetColorTexture(c[1], c[2], c[3], 0.9)
-        d:SetSize(thick, thick)
-        d:ClearAllPoints()
-        d:SetPoint("CENTER", f, "TOPLEFT", fx * w, -fy * h)
-        d:Show()
-    end
-    n.segs = (n.segs or 0) + 1
-    return n
+    local px, py = x * n.w, -y * n.h
+    d.ring:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.85 * alpha)
+    d.ring:SetSize(size + PK.RING, size + PK.RING)
+    d.ring:ClearAllPoints()
+    d.ring:SetPoint("CENTER", f, "TOPLEFT", px, py)
+    d.ring:Show()
+    d.core:SetVertexColor(c[1], c[2], c[3], alpha)
+    d.core:SetSize(size, size)
+    d.core:ClearAllPoints()
+    d.core:SetPoint("CENTER", f, "TOPLEFT", px, py)
+    d.core:Show()
 end
 
+-- Direction B (Ed, Dec 5 2026, "no line, just dots"): a route is spaced dots only, no
+-- stroke between them. pts are canvas fractions, from the player out. A picked route
+-- fades in from the player and its dots grow toward the goal; a preview is small faint
+-- dots. Returns the number of legs drawn.
+function PK.dotPath(n, pts, c, picked)
+    local w, h = n.w, n.h
+    if #pts < 2 or not (w and h and w > 0 and h > 0) then
+        return 0
+    end
+    local total = 0
+    local lens = {}
+    for k = 2, #pts do
+        local dx, dy = (pts[k].x - pts[k - 1].x) * w, (pts[k].y - pts[k - 1].y) * h
+        lens[k] = math.sqrt(dx * dx + dy * dy)
+        total = total + lens[k]
+    end
+    if total <= 0 then
+        return 0
+    end
+    local step = picked and PK.DOT_STEP or PK.PREVIEW_STEP
+    local count = math.min(PK.DOT_MAX, math.max(1, math.floor(total / step)))
+    step = total / count
+    local k, done = 2, 0
+    for i = 1, count do
+        local at = i * step
+        while k < #pts and done + lens[k] < at do
+            done = done + lens[k]
+            k = k + 1
+        end
+        local u = lens[k] > 0 and (at - done) / lens[k] or 1
+        local x = pts[k - 1].x + (pts[k].x - pts[k - 1].x) * u
+        local y = pts[k - 1].y + (pts[k].y - pts[k - 1].y) * u
+        local t = at / total
+        if picked then
+            PK.bead(n, x, y, c, PK.DOT_MIN + (PK.DOT_BIG - PK.DOT_MIN) * t, PK.FADE_FROM + (1 - PK.FADE_FROM) * t)
+        else
+            PK.bead(n, x, y, c, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA)
+        end
+    end
+    return #pts - 1
+end
+
+-- Direction B pin: a tiny diamond on the exact spot and the number in a tag offset up and
+-- to the right on a short leader. Opaque backing behind the number; above Questie's icons.
 function PK.pin(i, x, y, c, cand)
     local f = PK.frame
+    local picked = PK.chosen == i
     local b = PK.pins[i]
     if not b then
         b = CreateFrame("Button", nil, f)
-        b:SetSize(22, 22)
-        b.bg = b:CreateTexture(nil, "BORDER")
-        b.bg:SetAllPoints(b)
-        b.edge = b:CreateTexture(nil, "BACKGROUND")
-        b.edge:SetPoint("TOPLEFT", -2, 2)
-        b.edge:SetPoint("BOTTOMRIGHT", 2, -2)
-        b.edge:SetColorTexture(0, 0, 0, 0.9)
-        b.num = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        b.num:SetPoint("CENTER")
-        pcall(b.num.SetFont, b.num, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 14, "THICKOUTLINE")
-        b.num:SetTextColor(1, 1, 1)
+        b:SetSize(16, 16)
+        b.edge = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.edge:SetTexture(PK.TEX_DIAMOND)
+        b.edge:SetPoint("CENTER")
+        b.fill = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        b.fill:SetTexture(PK.TEX_DIAMOND)
+        b.fill:SetPoint("CENTER")
+        b.hole = b:CreateTexture(nil, "ARTWORK", nil, 3)
+        b.hole:SetTexture(PK.TEX_DIAMOND)
+        b.hole:SetPoint("CENTER")
+        b.hole:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.9)
+        b.edge:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.8)
+        local tag = CreateFrame("Frame", nil, b)
+        tag:SetSize(18, 16)
+        tag:SetPoint("BOTTOMLEFT", b, "CENTER", PK.TAG_DX, PK.TAG_DY)
+        tag.back = tag:CreateTexture(nil, "BACKGROUND")
+        tag.back:SetAllPoints(tag)
+        tag.back:SetColorTexture(PK.INK[1], PK.INK[2], PK.INK[3], 0.96)
+        tag.lines = {}
+        for k, spec in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 }, { "TOPLEFT", "BOTTOMLEFT", 1, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 1, nil } }) do
+            local e = tag:CreateTexture(nil, "BORDER")
+            e:SetPoint(spec[1], tag, spec[1])
+            e:SetPoint(spec[2], tag, spec[2])
+            if spec[3] then
+                e:SetWidth(spec[3])
+            else
+                e:SetHeight(spec[4])
+            end
+            tag.lines[k] = e
+        end
+        tag.num = tag:CreateFontString(nil, "OVERLAY")
+        tag.num:SetPoint("CENTER", tag, "CENTER", 0, 0)
+        if not pcall(tag.num.SetFont, tag.num, PK.FONT, 12, "OUTLINE") then
+            tag.num:SetFontObject(GameFontNormalSmall)
+        end
+        b.tag = tag
+        if b.CreateLine then
+            b.leader = b:CreateLine(nil, "ARTWORK")
+            b.leader:SetThickness(1.2)
+            b.leader:SetStartPoint("CENTER", b, 3, 3)
+            b.leader:SetEndPoint("BOTTOMLEFT", tag, 0, 0)
+        end
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
             PK.Pick(self.candNum)
@@ -607,13 +680,27 @@ function PK.pin(i, x, y, c, cand)
         PK.pins[i] = b
     end
     b.candNum = i
-    b.tip = tostring(i) .. ". " .. PK.candText(cand) .. (PK.chosen and "" or "\nClick to pick this route.")
-    b.bg:SetColorTexture(c[1], c[2], c[3], 1)
-    b.num:SetText(tostring(i))
+    local label = PK.candText(cand)
+    b.tip = tostring(i) .. ". " .. (label ~= "" and label or tostring(PK.target and PK.target.title or "")) .. (PK.chosen and "" or "\nClick to pick this route.")
+    local big = picked and 16 or 12
+    b.edge:SetSize(big + 4, big + 4)
+    b.fill:SetSize(big, big)
+    b.fill:SetVertexColor(c[1], c[2], c[3], 1)
+    b.hole:SetSize(picked and 5 or big - 5, picked and 5 or big - 5)
+    for _, e in ipairs(b.tag.lines) do
+        e:SetColorTexture(c[1], c[2], c[3], 1)
+    end
+    b.tag.num:SetText(tostring(i))
+    if picked then
+        b.tag.num:SetTextColor(1, 1, 1)
+    else
+        b.tag.num:SetTextColor(c[1], c[2], c[3])
+    end
+    if b.leader then
+        b.leader:SetColorTexture(c[1], c[2], c[3], 0.9)
+    end
     b:ClearAllPoints()
-    -- The pin stands just above its spot, so a quest giver icon on the same spot stays
-    -- visible under it; the line still ends on the spot itself.
-    b:SetPoint("BOTTOM", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight() + PK.PIN_LIFT)
+    b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
     b:SetFrameLevel(math.min(math.max(f:GetFrameLevel() + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
     b:Show()
 end
@@ -646,7 +733,8 @@ function PK.retryDraw()
 end
 
 -- Draw every candidate (before a pick) or only the picked one (after).
--- Records how many lines were really drawn (PK.drawn of PK.drawWant) for the strip's note.
+-- Records how many legs were really drawn (PK.drawn of PK.drawWant) for the strip's note.
+-- The picked route follows Questmeister's own path when the guide has one (NAV.G).
 function PK.Draw()
     PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
     if not PK.cands then
@@ -680,30 +768,36 @@ function PK.Draw()
     PK.hideDrawn()
     PK.calibrateStitch()
     local here = NAV.playerPos()
-    local hx, hy
-    if here then
-        hx, hy = PK.toShown(here)
-    end
-    local n = { line = 0, dot = 0, segs = 0 }
-    local want = 0
+    local n = { dot = 0, w = lw, h = lh }
+    local want, drawn = 0, 0
     for i, cand in ipairs(PK.cands) do
         if not PK.chosen or PK.chosen == i then
             local c = PK.COLORS[i] or PK.COLORS[1]
-            local thick = PK.chosen and 5 or 3
-            local px, py = hx, hy
+            local picked = PK.chosen == i
+            local route = cand.stops
+            local G = NAV.G
+            if picked and G and G.PathFor then
+                route = G.PathFor(i) or route
+            end
+            want = want + #cand.stops
+            local pts = {}
+            if here then
+                local hx, hy = PK.toShown(here)
+                if hx then
+                    pts[1] = { x = hx, y = hy }
+                end
+            end
             local lastX, lastY
-            for _, s in ipairs(cand.stops) do
-                want = want + 1
+            for _, s in ipairs(route) do
                 local sx, sy = PK.toShown(s)
                 if sx then
-                    if px then
-                        PK.segment(n, px, py, sx, sy, c, thick)
-                    end
-                    px, py = sx, sy
+                    pts[#pts + 1] = { x = sx, y = sy }
                     lastX, lastY = sx, sy
-                else
-                    px, py = nil, nil
                 end
+            end
+            if #pts >= 2 then
+                PK.dotPath(n, pts, c, picked)
+                drawn = drawn + #cand.stops
             end
             local dx, dy = PK.toShown(cand.stops[1])
             if dx then
@@ -713,7 +807,7 @@ function PK.Draw()
             end
         end
     end
-    PK.drawn, PK.drawWant = n.segs, want
+    PK.drawn, PK.drawWant = drawn, want
     PK.refreshNote()
 end
 
@@ -1059,6 +1153,64 @@ function PK.pickBody(i)
     NAV.P(head .. PK.sentText)
     PK.Draw()
     PK.paintStrip()
+    if PK.chosen then
+        PK.showBar(true)
+    end
+end
+
+-- Short source tag for the active bar.
+function PK.sourceTag(src)
+    src = tostring(src or "")
+    if src:find("Questie") then
+        return "Questie"
+    elseif src:find("ForeverDB") then
+        return "ForeverDB"
+    elseif src:find("game") then
+        return "Game map"
+    end
+    return ""
+end
+
+-- The docked active bar (NavBar.lua) for the picked route. Straight-line distance and
+-- compass from here; Questmeister's guide (NAV.G) supplies path distance and progress.
+function PK.barInfo()
+    local i, t = PK.chosen, PK.target
+    local cand = i and PK.cands and PK.cands[i]
+    if not (cand and t) then
+        return nil
+    end
+    local G = NAV.G
+    if G and G.BarInfo then
+        local info = G.BarInfo()
+        if info then
+            return info
+        end
+    end
+    local here = NAV.playerPos()
+    local yd = here and PK.legYards(here, cand.stops)
+    local dir = here and PK.bearing(here, cand.stops[1])
+    return {
+        num = i,
+        color = PK.COLORS[i] or PK.COLORS[1],
+        title = t.title,
+        dist = (yd and string.format("%d yd", yd) or "") .. (dir and (" " .. dir) or ""),
+        tag = PK.sourceTag(t.source),
+        progress = 0,
+        tip = tostring(t.title) .. "\nSource: " .. tostring(t.source or "?"),
+    }
+end
+
+function PK.showBar(fresh)
+    local B = NAV.Bar
+    if not B then
+        return
+    end
+    local info = PK.barInfo()
+    if info then
+        B.Update(info, fresh)
+    else
+        B.Hide()
+    end
 end
 
 -- Explicit cancel from the box's Clear button: drop the candidates and previews and take
@@ -1075,6 +1227,9 @@ function PK.Clear()
     PK.retries, PK.retryPending, PK.retryLogged = 0, false, nil
     PK.cands, PK.chosen, PK.target, PK.sentText = nil, nil, nil, nil
     PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
+    if NAV.Bar then
+        NAV.Bar.Hide()
+    end
     if PK.frame then
         PK.hideDrawn()
     end
@@ -1186,17 +1341,20 @@ Questmeister.Picker = {
     Candidates = function()
         return PK.cands
     end,
-    -- /run Questmeister.Picker.Lines() lists the preview lines Questmeister has on the map.
+    -- /run Questmeister.Picker.Lines() says what Questmeister has drawn on the map. Questmeister
+    -- draws dots and numbered diamonds only, never a solid line: a line on the map is another addon's.
     Lines = function()
-        local n = 0
-        for i, L in ipairs(PK.lines) do
-            if L:IsShown() then
-                n = n + 1
-                local _, _, _, sx, sy = L:GetStartPoint()
-                local _, _, _, ex, ey = L:GetEndPoint()
-                print(string.format("|cff88ccffQuestmeister|r line %d: %.0f,%.0f to %.0f,%.0f", i, sx or 0, sy or 0, ex or 0, ey or 0))
+        local dots, pins = 0, 0
+        for _, d in ipairs(PK.dots) do
+            if d.core:IsShown() then
+                dots = dots + 1
             end
         end
-        print("|cff88ccffQuestmeister|r " .. n .. " preview line(s) shown, " .. tostring(PK.cands and #PK.cands or 0) .. " route(s) listed, picked: " .. tostring(PK.chosen))
+        for _, b in ipairs(PK.pins) do
+            if b:IsShown() then
+                pins = pins + 1
+            end
+        end
+        print("|cff88ccffQuestmeister|r " .. dots .. " route dots and " .. pins .. " pins shown, " .. tostring(PK.cands and #PK.cands or 0) .. " route(s) listed, picked: " .. tostring(PK.chosen))
     end,
 }

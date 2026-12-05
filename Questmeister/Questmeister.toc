@@ -19,4 +19,5 @@ Lanes.lua
 Navigation.lua
 Buttons.lua
 Picker.lua
+NavBar.lua
 Slash.lua
