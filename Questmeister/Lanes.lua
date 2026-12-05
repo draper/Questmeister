@@ -999,10 +999,218 @@ function NAV.TL.nearestQuestTitle(groups, here)
     return best
 end
 
+-- ---------------------------------------------------------------- Pick Up area bands
+-- 0.2.1, Robin's Option A (decided by Ed): Pick Up quests whose givers stand relatively
+-- close together are listed together under a dim "Same area" sub-header with one thin
+-- colored bar down the far left of the group's rows. No fixed yard threshold: within one
+-- zone map, givers join when the gap between them is at most AREA_GAP times the median
+-- nearest-neighbour spacing of that zone's givers. As a relative guard a band is never
+-- linked across more than AREA_SPAN_CAP of the zone map's diagonal. Groups need at least
+-- two quests; the rest go last under "Scattered" with no bar.
+NAV.TL.AREA_GAP = 2
+NAV.TL.AREA_SPAN_CAP = 0.15
+-- Kept clear of the route colors (Picker.lua PK.COLORS), the elite orange and the gold star.
+NAV.TL.AREA_COLORS = {
+    { 0.180, 0.769, 0.714 }, -- teal #2EC4B6
+    { 0.839, 0.365, 0.694 }, -- magenta #D65DB1
+    { 0.561, 0.749, 0.498 }, -- sage #8FBF7F
+    { 0.604, 0.647, 0.694 }, -- slate gray #9AA5B1
+    { 0.659, 0.624, 0.569 }, -- taupe #A89F91
+}
+NAV.TL.areaBars = {}
+
+-- Giver spot of a Pick Up record as { map, x, y } (0-1 fractions), or nil.
+function NAV.TL.giverPoint(rec)
+    local g = rec and rec.giver
+    if type(g) ~= "table" or not g.area then
+        return nil
+    end
+    local A = QuestieFeedAdapter
+    local map = type(A.UiMapForArea) == "function" and asNumber(pcallVal(A.UiMapForArea, g.area)) or nil
+    local x, y = asNumber(g.x), asNumber(g.y)
+    if not (map and x and y) then
+        return nil
+    end
+    return { map = map, x = x / 100, y = y / 100 }
+end
+
+-- Split the picks of one zone into area bands. Returns a list of sections in display
+-- order ({ recs, color, label } for each band, then { recs, scattered = true }), or nil
+-- when no band has two or more quests (the plain list is shown then).
+function NAV.TL.areaBands(picks)
+    local T = NAV.TL
+    local byMap, loose = {}, {}
+    for pos, rec in ipairs(picks) do
+        local p = T.giverPoint(rec)
+        if p then
+            p.rec, p.pos = rec, pos
+            byMap[p.map] = byMap[p.map] or {}
+            table.insert(byMap[p.map], p)
+        else
+            loose[#loose + 1] = { rec = rec, pos = pos }
+        end
+    end
+    local here = NAV.playerPos()
+    local bands = {}
+    for map, pts in pairs(byMap) do
+        if #pts < 2 then
+            loose[#loose + 1] = pts[1]
+        else
+            -- Yards when every giver has a world position, else map fractions.
+            local useYards = true
+            for _, p in ipairs(pts) do
+                if not NAV.fillWorld(p) then
+                    useYards = false
+                    break
+                end
+            end
+            local function dist(a, b)
+                if useYards then
+                    return NAV.yards(a, b)
+                end
+                return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+            end
+            local diag = math.sqrt(2)
+            if useYards then
+                local c1 = { map = map, x = 0, y = 0 }
+                local c2 = { map = map, x = 1, y = 1 }
+                diag = NAV.yards(c1, c2) or diag
+            end
+            local nn = {}
+            for a = 1, #pts do
+                local best
+                for b = 1, #pts do
+                    if a ~= b then
+                        local d = dist(pts[a], pts[b])
+                        if d and (not best or d < best) then
+                            best = d
+                        end
+                    end
+                end
+                nn[#nn + 1] = best or math.huge
+            end
+            table.sort(nn)
+            local mid = #nn % 2 == 1 and nn[(#nn + 1) / 2] or (nn[#nn / 2] + nn[#nn / 2 + 1]) / 2
+            local link = math.min(T.AREA_GAP * mid, T.AREA_SPAN_CAP * diag)
+            -- Single linkage: givers within `link` of any member share a band.
+            local up = {}
+            for a = 1, #pts do
+                up[a] = a
+            end
+            local function root(a)
+                while up[a] ~= a do
+                    up[a] = up[up[a]]
+                    a = up[a]
+                end
+                return a
+            end
+            for a = 1, #pts do
+                for b = a + 1, #pts do
+                    local d = dist(pts[a], pts[b])
+                    if d and d <= link then
+                        up[root(a)] = root(b)
+                    end
+                end
+            end
+            local sets = {}
+            for a = 1, #pts do
+                local r = root(a)
+                sets[r] = sets[r] or {}
+                table.insert(sets[r], pts[a])
+            end
+            for _, set in pairs(sets) do
+                if #set >= 2 then
+                    table.sort(set, function(u, v)
+                        return u.pos < v.pos
+                    end)
+                    local near = false
+                    if here and here.map == map then
+                        for _, p in ipairs(set) do
+                            local d = dist(here, p)
+                            if d and d <= math.max(link, 0) then
+                                near = true
+                                break
+                            end
+                        end
+                    end
+                    bands[#bands + 1] = { pts = set, first = set[1].pos, near = near }
+                else
+                    loose[#loose + 1] = set[1]
+                end
+            end
+        end
+    end
+    if #bands == 0 then
+        return nil
+    end
+    table.sort(bands, function(u, v)
+        return u.first < v.first
+    end)
+    table.sort(loose, function(u, v)
+        return u.pos < v.pos
+    end)
+    local out = {}
+    for b, band in ipairs(bands) do
+        local recs = {}
+        for _, p in ipairs(band.pts) do
+            recs[#recs + 1] = p.rec
+        end
+        -- The client names only the player's own sub-zone, so a band is named when the
+        -- player stands in it; other bands read "Same area (n)".
+        local sub = band.near and type(GetSubZoneText) == "function" and public(pcallVal(GetSubZoneText)) or nil
+        if type(sub) ~= "string" or sub == "" then
+            sub = nil
+        end
+        out[#out + 1] = {
+            recs = recs,
+            color = T.AREA_COLORS[(b - 1) % #T.AREA_COLORS + 1],
+            label = sub and string.format("Same area: %s (%d)", sub, #recs) or string.format("Same area (%d)", #recs),
+        }
+    end
+    if #loose > 0 then
+        local recs = {}
+        for _, p in ipairs(loose) do
+            recs[#recs + 1] = p.rec
+        end
+        out[#out + 1] = { recs = recs, scattered = true, label = string.format("Scattered (%d)", #recs) }
+    end
+    return out
+end
+
 function NAV.TL.paintPick(groups, label, allRows, showElites)
     local T = NAV.TL
     local c = T.lanes.pick.content
     local y, n, total = 0, 0, 0
+    for _, bar in ipairs(T.areaBars) do
+        bar:Hide()
+    end
+    local barsUsed = 0
+    local function areaBar(top, bottom, col)
+        barsUsed = barsUsed + 1
+        local bar = T.areaBars[barsUsed]
+        if not bar then
+            bar = c:CreateTexture(nil, "ARTWORK")
+            T.areaBars[barsUsed] = bar
+        end
+        bar:SetColorTexture(col[1], col[2], col[3], 0.9)
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", c, "TOPLEFT", 1, top)
+        bar:SetSize(3, math.max(1, top - bottom))
+        bar:Show()
+    end
+    local function subHeader(text, tip)
+        n = n + 1
+        local r = T.row("pick", n)
+        T.place(r, y, 14)
+        r.lvl:Hide()
+        r.title:ClearAllPoints()
+        r.title:SetPoint("LEFT", r, "LEFT", 8, 0)
+        r.title:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+        r.title:SetText("|cff8c8c8c" .. text .. "|r")
+        r.info:SetText("")
+        r.tlTip = tip
+        y = y - 15
+    end
     local function header(k, text, current, count)
         n = n + 1
         local r = T.row("pick", n)
@@ -1011,11 +1219,14 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         y = y - 25
         return open
     end
-    local function pickRow(rec, starred)
+    local function pickRow(rec, starred, banded)
         n = n + 1
         local r = T.row("pick", n)
         T.place(r, y - 1, 20)
         r.questRow = rec
+        -- 0.2.1: banded rows leave room for the area bar left of the level badge.
+        r.lvl:ClearAllPoints()
+        r.lvl:SetPoint("LEFT", r, "LEFT", banded and 8 or 2, 0)
         T.setLevel(r.lvl, rec.level)
         r.title:SetText(NAV.Mark(rec.questID) .. tostring(rec.title) .. (rec.isElite and " |cffff8000(elite)|r" or ""))
         r.info:SetText(T.pickInfo(rec))
@@ -1073,8 +1284,27 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
                         r.info:SetText("")
                         y = y - 20
                     end
-                    for i, rec in ipairs(picks) do
-                        pickRow(rec, i == 1)
+                    local sections = #picks >= 2 and T.areaBands(picks) or nil
+                    if not sections then
+                        for i, rec in ipairs(picks) do
+                            pickRow(rec, i == 1)
+                        end
+                    else
+                        for _, sec in ipairs(sections) do
+                            if sec.scattered then
+                                subHeader(sec.label, "Quests whose givers are not near any other giver in this zone.")
+                                for _, rec in ipairs(sec.recs) do
+                                    pickRow(rec, rec == picks[1])
+                                end
+                            else
+                                subHeader(sec.label, "Quests whose givers stand close together, compared with the usual spacing of givers in this zone.")
+                                local top = y - 1
+                                for _, rec in ipairs(sec.recs) do
+                                    pickRow(rec, rec == picks[1], true)
+                                end
+                                areaBar(top, y, sec.color)
+                            end
+                        end
                     end
                 end
             end

@@ -29,6 +29,11 @@ PK.OLD_OWNER = "Grokbot Connect"
 -- Preview retry: the map layer can have zero size on the frame the map opens.
 PK.RETRY_MAX = 8
 PK.RETRY_SECONDS = 0.25
+-- 0.2.1: preview layer height above the map canvas, raised further over OpenMap's art.
+PK.LAYER_ABOVE = 500
+PK.LEVEL_CAP = 9900
+-- 0.2.1: on OpenMap's stitched map, keep points up to one zone width past the shown map.
+PK.STITCH_MIN, PK.STITCH_MAX = -1, 2
 PK.CLUSTER_YARDS = 120
 PK.COLORS = {
     { 0.53, 0.80, 1.00 }, -- brand cyan
@@ -324,7 +329,71 @@ function PK.map()
     return W
 end
 
--- Map fractions of p on the map the world map is showing, or nil.
+-- OpenMap (the seamless world map addon) offers a read-only OpenMapAPI. Major 1, version 2
+-- and up has IsStitched, CanvasFromWorldPos and ArtTopLevel. Read on every draw (stitching
+-- can be turned on or off at any time). Returns the API only while the stitched map shows.
+function PK.openMap()
+    local api = rawget(_G, "OpenMapAPI")
+    if type(api) ~= "table" or api.major ~= 1 or (tonumber(api.version) or 0) < 2 then
+        return nil
+    end
+    if type(api.IsStitched) ~= "function" then
+        return nil
+    end
+    local ok, on = pcall(api.IsStitched)
+    if not ok or on ~= true then
+        return nil
+    end
+    return api
+end
+
+-- Canvas fractions for a game point on OpenMap's stitched canvas, using the axis order
+-- PK.stitchMode chose for this draw ("xy" or "yx"), or nil.
+function PK.stitched(api, p)
+    if not (api and PK.stitchMode and type(api.CanvasFromWorldPos) == "function") then
+        return nil
+    end
+    local wx, wy, inst = ZF.worldPos(p.map, p.x, p.y)
+    if not (wx and wy and inst) then
+        return nil
+    end
+    if PK.stitchMode == "yx" then
+        wx, wy = wy, wx
+    end
+    local ok, cx, cy = pcall(api.CanvasFromWorldPos, inst, wx, wy)
+    cx, cy = ok and public(cx), ok and public(cy)
+    if type(cx) ~= "number" or type(cy) ~= "number" or cx ~= cx or cy ~= cy then
+        return nil
+    end
+    return cx, cy
+end
+
+-- Pick the world axis order OpenMap expects by placing the middle of the shown map: on the
+-- stitched canvas the shown map keeps its own 0..1 fractions, so the right order lands near
+-- (0.5, 0.5). Neither order matching turns the stitched path off for this draw.
+function PK.calibrateStitch()
+    PK.stitchMode = nil
+    local api = PK.openMap()
+    local W = PK.map()
+    local shown = api and W and W.GetMapID and pcallVal(W.GetMapID, W)
+    if not shown then
+        return nil
+    end
+    local mid = { map = shown, x = 0.5, y = 0.5 }
+    for _, mode in ipairs({ "xy", "yx" }) do
+        PK.stitchMode = mode
+        local cx, cy = PK.stitched(api, mid)
+        if cx and math.abs(cx - 0.5) < 0.02 and math.abs(cy - 0.5) < 0.02 then
+            return api
+        end
+    end
+    PK.stitchMode = nil
+    return nil
+end
+
+-- Map fractions of p on the map the world map is showing, or nil. On OpenMap's stitched
+-- map (0.2.1) points a little past 0..1 are kept, because the stitched art carries on into
+-- the neighbouring zones there. On the stock map anything outside 0..1 is off the map.
 function PK.toShown(p)
     local W = PK.map()
     if not (W and p and W.GetMapID) then
@@ -333,6 +402,13 @@ function PK.toShown(p)
     local shown = pcallVal(W.GetMapID, W)
     if not shown then
         return nil
+    end
+    local api = PK.stitchMode and PK.openMap()
+    if api then
+        local cx, cy = PK.stitched(api, p)
+        if cx and cx >= PK.STITCH_MIN and cx <= PK.STITCH_MAX and cy >= PK.STITCH_MIN and cy <= PK.STITCH_MAX then
+            return cx, cy
+        end
     end
     if p.map == shown then
         return p.x, p.y
@@ -356,25 +432,51 @@ function PK.toShown(p)
     return nil
 end
 
-function PK.layer()
-    if PK.frame then
-        return PK.frame
+-- Frame level for the preview layer: PK.LAYER_ABOVE over the canvas, and over the top of
+-- OpenMap's stitched art when it reaches higher (its art covers ordinary pin levels).
+function PK.wantLevel(canvas)
+    local level = (canvas:GetFrameLevel() or 1) + PK.LAYER_ABOVE
+    local api = PK.openMap()
+    if api and type(api.ArtTopLevel) == "function" then
+        local ok, top = pcall(api.ArtTopLevel)
+        top = ok and asNumber(top) or nil
+        if top and level <= top then
+            level = top + 1
+        end
     end
+    return math.min(level, PK.LEVEL_CAP)
+end
+
+-- The preview layer on the map canvas. 0.2.1: follows the canvas if the map hands out a
+-- new one, and re-checks its frame level on every call.
+function PK.layer()
     local W = PK.map()
     local canvas = W and W.GetCanvas and pcallVal(W.GetCanvas, W)
     if not canvas then
-        return nil
+        return PK.frame
     end
-    local f = CreateFrame("Frame", "QuestmeisterPickerLayer", canvas)
-    f:SetAllPoints(canvas)
-    pcall(f.SetFrameLevel, f, (canvas:GetFrameLevel() or 1) + 500)
-    -- Redraw as soon as the canvas gets its real size (0.2.0). Draw never resizes the layer.
-    f:SetScript("OnSizeChanged", function()
-        if PK.cands then
-            PK.Draw()
-        end
-    end)
-    PK.frame = f
+    local f = PK.frame
+    if not f then
+        f = CreateFrame("Frame", "QuestmeisterPickerLayer", canvas)
+        f:SetAllPoints(canvas)
+        -- Redraw as soon as the canvas gets its real size (0.2.0). Draw never resizes the layer.
+        f:SetScript("OnSizeChanged", function()
+            if PK.cands then
+                PK.Draw()
+            end
+        end)
+        PK.frame = f
+    elseif f:GetParent() ~= canvas then
+        f:SetParent(canvas)
+        f:ClearAllPoints()
+        f:SetAllPoints(canvas)
+    end
+    local level = PK.wantLevel(canvas)
+    if level ~= PK.layerLevel then
+        pcall(f.SetFrameLevel, f, level)
+        PK.layerLevel = level
+        log("picker: preview layer at frame level " .. tostring(level) .. (PK.openMap() and " (over OpenMap art)" or ""))
+    end
     return f
 end
 
@@ -389,8 +491,10 @@ function PK.hookMap()
         pcall(W.HookScript, W, "OnShow", function()
             PK.retries = 0
             PK.Draw()
-            if PK.chooser and PK.chooser:IsShown() then
-                PK.placeChooser()
+            -- 0.2.1: candidates outlive the box, so opening the map brings the box back
+            -- beside it (the pick stays reachable). Never opens or changes the map itself.
+            if PK.cands and PK.target then
+                PK.paintChooser()
             end
         end)
         pcall(W.HookScript, W, "OnHide", function()
@@ -561,6 +665,7 @@ function PK.Draw()
     PK.retries = 0
     PK.retryLogged = nil
     PK.hideDrawn()
+    PK.calibrateStitch()
     local here = NAV.playerPos()
     local hx, hy
     if here then
@@ -615,22 +720,30 @@ function PK.ensureChooser()
     f.title:SetJustifyH("LEFT")
     f.note = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     f.note:SetPoint("BOTTOMLEFT", 10, 8)
-    f.note:SetPoint("RIGHT", -10, 0)
+    f.note:SetPoint("RIGHT", -70, 0) -- 0.2.1: room for the Clear button
     f.note:SetJustifyH("LEFT")
+    -- 0.2.1: the X only hides the box. Candidates, previews and map pins stay; opening the
+    -- map or clicking the quest again brings the box back. Clear (below) drops them.
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", 2, 2)
     close:SetScript("OnClick", function()
-        PK.Clear()
+        f:Hide()
     end)
+    local clear = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    clear:SetSize(54, 18)
+    clear:SetPoint("BOTTOMRIGHT", -8, 6)
+    clear:SetText("Clear")
+    clear:SetScript("OnClick", function()
+        PK.Cancel()
+    end)
+    f.clear = clear
+    -- 0.2.1: hiding never wipes candidates (0.2.0 cleared PK.cands here), and the box is no
+    -- longer in UISpecialFrames, so Escape does not close it or drop the routes.
     f:SetScript("OnHide", function()
-        if not PK.chosen then
-            PK.cands = nil
-            PK.Draw()
+        if GameTooltip then
+            GameTooltip:Hide()
         end
     end)
-    if type(UISpecialFrames) == "table" then
-        table.insert(UISpecialFrames, "QuestmeisterPickerFrame")
-    end
     f:Hide()
     PK.chooser = f
     return f
@@ -662,7 +775,7 @@ function PK.refreshNote()
     if PK.chosen then
         f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
     else
-        f.note:SetText(PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(PK.target.source or "?"))
+        f.note:SetText((PK.sentText and (PK.sentText .. " ") or "") .. PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(PK.target.source or "?"))
     end
 end
 
@@ -729,9 +842,9 @@ function PK.paintChooser()
     if PK.chosen then
         f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
     else
-        f.note:SetText(PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
+        f.note:SetText((PK.sentText and (PK.sentText .. " ") or "") .. PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
     end
-    f:SetHeight(-y + 58)
+    f:SetHeight(-y + 70)
     PK.placeChooser()
     f:Show()
 end
@@ -773,37 +886,78 @@ function PK.Open(row)
     return true
 end
 
+-- One click on a numbered row or map pin. 0.2.1: every click prints exactly one chat line,
+-- PK.chosen is set only after Shortest Path Forever accepts the route, and a Lua error is
+-- caught and printed instead of failing silently (script errors are hidden by default).
 function PK.Pick(i)
-    local cand = PK.cands and PK.cands[i]
-    if not cand or PK.chosen then
+    local ok, err = xpcall(function()
+        PK.pickBody(i)
+    end, function(e)
+        local trace = type(debugstack) == "function" and debugstack(2, 3, 0) or ""
+        return tostring(e) .. (trace ~= "" and ("\n" .. trace) or "")
+    end)
+    if not ok then
+        NAV.P("pick failed with a Lua error, nothing sent: " .. tostring(err))
+    end
+end
+
+function PK.pickBody(i)
+    local n = tonumber(i)
+    if not PK.cands or not PK.target then
+        NAV.P("pick ignored: no routes are listed right now. Click the quest again.")
         return
     end
-    PK.chosen = i
+    local cand = n and PK.cands[n]
+    if not cand then
+        NAV.P("pick ignored: route " .. tostring(i) .. " is not in the list (" .. tostring(#PK.cands) .. " listed).")
+        return
+    end
     local t = PK.target
+    if PK.chosen == n then
+        NAV.P("route " .. tostring(n) .. " for " .. tostring(t.title) .. " is already picked and sent.")
+        return
+    end
+    if PK.chosen then
+        NAV.P("pick ignored: route " .. tostring(PK.chosen) .. " is already picked for " .. tostring(t.title) .. ". Click the quest again to choose another.")
+        return
+    end
     local stops = {}
-    for n, s in ipairs(cand.stops) do
-        local label = (n == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
+    for k, s in ipairs(cand.stops) do
+        local label = (k == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
         stops[#stops + 1] = { map = s.map, x = s.x, y = s.y, title = label }
     end
+    local head = "route " .. tostring(n) .. " for " .. tostring(t.title) .. " (" .. tostring(cand.label) .. "): "
     if not settingOn("shortestPathIntegration", false) then
-        PK.sentText = "Not sent: turn on Shortest Path Forever integration (/questmeister options). The line stays on the map."
+        PK.sentText = "Not sent: turn on Shortest Path Forever integration (/questmeister options). Nothing picked yet."
     elseif not spfApi() then
-        PK.sentText = "Not sent: Shortest Path Forever is not loaded. The line stays on the map."
+        PK.sentText = "Not sent: Shortest Path Forever is not loaded. Nothing picked yet."
     else
+        -- Explicit replace: the merged trip and any route Questmeister sent come off first.
         if next(NAV.sel) ~= nil then
-            NAV.Clear(true) -- the picked route replaces any merged trip
+            NAV.Clear(true)
         end
-        NAV.CancelSPF() -- always cancel the old route first, merged trip or not
+        NAV.CancelSPF()
         local accepted, why = Questmeister.RouteTo(#stops == 1 and stops[1] or stops)
         if accepted then
+            PK.chosen = n
+            NAV.spfOwnedBy = "picker"
             PK.sentText = "Sent to Shortest Path Forever (" .. tostring(#stops) .. (#stops == 1 and " stop)." or " stops).")
         else
-            PK.sentText = "Shortest Path Forever did not accept it: " .. tostring(why or "no reason given")
+            PK.sentText = "Not sent, Shortest Path Forever refused it: " .. tostring(why or "no reason given") .. ". Nothing picked yet."
         end
     end
-    NAV.P("route " .. tostring(i) .. " picked for " .. t.title .. ": " .. cand.label .. ". " .. PK.sentText)
+    NAV.P(head .. PK.sentText)
     PK.Draw()
     PK.paintChooser()
+end
+
+-- Explicit cancel from the box's Clear button: drop the candidates and previews and take
+-- the route Questmeister sent off Shortest Path Forever.
+function PK.Cancel()
+    local had = PK.cands ~= nil
+    PK.Clear()
+    NAV.CancelSPF(PK.OLD_OWNER)
+    NAV.P(had and "picker cleared; Questmeister's Shortest Path route cancelled." or "picker was already empty; Questmeister's Shortest Path route cancelled.")
 end
 
 function PK.Clear()
@@ -913,6 +1067,13 @@ Questmeister.Picker = {
     end,
     Clear = function()
         PK.Clear()
+    end,
+    -- 0.2.1: for /run tests, for example /run Questmeister.Picker.Pick(1)
+    Pick = function(i)
+        PK.Pick(i)
+    end,
+    Cancel = function()
+        PK.Cancel()
     end,
     Candidates = function()
         return PK.cands

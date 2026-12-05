@@ -731,8 +731,10 @@ function NAV.Recalc(reason)
     if #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
     elseif #stops == 0 then
-        if NAV.routedSig then
-            NAV.CancelSPF() -- the trip emptied: take its route off the map (0.2.0)
+        -- 0.2.1: only the merged trip's own route is taken off when the trip empties. A route
+        -- sent by the picker is never cancelled here as a side effect.
+        if NAV.routedSig and NAV.spfOwnedBy == "trip" then
+            NAV.CancelSPF()
         end
         NAV.routedSig = nil
     end
@@ -778,6 +780,7 @@ function NAV.sendRoute(stops, sig, reason)
         NAV.routedSig = sig
         NAV.routedFirst = stops[1].title
         NAV.routePending = false
+        NAV.spfOwnedBy = "trip" -- 0.2.1: who sent the live Shortest Path route
         if firstChanged or userAsked then
             NAV.P(string.format("trip: %d stop%s, first %s (%s)", #stops, #stops == 1 and "" or "s",
                 tostring(stops[1].title), tostring(stops[1].source or "verified")))
@@ -952,7 +955,13 @@ end
 
 -- Cancel the Shortest Path Forever route owned by Questmeister (and optionally a second
 -- owner name). SPF's API has Cancel(owner) only (Core/API.lua), so call that directly.
+-- 0.2.1: called only for explicit actions (a new quest click, a pick right before its
+-- send, Clear buttons, /questmeister trip clear) and when the merged trip that sent the
+-- route empties. Never from map events or the picker box hiding.
+-- NAV.spfOwnedBy: "trip" or "picker" while a route Questmeister sent is live, else nil.
+NAV.spfOwnedBy = nil
 function NAV.CancelSPF(extraOwner)
+    NAV.spfOwnedBy = nil
     local api = spfApi()
     if not (api and type(api.Cancel) == "function") then
         return false

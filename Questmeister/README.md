@@ -4,6 +4,16 @@ Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 1600
 
 Standalone addon, not a Questie plugin. Questie is read-only. Shortest Path Forever (SPF) does all routing (`API.NavigateRoute`) and is optional. No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
 
+## Version 0.2.1 (Dec 4 2026): picker box, route control, previews over OpenMap, Pick Up area bands
+
+Not tested in game yet. Syntax check and stubbed logic tests only on the box.
+
+- The picker box no longer wipes its routes when it hides. The X only hides it, Escape no longer closes it (it left UISpecialFrames), and opening the world map brings it back beside the map with the previews. A new Clear button drops the routes and cancels Questmeister's Shortest Path route.
+- Shortest Path routes are cancelled only on purpose: a new quest click, a pick right before its send, the Clear buttons, `/questmeister trip clear`, or the merged trip that sent the route emptying. Map events and the box hiding never cancel. A route sent by the picker is never cancelled by the trip logic.
+- Every click on a numbered row or map pin prints exactly one chat line (sent, refused, not sent, or ignored with the reason). The pick is only recorded after Shortest Path Forever accepts it, and a Lua error inside a pick is printed instead of failing silently. `/run Questmeister.Picker.Pick(1)` picks route 1 for testing.
+- The preview layer sits above OpenMap's stitched art (OpenMapAPI.ArtTopLevel, checked on every draw). On the stitched map, preview points up to one zone width past the shown map are placed with OpenMapAPI.CanvasFromWorldPos instead of being dropped.
+- Pick Up groups quests whose givers stand relatively close (Robin's Option A): a dim "Same area" sub-header and a thin colored bar on the left of the group's rows, with the rest under "Scattered".
+
 ## Version 0.2.0 (Dec 4 2026): stale-route and preview fixes
 
 Not tested in game yet. Syntax and stubbed load test only on the box.
