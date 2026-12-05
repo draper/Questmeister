@@ -22,8 +22,13 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- Drawn with stock Line regions (dotted textures when CreateLine is missing) on the
 -- world map canvas. No libraries. The minimap is not drawn on (chooser shows a bearing).
 
-local PK = { lines = {}, dots = {}, pins = {}, rows = {} }
+local PK = { lines = {}, dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
+-- 0.2.0: a route left by the old Grokbot Connect optimizer used this owner name.
+PK.OLD_OWNER = "Grokbot Connect"
+-- Preview retry: the map layer can have zero size on the frame the map opens.
+PK.RETRY_MAX = 8
+PK.RETRY_SECONDS = 0.25
 PK.CLUSTER_YARDS = 120
 PK.COLORS = {
     { 0.53, 0.80, 1.00 }, -- brand cyan
@@ -363,6 +368,12 @@ function PK.layer()
     local f = CreateFrame("Frame", "QuestmeisterPickerLayer", canvas)
     f:SetAllPoints(canvas)
     pcall(f.SetFrameLevel, f, (canvas:GetFrameLevel() or 1) + 500)
+    -- Redraw as soon as the canvas gets its real size (0.2.0). Draw never resizes the layer.
+    f:SetScript("OnSizeChanged", function()
+        if PK.cands then
+            PK.Draw()
+        end
+    end)
     PK.frame = f
     return f
 end
@@ -376,14 +387,19 @@ function PK.hookMap()
     PK.hooked = true
     if W.HookScript then
         pcall(W.HookScript, W, "OnShow", function()
+            PK.retries = 0
             PK.Draw()
             if PK.chooser and PK.chooser:IsShown() then
                 PK.placeChooser()
             end
         end)
+        pcall(W.HookScript, W, "OnHide", function()
+            PK.refreshNote()
+        end)
     end
     if hooksecurefunc and W.OnMapChanged then
         pcall(hooksecurefunc, W, "OnMapChanged", function()
+            PK.retries = 0
             PK.Draw()
         end)
     end
@@ -419,6 +435,7 @@ function PK.segment(n, x1, y1, x2, y2, c, thick)
         L:SetStartPoint("TOPLEFT", f, x1 * w, -y1 * h)
         L:SetEndPoint("TOPLEFT", f, x2 * w, -y2 * h)
         L:Show()
+        n.segs = (n.segs or 0) + 1
         return n
     end
     local len = math.sqrt(((x2 - x1) * w) ^ 2 + ((y2 - y1) * h) ^ 2)
@@ -438,6 +455,7 @@ function PK.segment(n, x1, y1, x2, y2, c, thick)
         d:SetPoint("CENTER", f, "TOPLEFT", fx * w, -fy * h)
         d:Show()
     end
+    n.segs = (n.segs or 0) + 1
     return n
 end
 
@@ -483,8 +501,37 @@ function PK.pin(i, x, y, c, cand)
     b:Show()
 end
 
+-- Ask for another Draw shortly. Bounded, only while candidates exist, and only a
+-- C_Timer.After (no OnUpdate). Never opens the map.
+function PK.retryDraw()
+    if PK.retryPending or not PK.cands then
+        return
+    end
+    if PK.retries >= PK.RETRY_MAX then
+        if not PK.retryLogged then
+            PK.retryLogged = true
+            log("picker: map layer still has zero size after " .. tostring(PK.RETRY_MAX) .. " tries; preview lines not drawn")
+        end
+        return
+    end
+    if not (C_Timer and C_Timer.After) then
+        return
+    end
+    PK.retries = PK.retries + 1
+    PK.retryPending = true
+    local gen = PK.gen
+    C_Timer.After(PK.RETRY_SECONDS, function()
+        PK.retryPending = false
+        if gen == PK.gen and PK.cands then
+            PK.Draw()
+        end
+    end)
+end
+
 -- Draw every candidate (before a pick) or only the picked one (after).
+-- Records how many lines were really drawn (PK.drawn of PK.drawWant) for the chooser text.
 function PK.Draw()
+    PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
     if not PK.cands then
         if PK.frame then
             PK.hideDrawn()
@@ -493,18 +540,34 @@ function PK.Draw()
     end
     local W = PK.map()
     if not (W and W.IsShown and W:IsShown()) then
+        PK.refreshNote()
         return
     end
-    if not PK.layer() then
+    local layer = PK.layer()
+    if not layer then
+        PK.sizeZero = true
+        PK.retryDraw()
+        PK.refreshNote()
         return
     end
+    local lw, lh = layer:GetWidth(), layer:GetHeight()
+    if not (lw and lh and lw > 0 and lh > 0) then
+        PK.hideDrawn()
+        PK.sizeZero = true
+        PK.retryDraw()
+        PK.refreshNote()
+        return
+    end
+    PK.retries = 0
+    PK.retryLogged = nil
     PK.hideDrawn()
     local here = NAV.playerPos()
     local hx, hy
     if here then
         hx, hy = PK.toShown(here)
     end
-    local n = { line = 0, dot = 0 }
+    local n = { line = 0, dot = 0, segs = 0 }
+    local want = 0
     for i, cand in ipairs(PK.cands) do
         if not PK.chosen or PK.chosen == i then
             local c = PK.COLORS[i] or PK.COLORS[1]
@@ -512,6 +575,7 @@ function PK.Draw()
             local px, py = hx, hy
             local lastX, lastY
             for _, s in ipairs(cand.stops) do
+                want = want + 1
                 local sx, sy = PK.toShown(s)
                 if sx then
                     if px then
@@ -531,6 +595,8 @@ function PK.Draw()
             end
         end
     end
+    PK.drawn, PK.drawWant = n.segs, want
+    PK.refreshNote()
 end
 
 -- ---------------------------------------------------------------- chooser
@@ -568,6 +634,36 @@ function PK.ensureChooser()
     f:Hide()
     PK.chooser = f
     return f
+end
+
+-- What the chooser says about the previews. Claims lines only when they were drawn.
+function PK.drawNote()
+    local W = PK.map()
+    if not (W and W.IsShown and W:IsShown()) then
+        return "The world map is closed. Open it yourself to see the previews; Questmeister never opens it. "
+    end
+    if PK.sizeZero then
+        if PK.retries >= PK.RETRY_MAX then
+            return "No lines drawn: the map layer has no size yet. Close and reopen the map. "
+        end
+        return "No lines drawn yet: the map is still sizing, retrying. "
+    end
+    if PK.drawWant then
+        return string.format("Drew %d of %d straight-line preview lines. ", PK.drawn or 0, PK.drawWant)
+    end
+    return ""
+end
+
+function PK.refreshNote()
+    local f = PK.chooser
+    if not (f and f:IsShown() and PK.target and PK.cands) then
+        return
+    end
+    if PK.chosen then
+        f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
+    else
+        f.note:SetText(PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(PK.target.source or "?"))
+    end
 end
 
 function PK.placeChooser()
@@ -630,25 +726,33 @@ function PK.paintChooser()
             y = y - 20
         end
     end
-    local W = PK.map()
-    local onMap = W and W.IsShown and W:IsShown()
     if PK.chosen then
-        f.note:SetText(PK.sentText or "")
+        f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
     else
-        f.note:SetText((onMap and "Lines are straight-line previews. " or "Open the world map to see the routes. ")
-            .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
+        f.note:SetText(PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
     end
-    f:SetHeight(-y + 40)
+    f:SetHeight(-y + 58)
     PK.placeChooser()
     f:Show()
 end
 
 -- ---------------------------------------------------------------- flow
+-- Wipe everything a previous click left: the picker's own previews, pins, chooser and
+-- state, the merged trip, and any Shortest Path Forever route owned by Questmeister (or by
+-- the old Grokbot Connect optimizer). Never touches the world map frame. PK.Open sets the
+-- new target and candidates AFTER this, so nothing new is lost.
+function PK.ClearAll()
+    PK.Clear()
+    NAV.Clear(true) -- empties NAV.sel, routedSig, routedFirst and cancels the SPF route
+    NAV.CancelSPF(PK.OLD_OWNER)
+end
+
 function PK.Open(row)
     local qid = type(row) == "table" and asNumber(row.questID)
     if not qid then
         return false
     end
+    PK.ClearAll() -- before anything else, including the no-candidates return below
     local ok, t = pcall(PK.targets, row)
     if not ok then
         log("picker error: " .. tostring(t))
@@ -661,20 +765,9 @@ function PK.Open(row)
         return true
     end
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
-    if not PK.map() and type(ToggleWorldMap) == "function" and not NAV.inCombat() then
-        pcall(ToggleWorldMap) -- the world map may be load-on-demand; this loads and opens it
-    end
+    -- 0.2.0: Questmeister never opens or switches the world map. The previews draw when
+    -- the player opens the map (OnShow / OnMapChanged / canvas size hooks).
     PK.hookMap()
-    local W = PK.map()
-    if W and not NAV.inCombat() then
-        if not (W.IsShown and W:IsShown()) and type(ShowUIPanel) == "function" then
-            pcall(ShowUIPanel, W)
-        end
-        local m = cands[1].stops[1].map
-        if m and W.SetMapID and W:IsShown() then
-            pcall(W.SetMapID, W, m)
-        end
-    end
     PK.Draw()
     PK.paintChooser()
     return true
@@ -700,6 +793,7 @@ function PK.Pick(i)
         if next(NAV.sel) ~= nil then
             NAV.Clear(true) -- the picked route replaces any merged trip
         end
+        NAV.CancelSPF() -- always cancel the old route first, merged trip or not
         local accepted, why = Questmeister.RouteTo(#stops == 1 and stops[1] or stops)
         if accepted then
             PK.sentText = "Sent to Shortest Path Forever (" .. tostring(#stops) .. (#stops == 1 and " stop)." or " stops).")
@@ -713,7 +807,10 @@ function PK.Pick(i)
 end
 
 function PK.Clear()
+    PK.gen = PK.gen + 1 -- drops any pending preview retry
+    PK.retries, PK.retryPending, PK.retryLogged = 0, false, nil
     PK.cands, PK.chosen, PK.target, PK.sentText = nil, nil, nil, nil
+    PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
     if PK.frame then
         PK.hideDrawn()
     end
@@ -794,14 +891,21 @@ function NAV.OnAccepted(qid)
 end
 
 PK.events = CreateFrame("Frame")
-for _, eventName in ipairs({ "QUEST_TURNED_IN", "QUEST_REMOVED" }) do
+-- The world map may not exist when this file loads (it can be load-on-demand), so hook it
+-- as soon as it does, without ever opening it.
+for _, eventName in ipairs({ "QUEST_TURNED_IN", "QUEST_REMOVED", "ADDON_LOADED", "PLAYER_ENTERING_WORLD" }) do
     pcall(PK.events.RegisterEvent, PK.events, eventName)
 end
-PK.events:SetScript("OnEvent", function(_, _, qid)
-    if PK.target and asNumber(qid) == PK.target.qid then
+PK.events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" or event == "PLAYER_ENTERING_WORLD" then
+        PK.hookMap()
+        return
+    end
+    if PK.target and asNumber(arg1) == PK.target.qid then
         PK.Clear()
     end
 end)
+pcall(PK.hookMap)
 
 Questmeister.Picker = {
     Open = function(row)

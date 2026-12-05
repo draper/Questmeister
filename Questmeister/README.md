@@ -4,6 +4,15 @@ Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 1600
 
 Standalone addon, not a Questie plugin. Questie is read-only. Shortest Path Forever (SPF) does all routing (`API.NavigateRoute`) and is optional. No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
 
+## Version 0.2.0 (Dec 4 2026): stale-route and preview fixes
+
+Not tested in game yet. Syntax and stubbed load test only on the box.
+
+- Clicking a quest now clears the previous click first (`PK.ClearAll`): picker previews, pins and box, the merged trip, and the Shortest Path Forever route owned by Questmeister (also the old owner name Grokbot Connect). `NAV.Clear` calls SPF `API.Cancel` directly.
+- Picking a route always cancels the old SPF route before sending the new one. An emptied trip cancels its route.
+- Questmeister never opens, toggles or switches the world map. Open the map yourself to see the previews.
+- Preview lines retry (C_Timer.After, bounded) until the map layer has a size, and redraw on map show, map change and size change. The picker box reports "Drew N of M" from real counts.
+
 ## Version 0.1.0 (Dec 4 2026): first build after the split, with the route picker
 
 Not tested in game yet. Built and checked on the box only (syntax, TOC files, cross-addon globals, stubbed load test).

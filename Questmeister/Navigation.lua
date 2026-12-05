@@ -731,6 +731,9 @@ function NAV.Recalc(reason)
     if #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
     elseif #stops == 0 then
+        if NAV.routedSig then
+            NAV.CancelSPF() -- the trip emptied: take its route off the map (0.2.0)
+        end
         NAV.routedSig = nil
     end
     if stops[1] and stops[1].kind2 == "turn" then
@@ -947,18 +950,24 @@ function NAV.OnRowClick(btn, mouseButton)
     return true
 end
 
+-- Cancel the Shortest Path Forever route owned by Questmeister (and optionally a second
+-- owner name). SPF's API has Cancel(owner) only (Core/API.lua), so call that directly.
+function NAV.CancelSPF(extraOwner)
+    local api = spfApi()
+    if not (api and type(api.Cancel) == "function") then
+        return false
+    end
+    pcall(api.Cancel, SPF_OWNER)
+    if extraOwner and extraOwner ~= SPF_OWNER then
+        pcall(api.Cancel, extraOwner)
+    end
+    return true
+end
+
 function NAV.Clear(quiet)
     NAV.sel = {}
     NAV.routedSig, NAV.routedFirst = nil, nil
-    local api = spfApi()
-    if api then
-        for _, name in ipairs({ "Stop", "Cancel", "Clear" }) do
-            if type(api[name]) == "function" then
-                pcall(api[name], SPF_OWNER)
-                break
-            end
-        end
-    end
+    NAV.CancelSPF()
     NAV.Recalc("clear")
     if not quiet then
         NAV.P("trip cleared.")
