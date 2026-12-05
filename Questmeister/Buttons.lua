@@ -109,11 +109,18 @@ function NAV.BuildOptions(panel)
             NAV.TL.applyGlass()
         end
     end)
+    check("lodestar", "Lodestar panel under the minimap", function(on)
+        db().settings.lodestar = on
+        if NAV.LS and NAV.LS.sync then
+            NAV.LS.sync()
+        end
+    end)
+    local rowsBox = numBox("QuestmeisterLodestarRowsBox", "lodestarRows", "Lodestar rows (1 to 4)", 1, 4)
     return function()
         for _, c in ipairs(checks) do
             c:SetChecked(c.gbcRead() and true or false)
         end
-        for _, b in ipairs({ poll, radius }) do
+        for _, b in ipairs({ poll, radius, rowsBox }) do
             b:SetText(tostring(NAV.num(b.gbcKey, b.gbcLo, b.gbcHi)))
         end
     end

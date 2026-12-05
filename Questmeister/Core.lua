@@ -89,6 +89,8 @@ local NAV = {
         navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
         navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until Ed rules on timers
         lanesGlass = false,         -- 0.2.4: optional 73% fill on Three Lanes; solid is the default
+        lodestar = true,            -- 0.2.5: minimized three-lane flow under the minimap
+        lodestarRows = 3,           -- 0.2.5: tracked rows shown (1 to 4)
     },
 }
 

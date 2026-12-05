@@ -89,6 +89,23 @@ function G.compass(here, p)
     return names[(math.floor((deg + 22.5) / 45) % 8) + 1], math.atan2(-dx, dy)
 end
 
+-- Rotate a minimap-style arrow texture so it points at dest from here.
+-- Same formula as G.arrowUpdate: compass angle minus GetPlayerFacing.
+function G.aimTexture(tex, here, dest, facing, rgb)
+    if not tex then
+        return false
+    end
+    if rgb then
+        pcall(tex.SetVertexColor, tex, rgb[1], rgb[2], rgb[3], 1)
+    end
+    local _, ang = here and dest and G.compass(here, dest)
+    if type(ang) ~= "number" or type(facing) ~= "number" then
+        return false
+    end
+    pcall(tex.SetRotation, tex, ang - facing)
+    return true
+end
+
 -- Distance from p to the segment a-b, in yards (same continent only).
 local function segYards(p, a, b)
     if not (world(p) and world(a) and world(b)) or p.wi ~= a.wi or a.wi ~= b.wi then
@@ -800,6 +817,14 @@ function G.refresh()
         NAV.Pop.Update()   -- the popup, if it is up, follows the step
     end
     G.live()
+    if NAV.LS then
+        local qid = G.st and G.st.qid
+        if NAV.LS.chosen ~= qid and NAV.LS.queueRebuild then
+            pcall(NAV.LS.queueRebuild)
+        elseif NAV.LS.aimAll then
+            pcall(NAV.LS.aimAll)
+        end
+    end
 end
 
 -- Everything that follows the player: the arrow and the minimap dots.

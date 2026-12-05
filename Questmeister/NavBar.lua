@@ -267,8 +267,16 @@ function B.anchor()
         where = "panel"
     elseif mode ~= "top" and cluster then
         f:SetWidth(width)
-        side = hang(f, cluster, true)
-        where = "minimap"
+        -- Lodestar already sits under the cluster. Hang the route bar under
+        -- that stack when it is shown so the two do not occupy the same spot.
+        local star = NAV.LS and NAV.LS.frame
+        if star and star.IsShown and star:IsShown() then
+            side = hang(f, star, true)
+            where = "lodestar"
+        else
+            side = hang(f, cluster, true)
+            where = "minimap"
+        end
     else
         f:SetWidth(width)
         f:ClearAllPoints()

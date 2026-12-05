@@ -2,8 +2,8 @@
 """Generate Questmeister neon textures (uncompressed 32-bit TGA, bottom-left origin).
 
 Rim and glow use the same recipe as tools/traymeister_media.py so the art matches
-the tray. Extra textures (fill, wash, inset, underline, scroll) are for
-Questmeister only. Does not write into Traymeister/media.
+the tray. Extra textures (fill, wash, inset, underline, scroll, and 12x12 lane
+glyphs) are for Questmeister only. Does not write into Traymeister/media.
 
 Usage: python3 tools/questmeister_media.py
 """
@@ -104,6 +104,76 @@ def make_scroll_thumb_hot():
     return img
 
 
+def _aa_disk(h, w, cx, cy, r, fill=1.0):
+    yy, xx = np.mgrid[0:h, 0:w]
+    d = np.sqrt((xx + 0.5 - cx) ** 2 + (yy + 0.5 - cy) ** 2)
+    cover = np.clip(r + 0.5 - d, 0, 1)
+    return cover * fill
+
+
+def _stamp(img, mask):
+    """White art, alpha from mask (0..1). TGA origin is bottom-left; we draw in
+    top-left image space and flip at write if the writer expects that."""
+    a = np.clip(mask, 0, 1) * 255.0
+    img[..., 0:3] = 255
+    img[..., 3] = np.maximum(img[..., 3], a)
+    return img
+
+
+def make_glyph_pick():
+    """12x12 exclamation drawn on a 16x16 tile (power of two)."""
+    img = tray.canvas(16, 16)
+    yy, xx = np.mgrid[0:16, 0:16]
+    # Vertical stroke, slightly rounded, then a dot under it.
+    # Tile is 16; the 12x12 glyph sits in the centre (offsets 2).
+    cx = 8.0
+    # Bar: x 6.5..9.5, y 2.5..10.5 (top-left origin in this array; write_tga flips).
+    bar = np.clip(2.0 - np.maximum(np.abs(xx + 0.5 - cx) - 0.7, 0) * 2, 0, 1)
+    bar *= np.clip((10.6 - (yy + 0.5)) / 1.0, 0, 1) * np.clip(((yy + 0.5) - 2.2) / 1.0, 0, 1)
+    # Soften the ends
+    bar *= np.clip(1.2 - np.abs((yy + 0.5) - 6.4) / 5.2, 0, 1) * 0 + 1
+    # cap the bar so it does not reach the dot
+    bar *= (yy + 0.5) <= 10.3
+    bar *= (yy + 0.5) >= 2.4
+    # thickness
+    t = np.exp(-0.5 * ((xx + 0.5 - cx) / 1.05) ** 2)
+    bar = np.clip(bar * t * 1.8, 0, 1)
+    dot = _aa_disk(16, 16, 8.0, 13.0, 1.35)
+    mask = np.maximum(bar, dot)
+    return _stamp(img, mask)
+
+
+def make_glyph_quest():
+    """Half-filled disc (questing): ring plus a filled left half."""
+    img = tray.canvas(16, 16)
+    yy, xx = np.mgrid[0:16, 0:16]
+    cx, cy, r = 8.0, 8.0, 5.2
+    d = np.sqrt((xx + 0.5 - cx) ** 2 + (yy + 0.5 - cy) ** 2)
+    ring = np.clip(1.15 - np.abs(d - r), 0, 1)
+    half = np.clip(r + 0.5 - d, 0, 1) * (xx + 0.5 <= cx)
+    mask = np.maximum(ring, half)
+    return _stamp(img, mask)
+
+
+def make_glyph_turn():
+    """Check mark, 12x12 art on a 16x16 tile."""
+    img = tray.canvas(16, 16)
+    yy, xx = np.mgrid[0:16, 0:16]
+    x = xx + 0.5
+    y = yy + 0.5
+    # Two segments: down-right then up-right. Stroke width ~1.6.
+    def seg(x1, y1, x2, y2, w=1.35):
+        vx, vy = x2 - x1, y2 - y1
+        L2 = vx * vx + vy * vy
+        t = np.clip(((x - x1) * vx + (y - y1) * vy) / L2, 0, 1)
+        px, py = x1 + t * vx, y1 + t * vy
+        dist = np.sqrt((x - px) ** 2 + (y - py) ** 2)
+        return np.clip((w + 0.5 - dist), 0, 1)
+    mask = np.maximum(seg(3.2, 8.2, 6.6, 12.0), seg(6.6, 12.0, 13.0, 3.6))
+    return _stamp(img, mask)
+
+
+
 def main():
     os.makedirs(MEDIA, exist_ok=True)
     pieces = {
@@ -116,6 +186,9 @@ def main():
         "scroll-track": make_scroll_track(),
         "scroll-thumb": make_scroll_thumb(),
         "scroll-thumb-hot": make_scroll_thumb_hot(),
+        "glyph-pick": make_glyph_pick(),
+        "glyph-quest": make_glyph_quest(),
+        "glyph-turn": make_glyph_turn(),
     }
     for name, img in pieces.items():
         path = os.path.join(MEDIA, name + ".tga")

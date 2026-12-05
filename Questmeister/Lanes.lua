@@ -2310,3 +2310,48 @@ function NAV.TL.toggle(show)
     end
 end
 
+-- Park Three Lanes to the left of rel (Lodestar uses the wrap, gap 12 px).
+function NAV.TL.placeNextTo(rel)
+    local f = NAV.TL.ensure()
+    if not (f and rel) then
+        return f
+    end
+    f:ClearAllPoints()
+    f:SetPoint("TOPRIGHT", rel, "TOPLEFT", -12, 0)
+    return f
+end
+
+-- Robin's Lanes:Select(questId). Mark the quest, show the pane, and start
+-- the route through the existing picker / click path. No new router here.
+function NAV.TL.Select(qid, row, lane)
+    qid = asNumber(qid)
+    if not qid then
+        return false
+    end
+    if type(row) ~= "table" then
+        row = QM.liveQuestRow and QM.liveQuestRow(qid) or { questID = qid }
+    end
+    if not lane then
+        if row.available then
+            lane = "pick"
+        elseif row.turnin or (questReadyForTurnIn and questReadyForTurnIn(row)) then
+            lane = "turn"
+        else
+            lane = "quest"
+        end
+    end
+    local f = NAV.TL.ensure()
+    f:Show()
+    NAV.TL.markSelected(qid)
+    -- Existing route start only. Lodestar must not own routing.
+    if NAV.on("pickerMode") and NAV.PK and NAV.PK.Open then
+        NAV.PK.Open(row, lane)
+    elseif QM.clickQuestLogButton then
+        QM.clickQuestLogButton({ questRow = row, laneKey = lane }, "LeftButton")
+    end
+    if NAV.TL.paint then
+        pcall(NAV.TL.paint)
+    end
+    return true
+end
+
