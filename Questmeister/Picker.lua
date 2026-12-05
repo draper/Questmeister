@@ -612,7 +612,7 @@ function PK.dotPath(n, pts, c, picked)
 end
 
 -- Direction B pin: a tiny diamond on the exact spot and the number in a tag offset up and
--- to the right on a short leader. Opaque backing behind the number; above Questie's icons.
+-- to the right on a short leader. Opaque backing under the number; above Questie's icons.
 function PK.pin(i, x, y, c, cand)
     local f = PK.frame
     local picked = PK.chosen == i
@@ -1131,8 +1131,25 @@ function PK.pickBody(i)
         stops[#stops + 1] = { map = s.map, x = s.x, y = s.y, title = label }
     end
     local head = "route " .. tostring(n) .. " for " .. tostring(t.title) .. " (" .. tostring(cand.label) .. "): "
-    if not settingOn("shortestPathIntegration", false) then
-        PK.sentText = "Not sent: turn on Shortest Path Forever integration (/questmeister options). Nothing picked yet."
+    if NAV.on("navOwn") and NAV.G then
+        -- Dec 5 2026: Questmeister guides the route itself (Guide.lua). Shortest Path Forever
+        -- is not used for picks while this is on; turn navOwn off to hand picks to it.
+        if next(NAV.sel) ~= nil then
+            NAV.Clear(true)
+        end
+        NAV.CancelSPF()
+        local started, why = NAV.G.Start(stops, {
+            num = n, color = PK.COLORS[n] or PK.COLORS[1], title = t.title, qid = t.qid,
+            stage = cand.viaTurnIn and "questing" or t.stage, source = t.source,
+        })
+        if started then
+            PK.chosen = n
+            PK.sentText = "Questmeister is guiding (" .. tostring(NAV.G.st and NAV.G.st.how or "?") .. ")."
+        else
+            PK.sentText = "Not started: " .. tostring(why) .. ". Nothing picked yet."
+        end
+    elseif not settingOn("shortestPathIntegration", false) then
+        PK.sentText = "Not sent: own navigation is off and Shortest Path Forever integration is off (/questmeister options). Nothing picked yet."
     elseif not spfApi() then
         PK.sentText = "Not sent: Shortest Path Forever is not loaded. Nothing picked yet."
     else
@@ -1161,11 +1178,11 @@ end
 -- Short source tag for the active bar.
 function PK.sourceTag(src)
     src = tostring(src or "")
-    if src:find("Questie") then
+    if src:match("Questie") then
         return "Questie"
-    elseif src:find("ForeverDB") then
+    elseif src:match("ForeverDB") then
         return "ForeverDB"
-    elseif src:find("game") then
+    elseif src:match("game") then
         return "Game map"
     end
     return ""
@@ -1219,10 +1236,13 @@ function PK.Cancel()
     local had = PK.cands ~= nil
     PK.Clear()
     NAV.CancelSPF(PK.OLD_OWNER)
-    NAV.P(had and "picker cleared; Questmeister's Shortest Path route cancelled." or "picker was already empty; Questmeister's Shortest Path route cancelled.")
+    NAV.P(had and "picker cleared, guide stopped, any Shortest Path route Questmeister sent cancelled." or "picker was already empty; any Shortest Path route Questmeister sent cancelled.")
 end
 
 function PK.Clear()
+    if NAV.G then
+        NAV.G.Stop(true) -- the guide follows the picked route; no route, no guide
+    end
     PK.gen = PK.gen + 1 -- drops any pending preview retry
     PK.retries, PK.retryPending, PK.retryLogged = 0, false, nil
     PK.cands, PK.chosen, PK.target, PK.sentText = nil, nil, nil, nil
@@ -1280,9 +1300,38 @@ function PK.BuildOptions(panel, x, y)
         self:ClearFocus()
     end)
     box:SetScript("OnEditFocusLost", commit)
+    -- Dec 5 2026: own navigation and the live arrow (Guide.lua).
+    local function check(key, text, yy, after)
+        local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        cb:SetWidth(26)
+        cb:SetHeight(26)
+        cb:SetPoint("TOPLEFT", x, yy)
+        local cl = cb.Text or cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        if not cb.Text then
+            cl:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+        end
+        cl:SetText(text)
+        cb:SetScript("OnClick", function(self)
+            db().settings[key] = self:GetChecked() and true or false
+            if after then
+                after(db().settings[key])
+            end
+        end)
+        return cb
+    end
+    y = y - 30
+    local own = check("navOwn", "Questmeister guides picked routes (off: Shortest Path Forever)", y)
+    y = y - 28
+    local arrow = check("navLiveArrow", "Live arrow (uses a timer while guiding; off by default)", y, function(on)
+        if NAV.G then
+            NAV.G.Command(on and "arrow on" or "arrow off")
+        end
+    end)
     return function()
         c:SetChecked(NAV.on("pickerMode"))
         box:SetText(tostring(PK.maxRoutes()))
+        own:SetChecked(NAV.on("navOwn"))
+        arrow:SetChecked(NAV.on("navLiveArrow"))
     end
 end
 

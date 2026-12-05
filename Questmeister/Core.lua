@@ -78,6 +78,8 @@ local NAV = {
         minimapAngle = 225,
         pickerMode = true,          -- Ed's picker model (Dec 4 2026): a click draws candidate routes, the player picks one
         pickerRoutes = 3,           -- most candidates drawn at once (open decision for Ed; 1 to 5)
+        navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
+        navLiveArrow = false,       -- live arrow under the route bar; needs a 0.2 s timer, off until Ed rules on timers
     },
 }
 

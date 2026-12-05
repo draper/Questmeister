@@ -20,4 +20,6 @@ Navigation.lua
 Buttons.lua
 Picker.lua
 NavBar.lua
+RoadData.lua
+Guide.lua
 Slash.lua

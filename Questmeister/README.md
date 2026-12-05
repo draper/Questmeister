@@ -2,7 +2,18 @@
 
 Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 16001), shown in game as **Questmeister**. Split out of Grokbot Connect 0.6.10 on Dec 4 2026: the Zone Feed ranking (XP per minute, travel distance and zone proximity, route clustering with quest density, trip value), the Three Lanes panel (Pick Up, Questing, Turn In), the turn-in strip, navigation, the world map and minimap buttons, and the new route picker. Grokbot Connect keeps only telemetry.
 
-Standalone addon, not a Questie plugin. Questie is read-only. Shortest Path Forever (SPF) does all routing (`API.NavigateRoute`) and is optional. No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
+Standalone addon, not a Questie plugin. Questie is read-only. Picked routes are planned and guided by Questmeister itself (own road graph, A*, dotted path on the world map, docked route bar); Shortest Path Forever (SPF) is optional: picks go to it only with `navOwn` off and its integration on, and the merged trip still uses it (`API.NavigateRoute`). No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
+
+## Work after 0.2.1 (Dec 5 2026, toc still 0.2.1)
+
+Not tested in game yet. Syntax check and stubbed load test (including an A* and arrival test) on the box only.
+
+- **Own navigation, phase 1** (`RoadData.lua`, `Guide.lua`, see SPEC "Questmeister's own navigation"): a pick starts Questmeister's guide. It plans each leg with A* over our own road graph for the capital, Elwynn, Westfall, Redridge and Duskwood (seeded from public Questie spawn coordinates; Redridge and Duskwood rough), draws the path as dots, and guides stop by stop in the docked bar (distance left, compass, Roads or Direct, progress). It updates when you start or stop moving, change zone, open the map, on quest events, when you click the bar, or with `/questmeister nav refresh`. No OnUpdate and no timer. It steps on at each road point, arrives at each stop, re-plans when you stray, and ends on arrival, pickup, objectives done (or moves on to the turn-in), turn-in, Clear or a new click. Off the graph it guides straight and says so. No flight paths, boats, zeppelins or minimap yet.
+- `/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | reload]`, `/questmeister navrec [on | off | clear]`, `/questmeister navmark [label]` (record road points for `tools/navgraph.py`).
+- Settings (options page, Route picker): `navOwn` (default on: Questmeister guides picks; off: picks go to SPF when its integration is on) and `navLiveArrow` (default off: an arrow under the bar that turns with you; it uses a 0.2 s timer while a route is guided, waiting on Ed's ruling).
+- **Direction B look** (Ed's pick, Robin's spec): routes are spaced dots only, no line; the picked route fades in from the player and its dots grow toward the goal, each with a thin dark ring; previews are smaller, fainter dots. Each stop gets a tiny diamond pin with its number in an offset tag on a short leader, on an opaque backing, above Questie's icons (frame level 2100 or more). Route colors by slot: cyan, white, green, violet, pink. A flat route bar (`NavBar.lua`) docks top center 32 px down; its X hides it without stopping the route. `/run Questmeister.Picker.Lines()` counts Questmeister's dots and pins (it never draws a solid line).
+- Strip text trimmed: a single route has no filler label ("1 ~1.2 min straight-line, N"); the note line only speaks when something is missing.
+- Pick Up "Same area" bars are segmented: one 19 px segment per 21 px row, 2 px apart, same colors, grouping and titles.
 
 ## Version 0.2.1 (Dec 4 2026): picker box, route control, previews over OpenMap, Pick Up area bands
 
@@ -52,8 +63,12 @@ Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\
 | `Navigation.lua` | Merged trip, turn-in strip, auto turn-in |
 | `Buttons.lua` | Options column, minimap button, world map button, navigation events |
 | `Picker.lua` | Route picker (new) |
+| `NavBar.lua` | Docked route bar (direction B) |
+| `RoadData.lua` | Our own road graph seed (public coordinates; see SPEC) |
+| `Guide.lua` | Own navigation: A*, stop-by-stop guide, recorder, optional live arrow |
 | `Slash.lua` | Options page, `/questmeister`, start-up and settings copy |
 | `B*.xml` (key-assignment file) | Key-assignment entry, category tab "Questmeister" (auto-loaded, not in the TOC) |
+| `media/qm-dot.tga`, `media/qm-diamond.tga` | Our own route dot and pin diamond (white with alpha, tinted per route) |
 | `qm-icon-64.tga` | Singularity Bang (byte copy of `gbc-icon-64.tga`) on the minimap and world map buttons |
 
 Each moved file starts with a comment naming its 0.6.10 line range. Files share locals through the addon's private namespace table (`local _, QM = ...`); the import line at the top and the export lines at the bottom are split plumbing, not an API.

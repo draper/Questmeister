@@ -205,6 +205,14 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "picker clear" then
         NAV.PK.Clear()
         print(P .. "route picker cleared")
+    elseif msg == "nav" or msg:match("^nav ") then
+        NAV.G.Command(strtrim(msg:gsub("^nav", "", 1)))
+    elseif msg == "navrec" or msg:match("^navrec ") then
+        NAV.G.RecordCommand(strtrim(msg:gsub("^navrec", "", 1)))
+    elseif msg == "navmark" or msg:match("^navmark ") then
+        local label = strtrim(msg:gsub("^navmark", "", 1))
+        local ok = NAV.G.record("mark", label ~= "" and label or nil)
+        print(P .. (ok and ("marked this spot" .. (label ~= "" and (": " .. label) or "") .. " (" .. #NAV.G.rec().pts .. " road points)") or "could not mark: position unknown"))
     elseif msg:match("^quest") then
         local rest = strtrim(msg:gsub("^quest", "", 1))
         local n = tonumber(rest)
@@ -248,7 +256,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | status | verbose | verbose off")
     end
 end
 
