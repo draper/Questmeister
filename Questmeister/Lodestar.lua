@@ -1,4 +1,4 @@
--- Questmeister Lodestar.lua (0.2.5): the minimized Pick Up / Questing / Turn In
+-- Questmeister Lodestar.lua (0.2.5.4): the minimized Pick Up / Questing / Turn In
 -- flow, as a stack under the minimap. One row per tracked quest, each with a
 -- lane-coloured glyph, a live arrow and yards. A click opens Three Lanes beside
 -- this panel and starts the route through the existing Lanes select; this file
@@ -7,7 +7,8 @@
 --
 -- V1 does not build pinned slots, flight or cross-zone wings, elite-only
 -- chrome, or a count-variant layout. Chrome (ApplyNeonChrome, Light 73%) sits
--- on the wrap only: one rim, one glow. Gold is only the top-pick star. Elite
+-- on the wrap only: one rim, one glow. The active-quest top row uses a 0.92
+-- fill that fades to the 0.73 body over 16 px. Gold is only the top-pick star. Elite
 -- is an orange + only. Live arrows use C_Timer.NewTicker(0.1), never OnUpdate,
 -- and reuse G.compass / G.aimTexture (or the same angle formula) plus NAV.yards.
 
@@ -956,6 +957,7 @@ function LS.paint(entries)
     end
     f:SetHeight(h)
     f:SetWidth(LS.W)
+    LS.applyHeaderBand(f)
     LS.syncWrapState()
     LS.aimAll()
     LS.syncFlightBar()
@@ -1020,6 +1022,17 @@ function LS.enabled()
 end
 
 -- Glow lives on the wrap only. Used by the stub tests.
+function LS.applyHeaderBand(f)
+    f = f or LS.frame
+    -- The compact flight bar stays plain Light 0.73; the band is wrap-only.
+    if f and f == LS.flightBar then
+        return
+    end
+    if f and QM.ApplyNeonHeaderBand then
+        QM.ApplyNeonHeaderBand(f, LS.TOP_H)
+    end
+end
+
 function LS.wrapHasChrome()
     local neo = QM.NeonInfo and QM.NeonInfo(LS.frame)
     return neo and neo.glow and neo.rim and true or false

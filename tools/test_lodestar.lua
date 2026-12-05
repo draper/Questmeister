@@ -39,7 +39,7 @@ local function newObj(objType, parent)
         "GetName", "GetObjectType", "CreateFontString", "CreateTexture", "CreateLine",
         "SetBlendMode", "SetAlpha", "GetAlpha", "SetShadowColor", "SetShadowOffset",
         "SetFont", "SetWordWrap", "SetRotation", "GetPoint", "RegisterForClicks",
-        "GetVertexColor", "GetTexture",
+        "GetVertexColor", "GetTexture", "SetGradient", "SetGradientAlpha",
     }
     for _, m in ipairs(names) do
         if o[m] == nil then
@@ -143,6 +143,8 @@ local function newObj(objType, parent)
     o.GetText = function(self) return self._text end
     o.SetTextColor = function(self, r, g, b, a) self._tc = { r, g, b, a or 1 } end
     o.SetAlpha = function(self, a) self._alpha = a end
+    o.SetGradientAlpha = function(self, ...) self._gradA = { ... } end
+    o.SetGradient = function(self, ...) self._grad = { ... } end
     o.GetAlpha = function(self) return self._alpha end
     o.SetBlendMode = function(self, m) self._blend = m end
     o.RegisterEvent = function(self, e) self._events[e] = true end
@@ -436,7 +438,11 @@ end
 ok(not rowChrome, "rows have no neon chrome of their own")
 local neo = QM.NeonInfo(f)
 ok(neo and neo.fillAlpha == 0.73, "wrap uses Light 73 percent fill")
+ok(neo and neo.headerAlpha == 0.92, "header band fill is 0.92")
+ok(neo and neo.headerH == LS.TOP_H, "header band covers the active-quest top row")
+ok(neo and neo.fadeH == 16, "header fade is 16 px below the top row")
 ok(f:GetAlpha() == 1, "wrap does not SetAlpha the frame")
+ok(neo.headerFill and neo.headerFill._shown == true, "header band is shown on the wrap")
 
 -- Selected state: wash plus 3 px accent while Three Lanes is open.
 LS.placeLanes()
@@ -529,6 +535,9 @@ LS.paint({ entries[1] })
 ok(f:GetHeight() == LS.TOP_H and f:GetWidth() == LS.W, "single quest wrap is 256 by 56")
 ok(LS.rows[1]._shown and not LS.rows[2]._shown and not LS.rows[3]._shown, "single quest shows only the top row")
 ok(LS.rows[1]._h == LS.TOP_H, "single quest top row is 56 tall")
+local neoS = QM.NeonInfo(f)
+ok(neoS and neoS.headerAlpha == 0.92 and neoS.headerH == LS.TOP_H, "single quest header band still covers the top row")
+ok(neoS and neoS.headerFill and neoS.headerFill._shown, "single quest header band is shown")
 
 -- Elite: orange + after the name, gold star only if top pick, no orange chrome.
 local elite = {
@@ -599,6 +608,12 @@ ok(bp1 == "TOPLEFT" and bp2 == f and bp3 == "BOTTOMLEFT" and bp5 == -LS.FLY_GAP,
 ok((bar.title._text or ""):match("Dungar Longdrink"), "compact bar title is Fly to the master")
 ok((bar.hop._text or ""):match("then Lakeshire"), "compact bar shows then <landing>")
 ok((bar.tag._text or ""):upper() == "FLIGHT", "compact bar tag is FLIGHT")
+local neoF = QM.NeonInfo(f)
+ok(neoF and neoF.headerAlpha == 0.92 and neoF.headerH == LS.TOP_H, "flight wrap header band still covers the top row")
+local barNeo = QM.NeonInfo(bar)
+ok(barNeo and barNeo.fillAlpha == 0.73, "compact flight bar uses Light 73 percent fill")
+ok(not (barNeo and barNeo.headerH), "compact flight bar has no header band")
+ok(not (barNeo and barNeo.headerFill and barNeo.headerFill._shown), "compact flight bar header fill is not shown")
 if lanes then
     lanes:Show()
     LS.onLanesOpened()
