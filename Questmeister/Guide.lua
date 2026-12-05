@@ -754,9 +754,6 @@ function G.refresh()
         if W and W.IsShown and W:IsShown() then
             PK.Draw()
         end
-        if PK.refreshNote then
-            PK.refreshNote()
-        end
     end
     if NAV.Pop then
         NAV.Pop.Update()   -- the popup, if it is up, follows the step

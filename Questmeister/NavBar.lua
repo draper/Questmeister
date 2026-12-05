@@ -11,7 +11,7 @@ local NAV = QM.NAV
 --   top     the old spot, top-center, 32 px down.
 -- A three-dot glyph, the route number, the target, distance and compass, where the spot came
 -- from, and a dotted progress track along the bottom edge. Its X only hides the bar; the route
--- keeps going (Clear on the route strip, or a new pick, ends it).
+-- keeps going (/questmeister nav stop, or a new pick, ends it).
 -- No OnUpdate: the bar re-anchors from the panel's OnShow, OnHide and OnDragStop hooks (HookScript),
 -- the world map's OnShow and OnHide, and on every NAV.Bar.Update.
 local B = { dots = {} }
@@ -104,7 +104,7 @@ function B.ensure()
     f.close:SetScript("OnEnter", function(self)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("Hide this bar. The route keeps going; Clear on the route strip ends it.", 1, 1, 1, 1, true)
+            GameTooltip:SetText("Hide this bar. The route keeps going; /questmeister nav stop ends it.", 1, 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)

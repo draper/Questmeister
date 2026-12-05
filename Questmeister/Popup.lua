@@ -1,6 +1,6 @@
 -- Questmeister Popup.lua (Dec 5 2026): the next-step popup, next to what was clicked.
 -- Ed asked for a popup closer to where he clicks. A click on a Pick Up,
--- Questing or Turn In row, a route-strip row or a map pin shows one small panel beside it with
+-- Questing or Turn In row or a map pin shows one small panel beside it with
 -- the quest title, the same next-step line as the route bar, a line for the zone or the
 -- distance, and a dot in the route colour. Direction B look: #0B0F14 panel, 1 px border, teal
 -- accent. One frame, reused. It goes away on a click elsewhere, on Escape, or after about

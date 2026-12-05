@@ -635,14 +635,6 @@ function PK.hookMap()
         pcall(W.HookScript, W, "OnShow", function()
             PK.retries = 0
             PK.Draw()
-            -- 0.2.1: candidates outlive the box, so opening the map brings the box back
-            -- beside it (the pick stays reachable). Never opens or changes the map itself.
-            if PK.cands and PK.target then
-                PK.paintStrip()
-            end
-        end)
-        pcall(W.HookScript, W, "OnHide", function()
-            PK.refreshNote()
         end)
     end
     if hooksecurefunc and W.OnMapChanged then
@@ -1332,7 +1324,7 @@ function PK.retryDraw()
 end
 
 -- Draw every candidate (before a pick) or only the picked one (after).
--- Records how many legs were really drawn (PK.drawn of PK.drawWant) for the strip's note.
+-- Records how many legs were really drawn (PK.drawn of PK.drawWant) (for diagnostics).
 -- The picked route follows Questmeister's own path when the guide has one (NAV.G).
 function PK.Draw()
     PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
@@ -1344,14 +1336,12 @@ function PK.Draw()
     end
     local W = PK.map()
     if not (W and W.IsShown and W:IsShown()) then
-        PK.refreshNote()
         return
     end
     local layer = PK.layer()
     if not layer then
         PK.sizeZero = true
         PK.retryDraw()
-        PK.refreshNote()
         return
     end
     local lw, lh = layer:GetWidth(), layer:GetHeight()
@@ -1359,7 +1349,6 @@ function PK.Draw()
         PK.hideDrawn()
         PK.sizeZero = true
         PK.retryDraw()
-        PK.refreshNote()
         return
     end
     PK.retries = 0
@@ -1434,19 +1423,12 @@ function PK.Draw()
     end
     PK.drawn, PK.drawWant = drawn, want
     PK.stat.placed = n.dot
-    PK.refreshNote()
 end
 
--- ---------------------------------------------------------------- route strip
--- 0.2.1 (Ed, Dec 4 2026, about 8:58 PM): the separate yellow chooser box is removed for good.
--- The numbered route options live in a compact strip at the bottom of the main Questmeister
--- frame, under the Pick Up and Questing lanes (they shrink while it shows), so a route can
--- be picked with the map closed. Map pins stay as a second way to pick. The strip never
--- opens the main frame or the map. Every text is one line, cut short with an ellipsis
--- inside the strip; the full note is in the strip's tooltip.
-PK.STRIP_ROW = 16
-PK.STRIP_EDGE = { 0.45, 0.45, 0.48 }
-PK.STRIP_LANES = { "pick", "quest" }
+-- ---------------------------------------------------------------- route labels
+-- Dec 5 2026 (Ed and Robin): the route pane at the bottom of the main panel is gone. Route 1
+-- is picked at once; map pins switch to another route. Row text (PK.rowText) is still built
+-- here for the next-step popup and the tests.
 
 function PK.oneLine(fs)
     if fs.SetWordWrap then
@@ -1458,103 +1440,7 @@ function PK.oneLine(fs)
     return fs
 end
 
-function PK.ensureStrip()
-    if PK.strip then
-        return PK.strip
-    end
-    local T = NAV.TL
-    local main = T and T.frame
-    if not (main and T.lanes and T.lanes.pick and T.lanes.quest) then
-        return nil
-    end
-    local s = CreateFrame("Frame", "QuestmeisterRouteStrip", main, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    s:SetWidth(T.COLW * 2 + T.GAP)
-    s:SetHeight(60)
-    s:SetPoint("BOTTOMLEFT", main, "BOTTOMLEFT", 14, T.FOOT)
-    T.bd(s, 0.05, 0.05, 0.06, 0.95, PK.STRIP_EDGE[1], PK.STRIP_EDGE[2], PK.STRIP_EDGE[3], 0.9)
-    if s.SetClipsChildren then
-        s:SetClipsChildren(true)
-    end
-    s:EnableMouse(true)
-    s:SetFrameStrata("FULLSCREEN_DIALOG")
-    s:SetToplevel(true)
-    s:SetScript("OnEnter", function(self)
-        if GameTooltip and self.tip then
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(self.tip, 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end
-    end)
-    s:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-    -- Small X: drops the routes and cancels Questmeister's Shortest Path route (PK.Cancel).
-    local close = CreateFrame("Button", nil, s, "UIPanelCloseButton")
-    close:SetSize(20, 20)
-    close:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
-    close:SetScript("OnClick", function()
-        PK.Cancel()
-    end)
-    close:SetScript("OnEnter", function(self)
-        if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Clear these routes and cancel Questmeister's Shortest Path route.", 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end
-    end)
-    close:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-    s.title = PK.oneLine(T.fs(s, "GameFontNormal", 11, 0.95, 0.95, 0.95))
-    s.title:SetPoint("TOPLEFT", s, "TOPLEFT", 8, -5)
-    s.title:SetPoint("RIGHT", close, "LEFT", -4, 0)
-    s.note = PK.oneLine(T.fs(s, "GameFontDisableSmall", 10, 0.6, 0.6, 0.6))
-    s.note:SetPoint("BOTTOMLEFT", s, "BOTTOMLEFT", 8, 5)
-    s.note:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", -8, 5)
-    s.rows = {}
-    s:Hide()
-    PK.strip = s
-    return s
-end
-
-function PK.stripRow(s, i)
-    local r = s.rows[i]
-    if r then
-        return r
-    end
-    local T = NAV.TL
-    r = CreateFrame("Button", nil, s)
-    r:SetHeight(PK.STRIP_ROW)
-    r:RegisterForClicks("LeftButtonUp")
-    local hl = r:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(r)
-    hl:SetColorTexture(1, 1, 1, 0.12)
-    r.glyph = PK.makeGlyph(r)
-    r.glyph:SetPoint("LEFT", r, "LEFT", 0, 0)
-    r.badge = r:CreateTexture(nil, "ARTWORK")
-    r.badge:SetSize(14, 14)
-    r.badge:SetPoint("LEFT", r.glyph, "RIGHT", 4, 0)
-    r.num = T.fs(r, "GameFontNormalSmall", 10, 0, 0, 0)
-    r.num:SetPoint("CENTER", r.badge, "CENTER", 0, 0)
-    r.num:SetJustifyH("CENTER")
-    r.text = PK.oneLine(T.fs(r, "GameFontHighlightSmall", 10, 0.9, 0.9, 0.9))
-    r.text:SetPoint("LEFT", r.badge, "RIGHT", 5, 0)
-    r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
-    r:SetScript("OnClick", function(self)
-        PK.Pick(self.candNum)
-        if NAV.Pop then
-            NAV.Pop.Show(self)
-        end
-    end)
-    s.rows[i] = r
-    return r
-end
-
--- A candidate's label for the strip and pin tooltips. A lone option says nothing the
+-- A candidate's label for the pin tooltips. A lone option says nothing the
 -- number does not ("only known giver spot"), so it gets no label.
 -- The label a row shows before the step: the spawn count and the cluster talk are left out
 -- ("nearest cluster, also densest (18 spawns)" says nothing the step does not), and the
@@ -1579,125 +1465,8 @@ function PK.candText(cand)
     return tostring(cand.label or "")
 end
 
--- Lanes over the strip end above it while it shows, and return to the footer after.
-function PK.fitLanes(lift)
-    local T = NAV.TL
-    local main = T and T.frame
-    if not (main and T.lanes) then
-        return
-    end
-    for n, key in ipairs(PK.STRIP_LANES) do
-        local p = T.lanes[key]
-        if p then
-            p:SetPoint("BOTTOMLEFT", main, "BOTTOMLEFT", 14 + (n - 1) * (T.COLW + T.GAP), T.FOOT + lift)
-            if T.syncThumb then
-                pcall(T.syncThumb, p)
-            end
-        end
-    end
-end
-
-function PK.hideStrip()
-    if PK.strip and PK.strip:IsShown() then
-        PK.strip:Hide()
-        PK.fitLanes(0)
-    end
-end
-
--- What the strip says about the previews. Claims lines only when they were drawn.
--- Says something only when a preview is missing; a full draw needs no note.
-function PK.drawNote()
-    local W = PK.map()
-    if not (W and W.IsShown and W:IsShown()) then
-        return ""
-    end
-    if PK.sizeZero then
-        if PK.retries >= PK.RETRY_MAX then
-            return "No map lines: reopen the map."
-        end
-        return "Map still sizing."
-    end
-    if PK.drawWant and (PK.drawn or 0) < PK.drawWant then
-        if PK.offName then
-            return PK.offName .. " is not on this map."
-        end
-        return "Some stops are off this map."
-    end
-    return ""
-end
-
--- The strip's one-line note (short) and its tooltip (the details, including the source).
-function PK.noteText()
-    local t = PK.target
-    local parts = {}
-    if PK.sentText then
-        parts[#parts + 1] = PK.sentText
-    elseif not PK.chosen then
-        parts[#parts + 1] = "Click a row or a map pin to go."
-    end
-    local d = PK.drawNote()
-    if d ~= "" then
-        parts[#parts + 1] = d
-    end
-    local line = table.concat(parts, " ")
-    local tip = line .. "\nSource: " .. tostring(t and t.source or "?")
-    return line, tip
-end
-
-function PK.refreshNote()
-    local s = PK.strip
-    if not (s and s:IsShown() and PK.target and PK.cands) then
-        return
-    end
-    local txt, tip = PK.noteText()
-    s.note:SetText(txt)
-    s.tip = tip
-end
-
--- Fill the strip from PK.target and PK.cands. Returns true when it is on screen.
-function PK.paintStrip()
-    local s = PK.ensureStrip()
-    local t = PK.target
-    if not (s and t and PK.cands) then
-        return false
-    end
-    local here = NAV.playerPos()
-    local stageText = ({ pickup = "pick up", questing = "objective", turnin = "turn in" })[t.stage] or t.stage
-    s.title:SetText((PK.chosen and "Route picked for " or "Route for ") .. tostring(t.title) .. " (" .. tostring(stageText) .. "):")
-    for _, r in ipairs(s.rows) do
-        r:Hide()
-    end
-    local y = -22
-    for i, cand in ipairs(PK.cands) do
-        if not PK.chosen or PK.chosen == i then
-            local r = PK.stripRow(s, i)
-            r.candNum = i
-            local c = PK.COLORS[i] or PK.COLORS[1]
-            r.badge:SetColorTexture(c[1], c[2], c[3], 1)
-            if r.glyph then
-                r.glyph:SetColor(c)
-            end
-            r.num:SetText(tostring(i))
-            local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
-            r.text:SetText(PK.rowText(t, cand, here) .. mark)
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", s, "TOPLEFT", 8, y)
-            r:SetPoint("TOPRIGHT", s, "TOPRIGHT", -8, y)
-            r:Show()
-            y = y - PK.STRIP_ROW
-        end
-    end
-    local h = -y + 20
-    s:SetHeight(h)
-    s:Show()
-    s:Raise()
-    PK.fitLanes(h + 4)
-    PK.refreshNote()
-    return s:IsVisible() and true or false
-end
-
 -- ---------------------------------------------------------------- flow
--- Wipe everything a previous click left: the picker's own previews, pins, route strip and
+-- Wipe everything a previous click left: the picker's own previews, pins and
 -- state, the merged trip, and any Shortest Path Forever route owned by Questmeister (or by
 -- the old Grokbot Connect optimizer). Never touches the world map frame. PK.Open sets the
 -- new target and candidates AFTER this, so nothing new is lost.
@@ -1757,14 +1526,12 @@ function PK.Open(row, lane)
     -- the player opens the map (OnShow / OnMapChanged / canvas size hooks).
     PK.hookMap()
     PK.Draw()
-    -- 0.2.1: the options show in the main frame's route strip; no separate box any more.
-    local okStrip, shown = xpcall(PK.paintStrip, tostring)
-    if not okStrip then
-        print("|cff88ccffQuestmeister|r " .. tostring(shown))
-    elseif not shown then
-        NAV.P(tostring(#cands) .. " route" .. (#cands == 1 and "" or "s") .. " for " .. tostring(t.title) .. ". Open the Questmeister panel to pick one, or click a numbered pin on the map.")
-    end
+    -- Dec 5 2026: the route pane is gone. Route 1 is picked at once (PK.autoPick); with several
+    -- routes the numbered map pins switch to another.
     PK.autoPick()
+    if #cands > 1 then
+        NAV.P(tostring(#cands) .. " routes for " .. tostring(t.title) .. (PK.chosen and ": route 1 started. " or ". ") .. "Click a numbered pin on the map to pick another.")
+    end
     return true
 end
 
@@ -1889,7 +1656,6 @@ function PK.pickBody(i)
         NAV.P(head .. PK.sentText)   -- the guide prints its own one-line next step
     end
     PK.Draw()
-    PK.paintStrip()
     if PK.chosen then
         PK.showBar(true)
     end
@@ -1978,7 +1744,6 @@ function PK.Clear()
     if PK.frame then
         PK.hideDrawn()
     end
-    PK.hideStrip()
 end
 
 -- Options: picker on/off and how many routes (second column, under navigation).
