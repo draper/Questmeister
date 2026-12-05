@@ -102,7 +102,7 @@ function PK.spawnPoints(spawns, out, cap)
                 if px and py and px >= 0 and py >= 0 then
                     local map, x, y = normalizePoint(uiMap, px / 100, py / 100)
                     if map then
-                        out[#out + 1] = { map = map, x = x, y = y }
+                        out[#out + 1] = { map = map, x = x, y = y, area = asNumber(areaID) }
                     end
                 end
             end
@@ -173,6 +173,15 @@ function PK.targets(row, lane)
                 t.points, t.source = { s }, s.source
             end
         end
+        -- The finisher's name and area for the prompt, even when the spot came from ForeverDB.
+        local okF, fin = pcall(NAV.finisher, qid)
+        if okF and type(fin) == "table" then
+            t.who = t.who or fin.name
+            t.whoArea = fin.area
+            for _, pt in ipairs(t.points) do
+                pt.area = pt.area or fin.area
+            end
+        end
     else
         t.stage, t.noun = "questing", "cluster"
         local objs = type(logRow.objectives) == "table" and logRow.objectives or {}
@@ -199,6 +208,10 @@ function PK.targets(row, lane)
         local fin = NAV.turnInStop(qid, title)
         if fin then
             t.finish = { map = fin.map, x = fin.x, y = fin.y, title = fin.title }
+            local okF, who = pcall(NAV.finisher, qid)
+            if okF and type(who) == "table" then
+                t.finish.who, t.finish.area = who.name, who.area
+            end
         end
     end
     return t
@@ -245,7 +258,7 @@ function PK.cluster(points, here)
             end
         end
         best = best or g.seed
-        g.dest = { map = best.map, x = best.x, y = best.y }
+        g.dest = { map = best.map, x = best.x, y = best.y, area = best.area }
         g.count = #g.pts
         g.dist = here and NAV.yards(here, g.dest) or nil
     end
@@ -339,6 +352,21 @@ function PK.bearing(here, p)
     local deg = math.deg(math.atan2(dx, dy)) % 360
     local names = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" }
     return names[(math.floor((deg + 22.5) / 45) % 8) + 1]
+end
+
+-- "other continent: The Barrens" when the stop is on another continent than the player
+-- (distances and straight lines do not exist across the sea), else nil.
+function PK.farText(here, stop)
+    if not (here and stop) then
+        return nil
+    end
+    NAV.fillWorld(here)
+    NAV.fillWorld(stop)
+    if here.wi ~= nil and stop.wi ~= nil and here.wi ~= stop.wi then
+        local name = ZF.mapName(stop.map)
+        return "other continent" .. (name and (": " .. name) or "")
+    end
+    return nil
 end
 
 function PK.legYards(here, stops)
@@ -1267,6 +1295,8 @@ function PK.Draw()
     local here = NAV.playerPos()
     local n = { dot = 0, w = lw, h = lh }
     local want, drawn = 0, 0
+    PK.offName = nil
+    PK.stat = { w = lw, h = lh, here = here and true or false, pts = 0, pieces = 0, pins = 0, off = 0 }
     for i, cand in ipairs(PK.cands) do
         if not PK.chosen or PK.chosen == i then
             local c = PK.COLORS[i] or PK.COLORS[1]
@@ -1297,6 +1327,8 @@ function PK.Draw()
                 lo, hi = PK.STITCH_MIN, PK.STITCH_MAX
             end
             local pieces = PK.clipPieces(pts, lo, hi)
+            PK.stat.pts = PK.stat.pts + #pts
+            PK.stat.pieces = PK.stat.pieces + #pieces
             local put = 0
             for _, piece in ipairs(pieces) do
                 if #piece >= 2 then
@@ -1312,12 +1344,18 @@ function PK.Draw()
             local dx, dy = PK.toShown(cand.stops[1])
             if dx then
                 PK.pin(i, dx, dy, c, cand)
+                PK.stat.pins = PK.stat.pins + 1
             elseif lastX then
                 PK.pin(i, lastX, lastY, c, cand)
+                PK.stat.pins = PK.stat.pins + 1
+            else
+                PK.stat.off = PK.stat.off + 1
+                PK.offName = PK.offName or ZF.mapName(cand.stops[1].map)
             end
         end
     end
     PK.drawn, PK.drawWant = drawn, want
+    PK.stat.placed = n.dot
     PK.refreshNote()
 end
 
@@ -1483,6 +1521,9 @@ function PK.drawNote()
         return "Map still sizing."
     end
     if PK.drawWant and (PK.drawn or 0) < PK.drawWant then
+        if PK.offName then
+            return PK.offName .. " is not on this map."
+        end
         return "Some stops are off this map."
     end
     return ""
@@ -1541,7 +1582,8 @@ function PK.paintStrip()
             end
             r.num:SetText(tostring(i))
             local yd = PK.legYards(here, cand.stops)
-            local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
+            local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN)
+                or PK.farText(here, cand.stops[1]) or (here and "distance unknown" or "your position is unknown")
             local dir = PK.bearing(here, cand.stops[1])
             local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
             local label = PK.candText(cand)
@@ -1573,6 +1615,31 @@ function PK.ClearAll()
     NAV.CancelSPF(PK.OLD_OWNER)
 end
 
+-- The quest's NPC or object has no known spot: say so by name, in chat and on the bar.
+function PK.noLocation(t)
+    local who = t.who
+    if not who and t.qid then
+        local okF, fin = pcall(NAV.finisher, t.qid)
+        who = okF and type(fin) == "table" and fin.name or nil
+    end
+    local verb = (t.stage == "turnin") and "turn in" or (t.stage == "pickup") and "pick up" or "go"
+    local line
+    if who then
+        line = string.format("Location of %s unknown (%s for %s).", who, verb, tostring(t.title))
+    else
+        line = string.format("No known location to %s %s.", verb, tostring(t.title))
+    end
+    NAV.P(line .. " Not inventing a route.")
+    if NAV.Bar then
+        NAV.Bar.Update({
+            title = who and ((t.stage == "turnin" and "Turn in to " or "See ") .. who) or tostring(t.title),
+            dist = "location unknown", tag = "NO LOCATION", progress = 0, color = { 0.6, 0.65, 0.72 },
+            tip = line .. "\nNeither Questie nor ForeverDB has a spot for it yet.",
+        }, true)
+    end
+    return line
+end
+
 function PK.Open(row, lane)
     local qid = type(row) == "table" and asNumber(row.questID)
     if not qid then
@@ -1587,7 +1654,7 @@ function PK.Open(row, lane)
     local here = NAV.playerPos()
     local cands = PK.candidates(t, here, PK.maxRoutes())
     if #cands == 0 then
-        NAV.P("no known location for " .. t.title .. " (" .. t.stage .. "). Not inventing a route.")
+        PK.noLocation(t)
         return true
     end
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
@@ -1602,7 +1669,18 @@ function PK.Open(row, lane)
     elseif not shown then
         NAV.P(tostring(#cands) .. " route" .. (#cands == 1 and "" or "s") .. " for " .. tostring(t.title) .. ". Open the Questmeister panel to pick one, or click a numbered pin on the map.")
     end
+    PK.autoPick()
     return true
+end
+
+-- One route means nothing to choose between: start it now (Ed, Dec 5: a click on a turn-in
+-- row should route him there). Several routes still wait for a pick. Off with pickerAutoOne.
+function PK.autoPick()
+    if PK.cands and #PK.cands == 1 and not PK.chosen and NAV.on("pickerAutoOne") then
+        PK.Pick(1)
+        return true
+    end
+    return false
 end
 
 -- One click on a numbered row or map pin. 0.2.1: every click prints exactly one chat line,
@@ -1643,7 +1721,13 @@ function PK.pickBody(i)
     local stops = {}
     for k, s in ipairs(cand.stops) do
         local label = (k == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
-        stops[#stops + 1] = { map = s.map, x = s.x, y = s.y, title = label }
+        local lastTurn = (k == #cand.stops and cand.viaTurnIn)
+        stops[#stops + 1] = {
+            map = s.map, x = s.x, y = s.y, title = label,
+            verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or "go",
+            who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or nil),
+            area = s.area or (t.stage == "turnin" and t.whoArea or nil),
+        }
     end
     local head = "route " .. tostring(n) .. " for " .. tostring(t.title) .. " (" .. tostring(cand.label) .. "): "
     if NAV.on("navOwn") and NAV.G then
@@ -1894,6 +1978,56 @@ PK.events:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 pcall(PK.hookMap)
+
+-- /questmeister navdebug: one or two chat lines Ed can quote when a route does not show.
+function PK.Debug()
+    local G = NAV.G
+    local here = NAV.playerPos()
+    local W = PK.map()
+    local shown = W and W.GetMapID and pcallVal(W.GetMapID, W)
+    local g = "guide off"
+    if G and G.st then
+        local st = G.st
+        local stop = st.stops[st.idx]
+        g = string.format("guide on %s, %d path point(s), stop %s %s %.1f,%.1f", tostring(st.how), #st.path,
+            tostring(stop.title), tostring(stop.map), (stop.x or 0) * 100, (stop.y or 0) * 100)
+    end
+    local pl = here and string.format("%s %.1f,%.1f (%s)", tostring(here.map), here.x * 100, here.y * 100, tostring(NAV.posSource)) or "none"
+    local st = PK.stat or {}
+    print(string.format("|cff88ccffQuestmeister|r navdebug: %s; player %s; map shown %s %s canvas %sx%s stitch %s; routes %d picked %s",
+        g, pl, tostring(shown), tostring(shown and ZF.mapName(shown) or "?"), tostring(st.w and math.floor(st.w) or "?"),
+        tostring(st.h and math.floor(st.h) or "?"), tostring(PK.stitchMode), PK.cands and #PK.cands or 0, tostring(PK.chosen)))
+    local shownDots, first = 0, nil
+    for _, d in ipairs(PK.dots) do
+        if d.core:IsShown() or (d.ring and d.ring:IsShown()) then
+            shownDots = shownDots + 1
+            first = first or d
+        end
+    end
+    local fx, fy, fa, tex = "-", "-", "-", "-"
+    local probe = first or PK.dots[1]
+    if probe then
+        local okP, _, _, _, ox, oy = pcall(probe.core.GetPoint, probe.core)
+        if okP and ox then
+            fx, fy = string.format("%.0f", ox), string.format("%.0f", oy)
+        end
+        local okC, _, _, _, a = pcall(probe.core.GetVertexColor, probe.core)
+        if okC and a then
+            fa = string.format("%.2f", a)
+        end
+        local okT, tx = pcall((first and first.core or probe.core).GetTexture, probe.core)
+        tex = okT and tostring(tx) or "error"
+    end
+    local pinsShown = 0
+    for _, b in ipairs(PK.pins) do
+        if b:IsShown() then
+            pinsShown = pinsShown + 1
+        end
+    end
+    print(string.format("|cff88ccffQuestmeister|r navdebug: path points %s, pieces %s, dots placed %s, dots shown %s, first dot at %s,%s alpha %s, pins shown %s (off map %s), dot texture %s, pulse %s, minimap dots %s",
+        tostring(st.pts), tostring(st.pieces), tostring(st.placed), shownDots, fx, fy, fa, pinsShown, tostring(st.off), tex,
+        NAV.on("navDotPulse") and "on" or "off", tostring(NAV.MM and NAV.MM.shownCount and NAV.MM.shownCount() or "n/a")))
+end
 
 Questmeister.Picker = {
     Open = function(row)

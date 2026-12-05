@@ -233,8 +233,35 @@ function G.plan(from, to)
     return path, "roads", total
 end
 
+-- ------------------------------------------------------------------ prompt
+-- "Turn in to <NPC> at <subzone>, <zone>" for a stop. Subzone comes from the area id of the
+-- NPC's spawn (Questie) when it names something other than the zone.
+function G.where(stop)
+    local zone = ZF.mapName(stop.map) or ("map " .. tostring(stop.map))
+    local sub = stop.area and ZF.zoneFeedAreaName(stop.area) or nil
+    if sub == zone then
+        sub = nil
+    end
+    return zone, sub, sub and (sub .. ", " .. zone) or zone
+end
+
+function G.prompt(stop)
+    local zone, sub, at = G.where(stop)
+    if stop.verb == "turnin" then
+        return stop.who and string.format("Turn in to %s at %s", stop.who, at) or ("Turn in at " .. at)
+    elseif stop.verb == "pickup" then
+        return stop.who and string.format("Pick up from %s at %s", stop.who, at) or ("Pick up at " .. at)
+    end
+    return "Go to " .. at
+end
+
+-- True when the stop is in another zone (another map) than the player.
+function G.otherZone(here, stop)
+    return here and stop and here.map ~= stop.map
+end
+
 -- ------------------------------------------------------------------ guiding
--- stops: { { map, x, y, title } ... }; meta: { num, color, title, qid, stage, source }.
+-- stops: { { map, x, y, title, verb, who, area } ... }; meta: { num, color, title, qid, stage, source }.
 function G.Start(stops, meta)
     G.Stop(true)
     if type(stops) ~= "table" or #stops == 0 then
@@ -249,9 +276,25 @@ function G.Start(stops, meta)
     G.planLeg()
     G.listen()
     local st = G.st
-    P(string.format("guiding to %s: %s%s.", tostring(stops[1].title or st.title),
-        st.how == "roads" and (tostring(#st.path - 1) .. " road points, ") or (tostring(st.how) .. ", "),
-        st.legYards and (string.format("%d yd", st.legYards)) or "distance unknown"))
+    local here0 = NAV.playerPos()
+    -- One chat line when the guide starts (never repeated by updates). Another zone or
+    -- continent gets the where-to-go prompt, with a plain note on how far the plan reaches.
+    if G.otherZone(here0, stops[1]) or st.how == "other continent" then
+        local note
+        if st.how == "other continent" then
+            note = "other continent: take a boat, zeppelin or portal; the bar plans a walk once you arrive there"
+        elseif st.how == "roads" then
+            note = string.format("%d road points, %d yd", #st.path - 1, st.legYards or 0)
+        else
+            local dir = here0 and G.compass(here0, stops[1])
+            note = "head " .. (dir and dir ~= "here" and (dir .. " ") or "") .. "to " .. (G.where(stops[1]))
+        end
+        P(G.prompt(stops[1]) .. " (" .. note .. ").")
+    else
+        P(string.format("guiding to %s: %s%s.", tostring(stops[1].title or st.title),
+            st.how == "roads" and (tostring(#st.path - 1) .. " road points, ") or (tostring(st.how) .. ", "),
+            st.legYards and (string.format("%d yd", st.legYards)) or (here0 and "distance unknown" or "your position is unknown")))
+    end
     G.startTicker()
     G.refresh()
     return true
@@ -402,17 +445,39 @@ function G.BarInfo()
         prog = 1 - rem / st.legYards
     end
     local title = tostring(stop.title or st.title or "")
+    local cross = G.otherZone(here, stop)
+    if cross or st.how == "other continent" then
+        title = G.prompt(stop)
+    end
     if #st.stops > 1 then
         title = string.format("%s (%d/%d)", title, st.idx, #st.stops)
     end
     local nextLabel = (target and not target.stop and target.label) and ("Next: " .. target.label .. "\n") or ""
+    local distText = (rem and string.format("%d yd", rem) or "") .. (dir and dir ~= "here" and (" " .. dir) or "")
+    local tip = nextLabel .. "Route: " .. tostring(st.how) .. ". Source: " .. tostring(st.source or "?")
+        .. "\nUpdates when you start or stop moving, change zone, open the map, or click this bar."
+    if st.how == "other continent" then
+        -- The finisher is across the sea: no straight line or path exists. Say where it is.
+        local where = ZF.mapName(stop.map)
+        distText = where or "other continent"
+        tip = string.format("%s is on another continent (%s, %.1f, %.1f). Take a boat, zeppelin or portal; routes across the sea are not built yet. This bar plans a walk when you arrive on that continent.\nSource: %s",
+            tostring(stop.title or st.title), tostring(where or ("map " .. tostring(stop.map))), (stop.x or 0) * 100, (stop.y or 0) * 100, tostring(st.source or "?"))
+    elseif st.how == "position unknown" then
+        distText = "position unknown"
+    elseif cross and st.how ~= "roads" then
+        -- No road link toward it: a plain "head that way" with the rough direction.
+        local d2 = here and G.compass(here, stop)
+        distText = "Head " .. ((d2 and d2 ~= "here") and (d2 .. " ") or "") .. "to " .. (G.where(stop))
+            .. (rem and (", " .. string.format("%d yd", rem)) or "")
+    elseif cross then
+        distText = distText .. " to " .. (G.where(stop))
+    end
     return {
         num = st.num, color = st.color, title = title,
-        dist = (rem and string.format("%d yd", rem) or "") .. (dir and dir ~= "here" and (" " .. dir) or ""),
-        tag = HOW[st.how] or "",
+        dist = distText,
+        tag = (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or ""),
         progress = prog,
-        tip = nextLabel .. "Route: " .. tostring(st.how) .. ". Source: " .. tostring(st.source or "?")
-            .. "\nUpdates when you start or stop moving, change zone, open the map, or click this bar.",
+        tip = tip,
     }
 end
 

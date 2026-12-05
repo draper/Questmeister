@@ -105,8 +105,40 @@ function NAV.inCombat()
     return InCombatLockdown and InCombatLockdown() and true or false
 end
 
+-- Fallback when the map API gives no position for the player (no GetPlayerMapPosition
+-- result, or a secret value): UnitPosition gives world coordinates, and the axis order
+-- the map API wants differs between clients, so try both and keep the order that lands
+-- inside the player's own map. Returns x, y fractions or nil.
+function NAV.worldFallback(uiMap)
+    if not (uiMap and UnitPosition and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
+        return nil
+    end
+    local a, b, _, inst = pcallVal(UnitPosition, "player")
+    a, b, inst = public(a), public(b), public(inst)
+    if type(a) ~= "number" or type(b) ~= "number" or inst == nil then
+        return nil
+    end
+    for _, v in ipairs({ { a, b }, { b, a } }) do
+        local _, pos = pcallVal(C_Map.GetMapPosFromWorldPos, inst, CreateVector2D(v[1], v[2]), uiMap)
+        if type(pos) == "table" and type(pos.GetXY) == "function" then
+            local x, y = pcallVal(pos.GetXY, pos)
+            x, y = public(x), public(y)
+            if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+                return x, y
+            end
+        end
+    end
+    return nil
+end
+
 function NAV.playerPos()
     local uiMap, px, py = ZF.zoneFeedPlayerSpot()
+    if uiMap and not (px and py) then
+        px, py = NAV.worldFallback(uiMap)
+        NAV.posSource = (px and py) and "world position" or nil
+    elseif uiMap then
+        NAV.posSource = "map position"
+    end
     if not (uiMap and px and py) then
         return nil
     end
