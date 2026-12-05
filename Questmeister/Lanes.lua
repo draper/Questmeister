@@ -1594,7 +1594,7 @@ function NAV.TL.paintQuest(groups)
                 local qid = row.questID
                 n = n + 1
                 local r = T.row("quest", n)
-                T.place(r, y - 2, 48)
+                T.place(r, y - 1, 26)
                 r.questRow = row
                 T.setLevel(r.lvl, row.level)
                 r.lvl:ClearAllPoints()
@@ -1616,7 +1616,7 @@ function NAV.TL.paintQuest(groups)
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
                     "\nClick: add to the trip and route to the next objective. Right-click: remove." ..
                     "\nShift-click: read the full quest text."
-                y = y - 52
+                y = y - 28
             end
         end
     end
@@ -1749,7 +1749,7 @@ function NAV.TL.paintTurn(allRows)
             if open then
                 n = n + 1
                 local r = T.row("turn", n)
-                T.place(r, y - 1, 34)
+                T.place(r, y - 1, 24)
                 r.questRow = e.row
                 T.setLevel(r.lvl, r.questRow.level)
                 r.lvl:ClearAllPoints()
@@ -1776,7 +1776,7 @@ function NAV.TL.paintTurn(allRows)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
                         "\nShift-click: read the full quest text."
                 end
-                y = y - 36
+                y = y - 26
             end
         end
     end

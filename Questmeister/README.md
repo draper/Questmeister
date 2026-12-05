@@ -10,6 +10,7 @@ Not tested in game yet. Built and checked on the box only (syntax, TOC files, cr
 
 - Everything that moved behaves as it did in Grokbot Connect 0.6.10, except the renames below and the route picker, which is on by default.
 - Route picker (Ed's picker model): see "Route picker" below.
+- Includes the Grokbot Connect 0.6.11 layout (Ed, Dec 4 2026) in `Lanes.lua`: Questing cards 26 px (step 28), Turn In rows 24 px (step 26). Ranking code is unchanged. SPEC.md carries known bug 4 (Pick Up ranking ignores travel distance), documented only.
 
 ## Install
 
