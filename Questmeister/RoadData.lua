@@ -1,10 +1,12 @@
--- Questmeister RoadData.lua (0.2.1 work, Dec 5 2026): seed road graph for Questmeister's own
+-- Questmeister RoadData.lua (0.2.2, Dec 5 2026): road graph for Questmeister's own
 -- navigation (Guide.lua). Our own data. Nothing here comes from Shortest Path Forever.
 --
 -- Where the points come from (see SPEC "Own navigation"):
 --   * The capital (uiMap 1453): spawn points of the city's guards, patrollers and royal guards
 --     (Questie's public NPC data, NPC 68, 1756, 1976), which stand on streets, bridges and
 --     gates, joined by hand into streets. A few points between them are interpolated.
+--   * Every zone graph is approximate (see ZONES below and SPEC "Road graph 0.2.2"): positions
+--     come from public NPC spawns and patrol paths (Questie) and from hand-placed road bends.
 --   * Elwynn, Westfall, Redridge, Duskwood: town anchors from Questie NPC spawns (Marshal
 --     Dughan, Guard Thomas, the city guards posted on the roads, Gryan Stoutmantle, Thor,
 --     Ariena Stormfeather, Felicia Maline and others), plus hand-placed road bends from
@@ -17,7 +19,14 @@
 local _, QM = ...
 
 QM.NAV_ROADS = {
-    version = 1,
+    version = 2,
+    -- How good each zone's graph is. All are approximate; none is surveyed.
+    zones = {
+        [1453] = "approximate (guard posts)", [1429] = "approximate, medium", [1436] = "approximate, low-medium",
+        [1433] = "approximate, low-medium", [1431] = "approximate, medium (ring road around Twilight Grove)",
+        [1432] = "approximate, medium west road, low east road", [1426] = "approximate, medium-low",
+        [1437] = "approximate, low",
+    },
     nodes = {
         -- The capital, uiMap 1453 (retail-style layout on Forever)
         sw_gate = { 1453, 74.2, 92.8, "City gate" },
@@ -78,18 +87,131 @@ QM.NAV_ROADS = {
         wf_furl = { 1436, 51.5, 24.0, "Furlbrow's farm road" },
         wf_s1 = { 1436, 51.5, 60.0, "South road" },
         wf_moon = { 1436, 44.0, 66.0, "Moonbrook" },
-        -- Redridge Mountains (1433), rough
+        -- Redridge Mountains (1433), approximate. The bridge south of Lakeshire is Guard Ashlock's
+        -- patrol (Questie waypoints, 27.6,48 to 27,58); the east road is hand-placed, low confidence.
+        rr_w = { 1433, 9.0, 71.5, "Road from Elwynn" },
         rr_tc = { 1433, 15.5, 71.0, "Three Corners" },
         rr_r1 = { 1433, 20.0, 65.5, "Lakeshire road" },
         rr_fm = { 1433, 25.8, 59.0, "Lakeshire gryphon master" },
-        rr_r2 = { 1433, 24.5, 53.5, "Lakeshire road" },
-        rr_town = { 1433, 25.0, 46.0, "Lakeshire" },
-        -- Duskwood (1431), rough
-        dw_n1 = { 1431, 79.5, 32.0, "Road from Three Corners" },
+        rr_bs = { 1433, 27.2, 56.5, "Lakeshire bridge, south end" },
+        rr_bn = { 1433, 27.8, 50.5, "Lakeshire bridge, north end" },
+        rr_town = { 1433, 25.5, 46.5, "Lakeshire" },
+        rr_e1 = { 1433, 35.0, 46.0, "East road" },
+        rr_e2 = { 1433, 45.0, 42.5, "East road" },
+        rr_mill = { 1433, 51.5, 43.0, "Alther's Mill road" },
+        rr_e3 = { 1433, 60.0, 50.0, "East road" },
+        rr_keep = { 1433, 64.0, 55.0, "Stonewatch road" },
+        rr_e4 = { 1433, 75.0, 63.0, "East road" },
+        rr_east = { 1433, 84.0, 70.5, "Redridge east camp" },
+        -- Duskwood (1431), approximate. Anchors from Questie NPC spawns: Darkshire (town crier, the
+        -- Night Watch posts), the Night Watch guards posted on the roads (20.9,34.4; 23.7,33.4;
+        -- 66.1,34; 47.8,59.4; 30,67.4; 21.8,72.6; 68.8,69.7; 45.6,79.2; 17,54.8), Watchers Dodds,
+        -- Paige and Hutchins at the south crossroads (45,66-68), Watcher Callahan and Kzixx at the
+        -- crossroads north of Darkshire (82,20), Jitters at Raven Hill (18,56). The roads join them
+        -- by hand around the mountains of Twilight Grove (about 32-60, 26-55): no edge crosses it.
+        dw_ne = { 1431, 82.0, 20.5, "Crossroads north of Darkshire" },
+        dw_n1 = { 1431, 79.5, 32.0, "Darkshire north road" },
+        dw_dark_n = { 1431, 76.0, 41.5, "Darkshire north gate" },
         dw_fm = { 1431, 77.4, 44.5, "Darkshire gryphon master" },
         dw_dark = { 1431, 75.0, 46.0, "Darkshire" },
-        dw_w1 = { 1431, 62.0, 50.0, "West road" },
-        dw_dodds = { 1431, 45.1, 67.0, "West road" },
+        dw_dark_w = { 1431, 72.0, 47.5, "Darkshire west gate" },
+        dw_dark_s = { 1431, 74.6, 52.0, "Darkshire south gate" },
+        dw_w1 = { 1431, 66.0, 50.0, "West road" },
+        dw_w2 = { 1431, 59.0, 54.5, "West road" },
+        dw_w3 = { 1431, 53.0, 58.0, "West road, south of Twilight Grove" },
+        dw_grove_s = { 1431, 47.8, 59.4, "Night Watch post south of Twilight Grove" },
+        dw_x = { 1431, 45.3, 66.5, "South crossroads" },
+        dw_stv1 = { 1431, 45.6, 79.2, "Road to Stranglethorn" },
+        dw_stv = { 1431, 47.0, 87.0, "Road to Stranglethorn" },
+        dw_arc1 = { 1431, 39.0, 61.5, "Road to Raven Hill" },
+        dw_rh_e = { 1431, 28.0, 59.0, "Raven Hill east road" },
+        dw_rh = { 1431, 18.5, 56.0, "Raven Hill" },
+        dw_s1 = { 1431, 38.0, 68.0, "South road" },
+        dw_sw = { 1431, 30.0, 67.4, "Night Watch post, south road" },
+        dw_addle = { 1431, 22.0, 71.5, "Addle's Stead" },
+        dw_rh_s = { 1431, 20.0, 63.0, "Raven Hill south road" },
+        dw_rhc = { 1431, 19.5, 45.0, "Raven Hill Cemetery road" },
+        dw_nw = { 1431, 21.5, 34.5, "Night Watch post, north-west crossroads" },
+        dw_sven = { 1431, 12.0, 34.0, "Road to the Hushed Bank" },
+        dw_n_a = { 1431, 28.0, 30.5, "North road" },
+        dw_n_b = { 1431, 37.0, 24.5, "North road" },
+        dw_n_c = { 1431, 50.0, 23.0, "North road" },
+        dw_n_d = { 1431, 60.0, 28.5, "Brightwood Grove road" },
+        dw_n_e = { 1431, 66.1, 34.0, "Night Watch post, north road" },
+        dw_se_n = { 1431, 72.5, 60.0, "Darkshire south road" },
+        dw_se = { 1431, 68.8, 69.7, "Night Watch post, south-east road" },
+        dw_se_w = { 1431, 57.0, 69.0, "South-east road" },
+        -- Loch Modan (1432), approximate. The west road is the Mountaineers' patrol paths (Questie
+        -- waypoints: Dokkin, Brokk, Flint, Stenn, Droken, Veek, Zaren, Kalmir, Ganin, Kadrell, Barn),
+        -- good confidence; the east road to Farstrider Lodge and the Badlands is hand-placed, low.
+        lm_ntun = { 1432, 25.4, 2.0, "Tunnel to the Wetlands" },
+        lm_n1 = { 1432, 25.7, 11.0, "North road" },
+        lm_ng = { 1432, 25.5, 18.0, "North Gate Outpost" },
+        lm_ngw = { 1432, 19.5, 17.1, "Pass to Dun Morogh (north)" },
+        lm_n2 = { 1432, 26.8, 23.0, "North road" },
+        lm_n3 = { 1432, 29.5, 30.0, "North road" },
+        lm_n4 = { 1432, 31.5, 39.5, "North road" },
+        lm_thel_n = { 1432, 32.2, 43.0, "Thelsamar north" },
+        lm_thel = { 1432, 34.5, 47.0, "Thelsamar" },
+        lm_fm = { 1432, 33.9, 50.9, "Thelsamar gryphon master" },
+        lm_s1 = { 1432, 32.3, 52.5, "South road" },
+        lm_s2 = { 1432, 29.5, 60.0, "South road" },
+        lm_s3 = { 1432, 21.5, 67.0, "South road" },
+        lm_sg = { 1432, 22.5, 71.5, "South Gate Outpost" },
+        lm_sw = { 1432, 19.3, 80.0, "South-west road" },
+        lm_swg = { 1432, 18.0, 83.5, "South-west pass" },
+        lm_e1 = { 1432, 37.0, 44.5, "Thelsamar east" },
+        lm_dam_w = { 1432, 36.0, 17.0, "Road to Stonewrought Dam" },
+        lm_dam = { 1432, 43.3, 11.2, "Stonewrought Dam, west end" },
+        lm_dam_e = { 1432, 54.6, 12.6, "Stonewrought Dam, east end" },
+        lm_e2 = { 1432, 41.0, 51.0, "East road" },
+        lm_e3 = { 1432, 48.0, 58.0, "East road" },
+        lm_bad1 = { 1432, 47.0, 68.0, "Road to the Badlands" },
+        lm_bad = { 1432, 46.0, 76.0, "Road to the Badlands" },
+        lm_e4 = { 1432, 58.0, 64.0, "East road" },
+        lm_e5 = { 1432, 70.0, 65.0, "East road" },
+        lm_far = { 1432, 82.0, 63.0, "Farstrider Lodge" },
+        -- Dun Morogh (1426), approximate. Anchors from Questie NPC spawns: Coldridge Valley (Talin
+        -- Keeneye, Grelin Whitebeard), Coldridge Pass (Mountaineer Thalos, Hands Springsprocket),
+        -- Hegnar Rumbleshot, Kharanos (Innkeeper Belm), Steelgrill's Depot (Pilot Stonegear), the
+        -- Ironforge gates, Amberstill Ranch (Rudra Amberstill), North and South Gate (Pilot
+        -- Hammerfoot, Mountaineer Barleybrew). Road bends by hand, medium confidence.
+        dm_cold = { 1426, 24.0, 74.0, "Coldridge Valley" },
+        dm_cold_e = { 1426, 29.0, 73.0, "Coldridge Valley road" },
+        dm_pass = { 1426, 33.7, 72.0, "Coldridge Pass" },
+        dm_r1 = { 1426, 40.7, 65.0, "Road to Kharanos" },
+        dm_r2 = { 1426, 44.0, 58.0, "Road to Kharanos" },
+        dm_khar = { 1426, 46.8, 53.0, "Kharanos" },
+        dm_depot = { 1426, 49.6, 48.6, "Steelgrill's Depot" },
+        dm_if1 = { 1426, 51.5, 42.0, "Road to Ironforge" },
+        dm_if = { 1426, 53.3, 35.5, "Gates of Ironforge" },
+        dm_w1 = { 1426, 38.0, 50.0, "West road" },
+        dm_brew = { 1426, 30.5, 45.5, "Brewnall Village road" },
+        dm_gnome = { 1426, 25.0, 40.0, "Road to Gnomeregan" },
+        dm_e1 = { 1426, 56.0, 50.0, "East road" },
+        dm_amber = { 1426, 63.0, 50.0, "Amberstill Ranch" },
+        dm_e2 = { 1426, 70.0, 51.0, "East road" },
+        dm_e3 = { 1426, 78.0, 47.0, "East road" },
+        dm_ng = { 1426, 83.9, 39.2, "North Gate Pass" },
+        dm_sg = { 1426, 86.3, 48.8, "South Gate Outpost" },
+        -- Wetlands (1437), approximate, low confidence: Menethil Harbor, the Ironforge guards posted
+        -- on the road north of Dun Algaz (Questie: 49-50, 68-80), the Dun Algaz mountaineers
+        -- (53-56, 80-85), Whelgar's Excavation; the rest is hand-placed.
+        wl_men = { 1437, 10.5, 59.5, "Menethil Harbor" },
+        wl_w1 = { 1437, 15.0, 62.0, "Menethil road" },
+        wl_w2 = { 1437, 25.0, 66.5, "East road" },
+        wl_w3 = { 1437, 36.0, 64.5, "East road" },
+        wl_mid = { 1437, 45.0, 62.0, "East road" },
+        wl_s1 = { 1437, 49.3, 68.5, "Road to Dun Algaz" },
+        wl_s2 = { 1437, 49.8, 74.0, "Road to Dun Algaz" },
+        wl_s3 = { 1437, 50.0, 79.0, "Road to Dun Algaz" },
+        wl_algaz = { 1437, 53.0, 80.5, "Dun Algaz" },
+        wl_algaz_s = { 1437, 56.0, 85.0, "Tunnel to Loch Modan" },
+        wl_n1 = { 1437, 47.0, 50.0, "North road" },
+        wl_n2 = { 1437, 48.5, 32.0, "North road" },
+        wl_modr = { 1437, 49.0, 19.0, "Dun Modr" },
+        wl_span = { 1437, 51.0, 9.0, "Thandol Span" },
+        wl_whel = { 1437, 39.0, 52.0, "Whelgar's Excavation" },
     },
     edges = {
         "sw_gate sw_voh", "sw_voh sw_td_s", "sw_td_s sw_td", "sw_td sw_fm", "sw_td sw_td_c",
@@ -106,7 +228,30 @@ QM.NAV_ROADS = {
         "el_e3 el_thomas", "el_thomas el_e4", "el_e4 el_e5", "el_e5 el_e6",
         "el_wex wf_e3", "wf_e3 wf_e2", "wf_e2 wf_e1", "wf_e1 wf_sh", "wf_sh wf_n1", "wf_n1 wf_furl",
         "wf_sh wf_s1", "wf_s1 wf_moon",
-        "el_e6 rr_tc", "rr_tc rr_r1", "rr_r1 rr_fm", "rr_fm rr_r2", "rr_r2 rr_town",
-        "rr_tc dw_n1", "dw_n1 dw_fm", "dw_fm dw_dark", "dw_dark dw_w1", "dw_w1 dw_dodds",
+        "el_e6 rr_w", "rr_w rr_tc", "rr_tc rr_r1", "rr_r1 rr_fm", "rr_fm rr_bs", "rr_bs rr_bn", "rr_bn rr_town",
+        "rr_town rr_e1", "rr_e1 rr_e2", "rr_e2 rr_mill", "rr_mill rr_e3", "rr_e3 rr_keep", "rr_keep rr_e4", "rr_e4 rr_east",
+        "rr_tc dw_ne",
+        "dw_ne dw_n1", "dw_n1 dw_dark_n", "dw_dark_n dw_fm", "dw_fm dw_dark", "dw_dark_n dw_dark",
+        "dw_dark dw_dark_w", "dw_dark dw_dark_s", "dw_dark_w dw_w1", "dw_w1 dw_w2", "dw_w2 dw_w3",
+        "dw_w3 dw_grove_s", "dw_grove_s dw_x", "dw_x dw_stv1", "dw_stv1 dw_stv",
+        "dw_grove_s dw_arc1", "dw_arc1 dw_rh_e", "dw_rh_e dw_rh",
+        "dw_x dw_s1", "dw_s1 dw_sw", "dw_sw dw_addle", "dw_addle dw_rh_s", "dw_rh_s dw_rh",
+        "dw_rh dw_rhc", "dw_rhc dw_nw", "dw_nw dw_sven",
+        "dw_nw dw_n_a", "dw_n_a dw_n_b", "dw_n_b dw_n_c", "dw_n_c dw_n_d", "dw_n_d dw_n_e", "dw_n_e dw_n1",
+        "dw_dark_s dw_se_n", "dw_se_n dw_se", "dw_se dw_se_w", "dw_se_w dw_x",
+        "lm_ntun lm_n1", "lm_n1 lm_ng", "lm_ng lm_ngw", "lm_ng lm_n2", "lm_n2 lm_n3", "lm_n3 lm_n4",
+        "lm_n4 lm_thel_n", "lm_thel_n lm_thel", "lm_thel lm_fm", "lm_fm lm_s1", "lm_s1 lm_s2", "lm_s2 lm_s3",
+        "lm_s3 lm_sg", "lm_sg lm_sw", "lm_sw lm_swg", "lm_thel lm_e1", "lm_n2 lm_dam_w", "lm_dam_w lm_dam",
+        "lm_dam lm_dam_e", "lm_fm lm_e2", "lm_e2 lm_e3", "lm_e3 lm_bad1", "lm_bad1 lm_bad", "lm_e3 lm_e4",
+        "lm_e4 lm_e5", "lm_e5 lm_far",
+        "dm_cold dm_cold_e", "dm_cold_e dm_pass", "dm_pass dm_r1", "dm_r1 dm_r2", "dm_r2 dm_khar",
+        "dm_khar dm_depot", "dm_depot dm_if1", "dm_if1 dm_if", "dm_khar dm_w1", "dm_w1 dm_brew",
+        "dm_brew dm_gnome", "dm_depot dm_e1", "dm_e1 dm_amber", "dm_amber dm_e2", "dm_e2 dm_e3",
+        "dm_e3 dm_ng", "dm_e3 dm_sg",
+        "dm_ng lm_ngw", "dm_sg lm_sg",
+        "wl_men wl_w1", "wl_w1 wl_w2", "wl_w2 wl_w3", "wl_w3 wl_mid", "wl_mid wl_s1", "wl_s1 wl_s2",
+        "wl_s2 wl_s3", "wl_s3 wl_algaz", "wl_algaz wl_algaz_s", "wl_mid wl_n1", "wl_n1 wl_n2",
+        "wl_n2 wl_modr", "wl_modr wl_span", "wl_w3 wl_whel", "wl_whel wl_n1",
+        "wl_algaz_s lm_ntun",
     },
 }

@@ -1937,6 +1937,10 @@ function PK.Debug()
     print(string.format("|cff88ccffQuestmeister|r navdebug: path points %s, pieces %s, dots placed %s, dots shown %s, first dot at %s,%s alpha %s, pins shown %s (off map %s), dot texture %s, pulse %s, minimap dots %s",
         tostring(st.pts), tostring(st.pieces), tostring(st.placed), shownDots, fx, fy, fa, pinsShown, tostring(st.off), tex,
         NAV.on("navDotPulse") and "on" or "off", NAV.MM and NAV.MM.summary and NAV.MM.summary() or "n/a"))
+    if G and G.st then
+        print(string.format("|cff88ccffQuestmeister|r navdebug: route %s, %s yd by %s, roads %s: %s", G.routeTag(), tostring(G.st.legYards and math.floor(G.st.legYards) or "?"),
+            (G.st.how == "roads") and "road" or "straight line", NAV.on("navRoads") and "on" or "off", G.chain()))
+    end
 end
 
 Questmeister.Picker = {

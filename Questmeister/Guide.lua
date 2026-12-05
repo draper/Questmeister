@@ -18,7 +18,10 @@ local G = { gen = 0 }
 NAV.G = G
 G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the graph
 G.ENTRY_K = 3
-G.DIRECT_YARDS = 70      -- closer than this: walk straight
+G.DIRECT_YARDS = 60      -- closer than this: walk straight
+G.ENTRY_MAX = 1500       -- in a zone with a road graph, the nearest node joins even when farther than ENTRY_YARDS
+G.GRAPH_MIN = 4          -- a zone with at least this many road nodes has a graph: routes stay on the roads
+G.NOGRAPH_RATIO = 1.3    -- no graph in the zone: walk straight when that is shorter than 1.3x the road route
 G.OFFROAD = 1.6          -- a yard off the roads costs this many road yards
 G.OFFROAD_MAP = { [1453] = 3 } -- in the capital walls make straight lines worse
 G.ARRIVE_NODE = 18
@@ -132,8 +135,23 @@ function G.graph()
             g.bad = g.bad + 1
         end
     end
+    -- Road nodes per zone (a subzone map counts as its zone).
+    g.zones = {}
+    for _, p in ipairs(g.list) do
+        local z = G.zoneOf(p.map) or p.map
+        g.zones[z] = (g.zones[z] or 0) + 1
+    end
     G.g = g
     return g
+end
+
+-- True when p's zone has a road graph (Duskwood, Elwynn, ...): routes there follow the roads.
+function G.hasGraph(p)
+    if not (p and p.map) then
+        return false
+    end
+    local z = G.zoneOf(p.map) or p.map
+    return (G.graph().zones[z] or 0) >= G.GRAPH_MIN
 end
 
 local function offroadCost(p, d)
@@ -147,6 +165,22 @@ function G.near(p)
         local d = yards(p, n)
         if d and d <= G.ENTRY_YARDS then
             out[#out + 1] = { node = n, d = d }
+        end
+    end
+    if #out == 0 and G.hasGraph(p) then
+        -- Far from every road in a zone that has roads: join at the nearest node of that zone.
+        local z = G.zoneOf(p.map) or p.map
+        local best, bd
+        for _, n in ipairs(G.graph().list) do
+            if (G.zoneOf(n.map) or n.map) == z then
+                local d = yards(p, n)
+                if d and d <= G.ENTRY_MAX and (not bd or d < bd) then
+                    best, bd = n, d
+                end
+            end
+        end
+        if best then
+            out[1] = { node = best, d = bd }
         end
     end
     table.sort(out, function(a, b)
@@ -169,10 +203,17 @@ function G.plan(from, to)
     if d <= G.DIRECT_YARDS then
         return { goal }, "direct", d
     end
+    if not NAV.on("navRoads") then
+        return { goal }, "straight line", d
+    end
     local starts, ends = G.near(from), G.near(goal)
     if #starts == 0 or #ends == 0 then
         return { goal }, "direct: no road data here", d
     end
+    -- In a zone with a road graph the straight line is never the bar to beat: hills, rivers and
+    -- the ring around Twilight Grove are not in our data, the roads are. Without a graph a
+    -- straight walk wins when it is shorter than 1.3 times the road route.
+    local onGraph = G.hasGraph(from) or G.hasGraph(goal)
     local exitCost = {}
     for _, e in ipairs(ends) do
         exitCost[e.node] = offroadCost(goal, e.d)
@@ -186,7 +227,7 @@ function G.plan(from, to)
         f[s.node] = g[s.node] + h(s.node)
         open[s.node] = true
     end
-    local best, bestCost = nil, offroadCost(from, d) -- a straight walk is the bar to beat
+    local best, bestCost = nil, onGraph and math.huge or d * G.NOGRAPH_RATIO
     local adj = G.graph().adj
     while true do
         local cur, cf
@@ -680,7 +721,7 @@ function G.PathFor(num)
     return out
 end
 
-local HOW = { flight = "Flight", roads = "Roads", direct = "Direct", ["direct: no road data here"] = "Direct", ["other continent"] = "Far", ["position unknown"] = "" }
+local HOW = { flight = "Flight", roads = "Roads", direct = "Straight line", ["straight line"] = "Straight line", ["direct: no road data here"] = "Straight line", ["other continent"] = "Far", ["position unknown"] = "" }
 
 function G.BarInfo()
     local st = G.st
@@ -826,7 +867,52 @@ function G.cancelTicker()
     end
 end
 
+-- Every tick: move on to the next road node once the player is at the current one, so the arrow
+-- and the minimap dots always point at the next node, not at the far target.
+function G.passNodes()
+    local st = G.st
+    if not (st and st.path and st.pi) then
+        return false
+    end
+    local here = NAV.playerPos()
+    if not here then
+        return false
+    end
+    local moved = false
+    while st.pi < #st.path and not st.path[st.pi].stop do
+        local d = yards(here, st.path[st.pi])
+        if d and d <= G.ARRIVE_NODE then
+            st.pi = st.pi + 1
+            moved = true
+        else
+            break
+        end
+    end
+    return moved
+end
+
+-- The route as a node chain: "Darkshire > West road > ... > stop", from the next point on.
+function G.chain(st)
+    st = st or G.st
+    if not (st and st.path) then
+        return ""
+    end
+    local out = {}
+    for k = st.pi or 1, #st.path do
+        local p = st.path[k]
+        out[#out + 1] = tostring(p.label or (p.stop and "stop") or "point")
+    end
+    return table.concat(out, " > ")
+end
+
+-- ROADS or STRAIGHT LINE (or FLIGHT, FAR) for the current leg.
+function G.routeTag(st)
+    st = st or G.st
+    return st and string.upper(HOW[st.how] or tostring(st.how or "")) or ""
+end
+
 function G.tickBody(n)
+    G.passNodes()
     if n % G.CHECK_EVERY == 0 then
         G.Check("tick")   -- also refreshes the arrow and the minimap
     else
@@ -1048,6 +1134,14 @@ function G.Command(arg)
         db().settings.navLiveArrow = (arg == "arrow on")
         G.syncTicker()
         P("live arrow " .. (arg == "arrow on" and "on (a 0.15 s timer runs while a route is guided)" or "off"))
+    elseif arg == "roads on" or arg == "roads off" then
+        db().settings.navRoads = (arg == "roads on")
+        G.g = nil
+        if G.st then
+            G.planLeg()
+            G.refresh()
+        end
+        P("road routing " .. (arg == "roads on" and "on: routes follow the road graph where a zone has one" or "off: straight lines") .. ".")
     elseif arg == "flights on" or arg == "flights off" then
         db().settings.navFlights = (arg == "flights on")
         P("route through flight masters " .. (arg == "flights on" and "on" or "off") .. ".")
@@ -1074,6 +1168,6 @@ function G.Command(arg)
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
 end
