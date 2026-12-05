@@ -22,4 +22,5 @@ Picker.lua
 NavBar.lua
 RoadData.lua
 Guide.lua
+Minimap.lua
 Slash.lua

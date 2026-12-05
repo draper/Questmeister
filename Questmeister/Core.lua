@@ -78,9 +78,11 @@ local NAV = {
         minimapAngle = 225,
         pickerMode = true,          -- Ed's picker model (Dec 4 2026): a click draws candidate routes, the player picks one
         pickerRoutes = 3,           -- most candidates drawn at once (open decision for Ed; 1 to 5)
+        pickerAutoBest = true,      -- Dec 5 2026: with several routes, route 1 (the best) starts at once; click another to switch
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
         navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
-        navLiveArrow = false,       -- live arrow under the route bar; needs a 0.2 s timer, off until Ed rules on timers
+        navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Ed, Dec 5: on by default)
+        navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
         navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until Ed rules on timers
     },
 }
@@ -98,6 +100,12 @@ local function db()
         QUESTMEISTER_DB.settings = {}
     end
     local s = QUESTMEISTER_DB.settings
+    -- One time (Dec 5 2026): the live arrow was saved as off before Ed allowed the timer. Turn it on
+    -- once; after this his own choice stands.
+    if s.navLiveMigrated == nil then
+        s.navLiveMigrated = true
+        s.navLiveArrow = true
+    end
     if s.verbose == nil then
         s.verbose = DEFAULTS.verbose
     end

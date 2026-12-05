@@ -416,20 +416,20 @@ do
         for _, e in pairs(type(objectives[1]) == "table" and objectives[1] or {}) do
             local id = type(e) == "table" and asNumber(e[1])
             if id then
-                entries[#entries + 1] = { name = A.NpcField(id, "name"), alt = e[2], npcs = { id }, objs = {} }
+                entries[#entries + 1] = { name = A.NpcField(id, "name"), alt = e[2], npcs = { id }, objs = {}, cls = "creature" }
             end
         end
         for _, e in pairs(type(objectives[2]) == "table" and objectives[2] or {}) do
             local id = type(e) == "table" and asNumber(e[1])
             if id then
-                entries[#entries + 1] = { name = A.ObjectField(id, "name"), alt = e[2], npcs = {}, objs = { id } }
+                entries[#entries + 1] = { name = A.ObjectField(id, "name"), alt = e[2], npcs = {}, objs = { id }, cls = "object" }
             end
         end
         for _, e in pairs(type(objectives[3]) == "table" and objectives[3] or {}) do
             local id = type(e) == "table" and asNumber(e[1])
             if id then
                 entries[#entries + 1] = { name = A.ItemField(id, "name"), alt = e[2],
-                    npcs = ids(A.ItemField(id, "npcDrops")), objs = ids(A.ItemField(id, "objectDrops")) }
+                    npcs = ids(A.ItemField(id, "npcDrops")), objs = ids(A.ItemField(id, "objectDrops")), cls = "item" }
             end
         end
         for _, e in pairs(type(objectives[5]) == "table" and objectives[5] or {}) do
@@ -440,7 +440,7 @@ do
                     table.insert(list, 1, base)
                 end
                 local nm = base and A.NpcField(base, "name") or nil
-                entries[#entries + 1] = { name = nm, alt = e[3], npcs = list, objs = {} }
+                entries[#entries + 1] = { name = nm, alt = e[3], npcs = list, objs = {}, cls = "creature" }
             end
         end
         local text = string.lower(tostring(objText or ""))
@@ -461,6 +461,15 @@ do
         if #pick == 0 and #entries == 1 and (objCount or 1) == 1 then
             pick[1] = entries[1]
         end
+        -- What the objective is and, for an item, the first mob or object it comes from.
+        local info
+        if pick[1] then
+            info = { cls = pick[1].cls }
+            if pick[1].cls == "item" then
+                local first = pick[1].npcs[1] and A.NpcField(pick[1].npcs[1], "name") or (pick[1].objs[1] and A.ObjectField(pick[1].objs[1], "name"))
+                info.from = type(first) == "string" and first or nil
+            end
+        end
         for _, e in ipairs(pick) do
             for k, id in ipairs(e.npcs) do
                 if k > NPC_CAP or #out >= CAP then
@@ -476,7 +485,7 @@ do
             end
         end
         if #out > 0 then
-            return out, "QuestieDB objective spawns"
+            return out, "QuestieDB objective spawns", info
         end
         return out, nil
     end

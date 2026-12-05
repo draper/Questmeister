@@ -10,9 +10,10 @@ local asNumber, db, pcallVal, public = QM.asNumber, QM.db, QM.pcallVal, QM.publi
 -- Not phase 1: walls inside towns that the graph does not know, flight paths, boats,
 -- zeppelins, the tram, the minimap, and zones without road data (straight guidance there).
 -- Updates are event driven (start and stop moving, zone changes, quest events, the map
--- opening, a click on the bar, /questmeister nav). No OnUpdate. Timers are off by default
--- until Ed rules on them: the live arrow (0.2 s, navLiveArrow) and the route pulse
--- (0.14 s, navDotPulse, in Picker.lua).
+-- opening, a click on the bar, /questmeister nav). No OnUpdate. Ed ruled on timers (Dec 5
+-- 2026, "Immediacy is key"): one C_Timer ticker runs while a route is guided and feeds the live
+-- arrow and the minimap dots (Minimap.lua), on by default (navLiveArrow, navMinimap) and
+-- cancelled whenever guiding stops. The route pulse (navDotPulse, Picker.lua) stays off.
 local G = { gen = 0 }
 NAV.G = G
 G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the graph
@@ -23,8 +24,9 @@ G.OFFROAD_MAP = { [1453] = 3 } -- in the capital walls make straight lines worse
 G.ARRIVE_NODE = 18
 G.ARRIVE_STOP = 12
 G.STRAY_YARDS = 60
-G.TICK = 0.2
-G.CHECK_EVERY = 5        -- live arrow: a full check every 5 ticks (1 s)
+G.LEAVE_YARDS = 45       -- farther than this from the spot it waits at: guide again
+G.TICK = 0.15            -- live arrow and minimap dots refresh
+G.CHECK_EVERY = 7        -- a full check every 7 ticks (about 1 s)
 
 local function P(msg)
     NAV.P(msg)
@@ -47,6 +49,7 @@ local function yards(a, b)
     return math.sqrt(dx * dx + dy * dy)
 end
 G.yards = yards
+G.world = world
 
 -- Fractions of p on uiMap (may run past 0..1), or nil.
 function G.onMap(p, map)
@@ -245,14 +248,80 @@ function G.where(stop)
     return zone, sub, sub and (sub .. ", " .. zone) or zone
 end
 
-function G.prompt(stop)
-    local zone, sub, at = G.where(stop)
-    if stop.verb == "turnin" then
-        return stop.who and string.format("Turn in to %s at %s", stop.who, at) or ("Turn in at " .. at)
-    elseif stop.verb == "pickup" then
-        return stop.who and string.format("Pick up from %s at %s", stop.who, at) or ("Pick up at " .. at)
+-- ------------------------------------------------------------------ next step
+-- The one line the bar shows (Ed, Dec 5 2026: every click gives a clear next step):
+--   pick up:  Talk to <giver> at <subzone>, <zone>
+--   questing: Kill 10 Defias Trapper (3/10) near <subzone>, <zone>
+--             Collect <item> (2/6) from <mob or object> at <subzone>, <zone>
+--   turn in:  Turn in to <finisher> at <subzone>, <zone>
+-- and once the player is at the spot, the action to take there (Accept ..., Turn in ...).
+local function stripCounts(text)
+    local out = tostring(text or "")
+    out = out:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+    out = out:gsub("%s+slain$", ""):gsub("%s+killed$", "")
+    return out
+end
+
+-- First unfinished objective of a quest in the live log: { n, cls, name, have, need }.
+function G.objective(qid)
+    local list = qid and C_QuestLog and C_QuestLog.GetQuestObjectives and pcallVal(C_QuestLog.GetQuestObjectives, qid)
+    if type(list) ~= "table" then
+        return nil
+    end
+    for n, o in ipairs(list) do
+        if type(o) == "table" and not o.finished then
+            local text = tostring(o.text or "")
+            local have, need = tonumber(o.numFulfilled), tonumber(o.numRequired)
+            local ha, nb = text:match("(%d+)%s*/%s*(%d+)")
+            if not (have and need) then
+                have, need = tonumber(ha), tonumber(nb)
+            end
+            return { n = n, cls = tostring(o.type or ""), name = stripCounts(text), have = have, need = need }
+        end
+    end
+    return nil
+end
+
+function G.objectiveLine(o, from, at)
+    local count = (o.have and o.need) and string.format(" (%d/%d)", o.have, o.need) or ""
+    local line
+    if o.cls == "monster" then
+        line = (o.need and o.need > 1) and string.format("Kill %d %s%s", o.need, o.name, count) or ("Kill " .. o.name .. count)
+        return at and (line .. " near " .. at) or line
+    elseif o.cls == "item" then
+        line = "Collect " .. o.name .. count .. (from and (" from " .. from) or "")
+    elseif o.cls == "object" then
+        line = "Interact with " .. o.name .. count
+    else
+        line = "Complete: " .. o.name .. count
+    end
+    return at and (line .. " at " .. at) or line
+end
+
+function G.stepLine(st, stop)
+    local _, _, at = G.where(stop)
+    local who = stop.who
+    local title = tostring(st.title or stop.title or "the quest")
+    if stop.verb == "pickup" then
+        if st.reached then
+            return string.format("Accept %s from %s", title, who or "the quest giver")
+        end
+        return string.format("Talk to %s at %s", who or "the quest giver", at)
+    elseif stop.verb == "turnin" then
+        if st.reached then
+            return string.format("Turn in %s to %s", title, who or "the quest ender")
+        end
+        return who and string.format("Turn in to %s at %s", who, at) or ("Turn in at " .. at)
+    end
+    local o = st.qid and G.objective(st.qid)
+    if o then
+        return G.objectiveLine(o, st.objFrom or stop.who, at)
     end
     return "Go to " .. at
+end
+
+function G.prompt(stop, st)
+    return G.stepLine(st or { title = stop.title }, stop)
 end
 
 -- True when the stop is in another zone (another map) than the player.
@@ -272,29 +341,32 @@ function G.Start(stops, meta)
     G.st = {
         stops = stops, idx = 1, num = meta.num or 1, color = meta.color, title = meta.title,
         qid = meta.qid, stage = meta.stage, source = meta.source, gen = G.gen,
+        objNum = meta.objNum, objCls = meta.objCls, objFrom = meta.objFrom,
     }
     G.planLeg()
     G.listen()
     local st = G.st
     local here0 = NAV.playerPos()
-    -- One chat line when the guide starts (never repeated by updates). Another zone or
-    -- continent gets the where-to-go prompt, with a plain note on how far the plan reaches.
-    if G.otherZone(here0, stops[1]) or st.how == "other continent" then
-        local note
-        if st.how == "other continent" then
-            note = "other continent: take a boat, zeppelin or portal; the bar plans a walk once you arrive there"
-        elseif st.how == "roads" then
-            note = string.format("%d road points, %d yd", #st.path - 1, st.legYards or 0)
+    -- One chat line when the guide starts (never repeated by updates): the next step, then a
+    -- short note on how far the plan reaches.
+    local line = G.stepLine(st, stops[1])
+    local note
+    if st.how == "other continent" then
+        note = "on the other continent: take a boat, zeppelin or portal; the bar plans a walk once you arrive there"
+    elseif G.otherZone(here0, stops[1]) then
+        if st.how == "roads" then
+            note = string.format("head to %s, %d road points, %d yd", (G.where(stops[1])), #st.path - 1, st.legYards or 0)
         else
             local dir = here0 and G.compass(here0, stops[1])
             note = "head " .. (dir and dir ~= "here" and (dir .. " ") or "") .. "to " .. (G.where(stops[1]))
         end
-        P(G.prompt(stops[1]) .. " (" .. note .. ").")
+    elseif not here0 then
+        note = "your position is unknown"
     else
-        P(string.format("guiding to %s: %s%s.", tostring(stops[1].title or st.title),
-            st.how == "roads" and (tostring(#st.path - 1) .. " road points, ") or (tostring(st.how) .. ", "),
-            st.legYards and (string.format("%d yd", st.legYards)) or (here0 and "distance unknown" or "your position is unknown")))
+        note = (st.how == "roads" and (tostring(#st.path - 1) .. " road points, ") or (tostring(st.how) .. ", "))
+            .. (st.legYards and string.format("%d yd", st.legYards) or "distance unknown")
     end
+    P("Next step: " .. line .. " (" .. note .. ").")
     G.startTicker()
     G.refresh()
     return true
@@ -354,6 +426,15 @@ function G.Check(reason)
     end
     local target = st.path[st.pi]
     local d = yards(here, target)
+    if st.reached then
+        -- At the spot, waiting for the quest event. Walking away resumes the guidance.
+        if d and d > G.LEAVE_YARDS then
+            st.reached = false
+            G.planLeg()
+        end
+        G.refresh()
+        return
+    end
     if d then
         if target.stop and d <= G.ARRIVE_STOP then
             return G.arrive()
@@ -374,13 +455,41 @@ function G.arrive()
     local st = G.st
     local s = st.stops[st.idx]
     if st.idx >= #st.stops then
-        P("arrived: " .. tostring(s.title or st.title) .. ".")
-        return G.Finish()
+        -- The last stop. The step is now the action there (Accept, Kill, Turn in); the quest
+        -- events (accepted, objective done, turned in) move to the step after it.
+        st.reached = true
+        P("arrived: " .. G.stepLine(st, s) .. ".")
+        return G.refresh()
     end
     P("arrived: " .. tostring(s.title or "stop " .. st.idx) .. ". On to the next stop.")
     st.idx = st.idx + 1
     G.planLeg()
     G.refresh()
+end
+
+-- The next step of the same quest (accepted: its objectives; objective done: the next one or
+-- the turn-in). Waits once for the log to catch up, then ends the guide.
+function G.advance(tries)
+    local st = G.st
+    if not st then
+        return
+    end
+    local qid, title = st.qid, st.title
+    local PK = NAV.PK
+    local ok = PK and PK.autoStep and PK.autoStep(qid)
+    if ok then
+        return
+    end
+    if (tries or 0) < 1 and C_Timer and C_Timer.After then
+        C_Timer.After(0.6, function()
+            if G.st and G.st.qid == qid then
+                G.advance(1)
+            end
+        end)
+        return
+    end
+    P("no further step known for " .. tostring(title) .. ".")
+    G.Finish()
 end
 
 -- The route is done: drop the picker's routes too (they were for this route).
@@ -393,12 +502,12 @@ function G.Finish()
 end
 
 function G.Stop(quiet)
-    if G.ticker then
-        G.ticker:Cancel()
-        G.ticker = nil
-    end
+    G.cancelTicker()
     if G.arrow then
         G.arrow:Hide()
+    end
+    if NAV.MM then
+        NAV.MM.hide("no route")
     end
     local had = G.st ~= nil
     G.st = nil
@@ -444,11 +553,8 @@ function G.BarInfo()
     if rem and st.legYards and st.legYards > 0 then
         prog = 1 - rem / st.legYards
     end
-    local title = tostring(stop.title or st.title or "")
     local cross = G.otherZone(here, stop)
-    if cross or st.how == "other continent" then
-        title = G.prompt(stop)
-    end
+    local title = G.stepLine(st, stop)
     if #st.stops > 1 then
         title = string.format("%s (%d/%d)", title, st.idx, #st.stops)
     end
@@ -456,26 +562,26 @@ function G.BarInfo()
     local distText = (rem and string.format("%d yd", rem) or "") .. (dir and dir ~= "here" and (" " .. dir) or "")
     local tip = nextLabel .. "Route: " .. tostring(st.how) .. ". Source: " .. tostring(st.source or "?")
         .. "\nUpdates when you start or stop moving, change zone, open the map, or click this bar."
-    if st.how == "other continent" then
-        -- The finisher is across the sea: no straight line or path exists. Say where it is.
+    if st.reached then
+        distText = "here"
+    elseif st.how == "other continent" then
+        -- Across the sea: no straight line or path exists. Say where it is.
         local where = ZF.mapName(stop.map)
-        distText = where or "other continent"
+        distText = "Other continent" .. (where and (": " .. where) or "")
         tip = string.format("%s is on another continent (%s, %.1f, %.1f). Take a boat, zeppelin or portal; routes across the sea are not built yet. This bar plans a walk when you arrive on that continent.\nSource: %s",
             tostring(stop.title or st.title), tostring(where or ("map " .. tostring(stop.map))), (stop.x or 0) * 100, (stop.y or 0) * 100, tostring(st.source or "?"))
     elseif st.how == "position unknown" then
         distText = "position unknown"
-    elseif cross and st.how ~= "roads" then
-        -- No road link toward it: a plain "head that way" with the rough direction.
+    elseif cross then
+        -- Another zone: "Head <direction> to <zone>", with the road distance when there is one.
         local d2 = here and G.compass(here, stop)
         distText = "Head " .. ((d2 and d2 ~= "here") and (d2 .. " ") or "") .. "to " .. (G.where(stop))
             .. (rem and (", " .. string.format("%d yd", rem)) or "")
-    elseif cross then
-        distText = distText .. " to " .. (G.where(stop))
     end
     return {
         num = st.num, color = st.color, title = title,
         dist = distText,
-        tag = (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or ""),
+        tag = st.reached and "HERE" or (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or ""),
         progress = prog,
         tip = tip,
     }
@@ -495,7 +601,15 @@ function G.refresh()
             PK.refreshNote()
         end
     end
+    G.live()
+end
+
+-- Everything that follows the player: the arrow and the minimap dots.
+function G.live()
     G.arrowUpdate()
+    if NAV.MM then
+        NAV.MM.update()
+    end
 end
 
 -- Quest events: a pickup ends when the quest is accepted; a questing stop moves to the
@@ -508,6 +622,11 @@ function G.onQuest(event, a, b)
     if event == "QUEST_ACCEPTED" then
         if st.stage == "pickup" and (asNumber(a) == st.qid or asNumber(b) == st.qid) then
             P("picked up " .. tostring(st.title) .. ".")
+            G.advance()
+        end
+    elseif event == "QUEST_TURNED_IN" then
+        if asNumber(a) == st.qid then
+            P("turned in " .. tostring(st.title) .. ".")
             G.Finish()
         end
     elseif event == "QUEST_LOG_UPDATE" and st.stage == "questing" then
@@ -520,32 +639,73 @@ function G.onQuest(event, a, b)
                 G.planLeg()
                 G.refresh()
             else
-                st.stage = "done"
                 P("objectives done for " .. tostring(st.title) .. ".")
-                G.Finish()
+                G.advance()
+            end
+        else
+            local o = G.objective(st.qid)
+            if o and st.objNum and o.n ~= st.objNum then
+                P("objective done for " .. tostring(st.title) .. ", on to the next one.")
+                G.advance()
+            else
+                G.refresh() -- the count in the line follows the quest log
             end
         end
     end
 end
 
--- ------------------------------------------------------------------ live arrow (off by default)
--- Needs a timer to follow the player's facing. Off until Ed rules on timers (SPEC).
+-- ------------------------------------------------------------------ live ticker
+-- One C_Timer ticker while a route is guided (never an OnUpdate script). It moves the live
+-- arrow and the minimap dots every G.TICK and runs a full check about once a second. It runs
+-- only when navLiveArrow or navMinimap is on, and is cancelled when guiding stops.
+function G.liveOn()
+    return NAV.on("navLiveArrow") or NAV.on("navMinimap")
+end
+
+function G.cancelTicker()
+    if G.ticker then
+        G.ticker:Cancel()
+        G.ticker = nil
+    end
+end
+
+function G.tickBody(n)
+    if n % G.CHECK_EVERY == 0 then
+        G.Check("tick")   -- also refreshes the arrow and the minimap
+    else
+        G.live()
+    end
+end
+
 function G.startTicker()
-    if not (NAV.on("navLiveArrow") and C_Timer and C_Timer.NewTicker) then
+    if G.ticker or not (G.st and G.liveOn() and C_Timer and C_Timer.NewTicker) then
         return
     end
     local n = 0
+    local gen = G.st.gen
     G.ticker = C_Timer.NewTicker(G.TICK, function()
-        if not G.st then
+        if not (G.st and G.st.gen == gen and G.liveOn()) then
+            G.cancelTicker()
             return
         end
         n = n + 1
-        if n % G.CHECK_EVERY == 0 then
-            G.Check("tick")
-        else
-            G.arrowUpdate()
+        local ok, err = pcall(G.tickBody, n)
+        if not ok then
+            G.cancelTicker()   -- one error stops the ticker instead of repeating every tick
+            P("live update stopped after an error: " .. tostring(err))
         end
     end)
+end
+
+-- After a setting changes: start the ticker when a route is guided and a live feature is on,
+-- cancel it when none is, and redraw.
+function G.syncTicker()
+    if G.st and G.liveOn() then
+        G.startTicker()
+    else
+        G.cancelTicker()
+    end
+    G.live()
 end
 
 function G.arrowUpdate()
@@ -637,6 +797,7 @@ G.ev = CreateFrame("Frame")
 G.EVENTS = {
     "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING", "ZONE_CHANGED",
     "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_LOG_UPDATE",
+    "MINIMAP_UPDATE_ZOOM", "QUEST_TURNED_IN",
 }
 function G.listen()
     if G.listening then
@@ -673,8 +834,10 @@ G.ev:SetScript("OnEvent", function(_, event, a, b)
         return
     end
     local ok, err
-    if event == "QUEST_ACCEPTED" or event == "QUEST_LOG_UPDATE" then
+    if event == "QUEST_ACCEPTED" or event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" then
         ok, err = pcall(G.onQuest, event, a, b)
+    elseif event == "MINIMAP_UPDATE_ZOOM" then
+        ok, err = pcall(G.live)
     else
         ok, err = pcall(G.Check, event)
     end
@@ -689,9 +852,10 @@ function G.Command(arg)
     if arg == "" or arg == "status" then
         local g = G.graph()
         local st = G.st
-        P(string.format("own navigation %s, live arrow %s, route pulse %s, road graph: %d points, %d roads%s.",
+        P(string.format("own navigation %s, live arrow %s, minimap route %s, route pulse %s, ticker %s, road graph: %d points, %d roads%s.",
             NAV.on("navOwn") and "on" or "off (picks go to Shortest Path Forever)", NAV.on("navLiveArrow") and "on" or "off",
-            NAV.on("navDotPulse") and "on" or "off",
+            NAV.on("navMinimap") and "on" or "off",
+            NAV.on("navDotPulse") and "on" or "off", G.ticker and "running" or "stopped",
             #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or ""))
         if st then
             local info = G.BarInfo()
@@ -722,19 +886,19 @@ function G.Command(arg)
         P("own navigation " .. arg .. (arg == "off" and ": picks go to Shortest Path Forever when its integration is on." or "."))
     elseif arg == "arrow on" or arg == "arrow off" then
         db().settings.navLiveArrow = (arg == "arrow on")
-        if arg == "arrow off" then
-            if G.ticker then
-                G.ticker:Cancel()
-                G.ticker = nil
-            end
-        elseif G.st and not G.ticker then
-            G.startTicker()
-        end
-        G.arrowUpdate()
-        P("live arrow " .. (arg == "arrow on" and "on (uses a 0.2 s timer while a route is guided)" or "off"))
+        G.syncTicker()
+        P("live arrow " .. (arg == "arrow on" and "on (a 0.15 s timer runs while a route is guided)" or "off"))
+    elseif arg == "minimap on" or arg == "minimap off" then
+        db().settings.navMinimap = (arg == "minimap on")
+        G.syncTicker()
+        P("minimap route " .. (arg == "minimap on" and "on (a 0.15 s timer runs while a route is guided)" or "off"))
+    elseif arg == "minimap inside on" or arg == "minimap inside off" or arg == "minimap inside auto" then
+        db().settings.navMinimapInside = (arg ~= "minimap inside auto") and (arg == "minimap inside on") or nil
+        G.live()
+        P("minimap zoom radius: " .. (arg == "minimap inside auto" and "automatic" or (arg == "minimap inside on" and "inside" or "outside")) .. ".")
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
 end

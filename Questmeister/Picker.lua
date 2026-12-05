@@ -187,14 +187,16 @@ function PK.targets(row, lane)
         local objs = type(logRow.objectives) == "table" and logRow.objectives or {}
         for n, o in ipairs(objs) do
             if not o.finished then
-                local okA, pts, src = pcall(A.ObjectivePoints, qid, n, o.text, #objs)
+                local okA, pts, src, info = pcall(A.ObjectivePoints, qid, n, o.text, #objs)
                 if okA and type(pts) == "table" and #pts > 0 then
                     t.points, t.source, t.objNum, t.objText = pts, src, n, o.text
+                    t.objCls, t.objFrom = info and info.cls, info and info.from
                     break
                 end
                 local okQ, s = pcall(qfSeenStop, qid, false, n, title)
                 if okQ and s then
                     t.points, t.source, t.objNum, t.objText = { { map = s.map, x = s.x, y = s.y } }, "ForeverDB qfSeen objective", n, o.text
+                    t.objCls, t.objFrom = nil, nil
                     break
                 end
             end
@@ -1624,7 +1626,10 @@ function PK.noLocation(t)
     end
     local verb = (t.stage == "turnin") and "turn in" or (t.stage == "pickup") and "pick up" or "go"
     local line
-    if who then
+    local obj = t.stage == "questing" and NAV.G and NAV.G.objective(t.qid)
+    if obj then
+        line = NAV.G.objectiveLine(obj, t.objFrom, nil) .. " (location unknown)."
+    elseif who then
         line = string.format("Location of %s unknown (%s for %s).", who, verb, tostring(t.title))
     else
         line = string.format("No known location to %s %s.", verb, tostring(t.title))
@@ -1632,7 +1637,7 @@ function PK.noLocation(t)
     NAV.P(line .. " Not inventing a route.")
     if NAV.Bar then
         NAV.Bar.Update({
-            title = who and ((t.stage == "turnin" and "Turn in to " or "See ") .. who) or tostring(t.title),
+            title = obj and NAV.G.objectiveLine(obj, t.objFrom, nil) or (who and ((t.stage == "turnin" and "Turn in to " or "Talk to ") .. who) or tostring(t.title)),
             dist = "location unknown", tag = "NO LOCATION", progress = 0, color = { 0.6, 0.65, 0.72 },
             tip = line .. "\nNeither Questie nor ForeverDB has a spot for it yet.",
         }, true)
@@ -1675,12 +1680,42 @@ end
 
 -- One route means nothing to choose between: start it now (Ed, Dec 5: a click on a turn-in
 -- row should route him there). Several routes still wait for a pick. Off with pickerAutoOne.
+-- Ed (Dec 5 2026): a click always gives a next step. One route starts at once; with several,
+-- route 1 (the best) starts and the others stay listed to switch to (pickerAutoBest).
 function PK.autoPick()
-    if PK.cands and #PK.cands == 1 and not PK.chosen and NAV.on("pickerAutoOne") then
+    if not (PK.cands and #PK.cands >= 1 and not PK.chosen) then
+        return false
+    end
+    if #PK.cands == 1 and NAV.on("pickerAutoOne") or #PK.cands > 1 and NAV.on("pickerAutoBest") then
         PK.Pick(1)
         return true
     end
     return false
+end
+
+-- The next step of a quest that is now in the log (it was just accepted, an objective was
+-- finished, or all are): build its route and start it, same colour and number as before.
+-- Returns true when a step was started or shown, false when the quest is not in the log yet.
+function PK.autoStep(qid, carry)
+    local row = QM.liveQuestRow and QM.liveQuestRow(qid)
+    if type(row) ~= "table" then
+        return false, "not in the log"
+    end
+    row.questID = row.questID or qid
+    local ok, t = pcall(PK.targets, row, nil)
+    if not ok then
+        return false, tostring(t)
+    end
+    local here = NAV.playerPos()
+    local cands = PK.candidates(t, here, PK.maxRoutes())
+    PK.ClearAll()
+    if #cands == 0 then
+        PK.noLocation(t)
+        return true
+    end
+    PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
+    PK.Pick(1)
+    return true
 end
 
 -- One click on a numbered row or map pin. 0.2.1: every click prints exactly one chat line,
@@ -1715,8 +1750,11 @@ function PK.pickBody(i)
         return
     end
     if PK.chosen then
-        NAV.P("pick ignored: route " .. tostring(PK.chosen) .. " is already picked for " .. tostring(t.title) .. ". Click the quest again to choose another.")
-        return
+        -- Switching routes: drop the guide for the old one, then start the new one.
+        if NAV.G and NAV.G.Active() then
+            NAV.G.Stop(true)
+        end
+        PK.chosen = nil
     end
     local stops = {}
     for k, s in ipairs(cand.stops) do
@@ -1725,7 +1763,7 @@ function PK.pickBody(i)
         stops[#stops + 1] = {
             map = s.map, x = s.x, y = s.y, title = label,
             verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or "go",
-            who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or nil),
+            who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or t.objFrom),
             area = s.area or (t.stage == "turnin" and t.whoArea or nil),
         }
     end
@@ -1740,6 +1778,7 @@ function PK.pickBody(i)
         local started, why = NAV.G.Start(stops, {
             num = n, color = PK.COLORS[n] or PK.COLORS[1], title = t.title, qid = t.qid,
             stage = cand.viaTurnIn and "questing" or t.stage, source = t.source,
+            objNum = t.objNum, objCls = t.objCls, objFrom = t.objFrom,
         })
         if started then
             PK.chosen = n
@@ -1766,7 +1805,9 @@ function PK.pickBody(i)
             PK.sentText = "Not sent, Shortest Path Forever refused it: " .. tostring(why or "no reason given") .. ". Nothing picked yet."
         end
     end
-    NAV.P(head .. PK.sentText)
+    if not (PK.chosen and NAV.on("navOwn") and NAV.G) then
+        NAV.P(head .. PK.sentText)   -- the guide prints its own one-line next step
+    end
     PK.Draw()
     PK.paintStrip()
     if PK.chosen then
@@ -1923,9 +1964,15 @@ function PK.BuildOptions(panel, x, y)
     y = y - 30
     local own = check("navOwn", "Questmeister guides picked routes (off: Shortest Path Forever)", y)
     y = y - 28
-    local arrow = check("navLiveArrow", "Live arrow (uses a timer while guiding; off by default)", y, function(on)
+    local arrow = check("navLiveArrow", "Live arrow (a timer runs while guiding)", y, function(on)
         if NAV.G then
             NAV.G.Command(on and "arrow on" or "arrow off")
+        end
+    end)
+    y = y - 28
+    local mini = check("navMinimap", "Route on the minimap (a timer runs while guiding)", y, function(on)
+        if NAV.G then
+            NAV.G.Command(on and "minimap on" or "minimap off")
         end
     end)
     y = y - 28
@@ -1937,6 +1984,7 @@ function PK.BuildOptions(panel, x, y)
         box:SetText(tostring(PK.maxRoutes()))
         own:SetChecked(NAV.on("navOwn"))
         arrow:SetChecked(NAV.on("navLiveArrow"))
+        mini:SetChecked(NAV.on("navMinimap"))
         pulse:SetChecked(NAV.on("navDotPulse"))
     end
 end
@@ -2026,7 +2074,7 @@ function PK.Debug()
     end
     print(string.format("|cff88ccffQuestmeister|r navdebug: path points %s, pieces %s, dots placed %s, dots shown %s, first dot at %s,%s alpha %s, pins shown %s (off map %s), dot texture %s, pulse %s, minimap dots %s",
         tostring(st.pts), tostring(st.pieces), tostring(st.placed), shownDots, fx, fy, fa, pinsShown, tostring(st.off), tex,
-        NAV.on("navDotPulse") and "on" or "off", tostring(NAV.MM and NAV.MM.shownCount and NAV.MM.shownCount() or "n/a")))
+        NAV.on("navDotPulse") and "on" or "off", NAV.MM and NAV.MM.summary and NAV.MM.summary() or "n/a"))
 end
 
 Questmeister.Picker = {

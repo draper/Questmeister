@@ -145,11 +145,13 @@ function B.Update(info, fresh)
         end
     end
     B.tip = info.tip
+    B.last = info
     f:Show()
 end
 
 function B.Hide()
     B.tip = nil
+    B.last = nil
     if B.frame then
         B.frame:Hide()
     end
