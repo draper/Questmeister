@@ -96,7 +96,14 @@ local function setFont(fs, path, size, flags)
     if not fs or not fs.SetFont then
         return
     end
-    pcall(fs.SetFont, fs, path, size, flags or "")
+    local ok, set = pcall(fs.SetFont, fs, path, size, flags or "")
+    local have = fs.GetFont and fs:GetFont()
+    if not ok or set == false or not have then
+        local fallback = rawget(_G, "GameFontHighlightSmall")
+        if fallback and fs.SetFontObject then
+            pcall(fs.SetFontObject, fs, fallback)
+        end
+    end
 end
 
 local function shadow(fs)
