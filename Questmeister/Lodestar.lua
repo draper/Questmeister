@@ -446,23 +446,27 @@ local function makeRow(parent, i)
     r.glyph:SetSize(12, 12)
 
     r.line1 = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.line1, LS.FRIZ, 13) -- base font so a later SetText never hits an unset font
     r.line1:SetJustifyH("LEFT")
     r.line1:SetJustifyV("MIDDLE")
     pcall(r.line1.SetWordWrap, r.line1, false)
     shadow(r.line1)
 
     r.line2 = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.line2, LS.ARIAL, 12) -- base font so a later SetText never hits an unset font
     r.line2:SetJustifyH("LEFT")
     r.line2:SetJustifyV("MIDDLE")
     pcall(r.line2.SetWordWrap, r.line2, false)
     shadow(r.line2)
 
     r.yards = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.yards, LS.ARIAL, 12) -- base font so a later SetText never hits an unset font
     r.yards:SetJustifyH("RIGHT")
     r.yards:SetJustifyV("MIDDLE")
     shadow(r.yards)
 
     r.chip = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.chip, LS.ARIAL, 9) -- base font so a later SetText never hits an unset font
     r.chip:SetJustifyH("RIGHT")
     r.chip:SetJustifyV("MIDDLE")
     shadow(r.chip)
@@ -470,9 +474,9 @@ local function makeRow(parent, i)
     r.star = r:CreateFontString(nil, "OVERLAY")
     r.star:SetJustifyH("CENTER")
     pcall(r.star.SetTextColor, r.star, LS.STAR_COL[1], LS.STAR_COL[2], LS.STAR_COL[3])
+    setFont(r.star, LS.ARIAL, 11) -- font before text: SetText errors on a fontless string
     r.star:SetText((NAV.STAR) or "\226\152\133") -- U+2605 when NAV.STAR is not yet set
     r.star:Hide()
-    setFont(r.star, LS.ARIAL, 11)
 
     r:SetScript("OnEnter", function(self)
         LS.hover = self
