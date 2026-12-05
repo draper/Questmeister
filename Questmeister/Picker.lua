@@ -35,6 +35,10 @@ PK.LEVEL_CAP = 9900
 -- 0.2.1: on OpenMap's stitched map, keep points up to one zone width past the shown map.
 PK.STITCH_MIN, PK.STITCH_MAX = -1, 2
 PK.CLUSTER_YARDS = 120
+-- Map pins: lifted this many pixels above their spot, and kept over Questie's map icons
+-- (Questie fixes those at frame level 2016 to 2024; QuestieMapUtils.lua SetDrawOrder).
+PK.PIN_LIFT = 6
+PK.PIN_LEVEL_MIN = 2100
 PK.COLORS = {
     { 0.53, 0.80, 1.00 }, -- brand cyan
     { 1.00, 0.82, 0.00 }, -- gold
@@ -253,6 +257,7 @@ function PK.candidates(t, here, maxN)
     table.sort(near, byDistance)
     if #groups == 1 then
         add(groups[1], "only known " .. t.noun, { groups[1].dest })
+        out[#out].only = true
     else
         local first = near[1]
         local dense = first
@@ -581,6 +586,8 @@ function PK.pin(i, x, y, c, cand)
         b.edge:SetColorTexture(0, 0, 0, 0.9)
         b.num = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         b.num:SetPoint("CENTER")
+        pcall(b.num.SetFont, b.num, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 14, "THICKOUTLINE")
+        b.num:SetTextColor(1, 1, 1)
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
             PK.Pick(self.candNum)
@@ -600,12 +607,14 @@ function PK.pin(i, x, y, c, cand)
         PK.pins[i] = b
     end
     b.candNum = i
-    b.tip = tostring(i) .. ". " .. cand.label .. (PK.chosen and "" or "\nClick to pick this route.")
+    b.tip = tostring(i) .. ". " .. PK.candText(cand) .. (PK.chosen and "" or "\nClick to pick this route.")
     b.bg:SetColorTexture(c[1], c[2], c[3], 1)
-    b.num:SetText("|cff000000" .. tostring(i) .. "|r")
+    b.num:SetText(tostring(i))
     b:ClearAllPoints()
-    b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
-    b:SetFrameLevel(f:GetFrameLevel() + 10)
+    -- The pin stands just above its spot, so a quest giver icon on the same spot stays
+    -- visible under it; the line still ends on the spot itself.
+    b:SetPoint("BOTTOM", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight() + PK.PIN_LIFT)
+    b:SetFrameLevel(math.min(math.max(f:GetFrameLevel() + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
     b:Show()
 end
 
@@ -820,6 +829,15 @@ function PK.stripRow(s, i)
     return r
 end
 
+-- A candidate's label for the strip and pin tooltips. A lone option says nothing the
+-- number does not ("only known giver spot"), so it gets no label.
+function PK.candText(cand)
+    if not cand or not PK.cands or #PK.cands <= 1 or cand.only then
+        return ""
+    end
+    return tostring(cand.label or "")
+end
+
 -- Lanes over the strip end above it while it shows, and return to the footer after.
 function PK.fitLanes(lift)
     local T = NAV.TL
@@ -846,30 +864,40 @@ function PK.hideStrip()
 end
 
 -- What the strip says about the previews. Claims lines only when they were drawn.
+-- Says something only when a preview is missing; a full draw needs no note.
 function PK.drawNote()
     local W = PK.map()
     if not (W and W.IsShown and W:IsShown()) then
-        return "Open the map to see previews (Questmeister never opens it)."
+        return ""
     end
     if PK.sizeZero then
         if PK.retries >= PK.RETRY_MAX then
-            return "No preview lines: the map layer has no size. Reopen the map."
+            return "No map lines: reopen the map."
         end
-        return "Preview lines: map still sizing, retrying."
+        return "Map still sizing."
     end
-    if PK.drawWant then
-        return string.format("Drew %d of %d preview lines.", PK.drawn or 0, PK.drawWant)
+    if PK.drawWant and (PK.drawn or 0) < PK.drawWant then
+        return "Some stops are off this map."
     end
     return ""
 end
 
+-- The strip's one-line note (short) and its tooltip (the details, including the source).
 function PK.noteText()
     local t = PK.target
-    if PK.chosen then
-        return (PK.sentText or "") .. " " .. PK.drawNote()
+    local parts = {}
+    if PK.sentText then
+        parts[#parts + 1] = PK.sentText
+    elseif not PK.chosen then
+        parts[#parts + 1] = "Click a row or a map pin to go."
     end
-    local head = PK.sentText and (PK.sentText .. " ") or ""
-    return head .. PK.drawNote() .. " Shortest Path Forever walks the pick. Source: " .. tostring(t and t.source or "?")
+    local d = PK.drawNote()
+    if d ~= "" then
+        parts[#parts + 1] = d
+    end
+    local line = table.concat(parts, " ")
+    local tip = line .. "\nSource: " .. tostring(t and t.source or "?")
+    return line, tip
 end
 
 function PK.refreshNote()
@@ -877,9 +905,9 @@ function PK.refreshNote()
     if not (s and s:IsShown() and PK.target and PK.cands) then
         return
     end
-    local txt = PK.noteText()
+    local txt, tip = PK.noteText()
     s.note:SetText(txt)
-    s.tip = txt
+    s.tip = tip
 end
 
 -- Fill the strip from PK.target and PK.cands. Returns true when it is on screen.
@@ -907,7 +935,8 @@ function PK.paintStrip()
             local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
             local dir = PK.bearing(here, cand.stops[1])
             local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
-            r.text:SetText(tostring(cand.label) .. " - " .. mins .. (dir and (", " .. dir) or "") .. mark)
+            local label = PK.candText(cand)
+            r.text:SetText((label ~= "" and (label .. " - ") or "") .. mins .. (dir and (", " .. dir) or "") .. mark)
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", s, "TOPLEFT", 8, y)
             r:SetPoint("TOPRIGHT", s, "TOPRIGHT", -8, y)
@@ -1022,7 +1051,7 @@ function PK.pickBody(i)
         if accepted then
             PK.chosen = n
             NAV.spfOwnedBy = "picker"
-            PK.sentText = "Sent to Shortest Path Forever (" .. tostring(#stops) .. (#stops == 1 and " stop)." or " stops).")
+            PK.sentText = "Sent to Shortest Path Forever."
         else
             PK.sentText = "Not sent, Shortest Path Forever refused it: " .. tostring(why or "no reason given") .. ". Nothing picked yet."
         end
@@ -1156,5 +1185,18 @@ Questmeister.Picker = {
     end,
     Candidates = function()
         return PK.cands
+    end,
+    -- /run Questmeister.Picker.Lines() lists the preview lines Questmeister has on the map.
+    Lines = function()
+        local n = 0
+        for i, L in ipairs(PK.lines) do
+            if L:IsShown() then
+                n = n + 1
+                local _, _, _, sx, sy = L:GetStartPoint()
+                local _, _, _, ex, ey = L:GetEndPoint()
+                print(string.format("|cff88ccffQuestmeister|r line %d: %.0f,%.0f to %.0f,%.0f", i, sx or 0, sy or 0, ex or 0, ey or 0))
+            end
+        end
+        print("|cff88ccffQuestmeister|r " .. n .. " preview line(s) shown, " .. tostring(PK.cands and #PK.cands or 0) .. " route(s) listed, picked: " .. tostring(PK.chosen))
     end,
 }

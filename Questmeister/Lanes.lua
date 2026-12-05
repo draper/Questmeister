@@ -1018,6 +1018,8 @@ NAV.TL.AREA_COLORS = {
     { 0.659, 0.624, 0.569 }, -- taupe #A89F91
 }
 NAV.TL.areaBars = {}
+NAV.TL.BAND_PITCH = 21 -- a Pick Up row's slot: 20 px row plus 1 px (pickRow)
+NAV.TL.BAND_GAP = 2
 
 -- Giver spot of a Pick Up record as { map, x, y } (0-1 fractions), or nil.
 function NAV.TL.giverPoint(rec)
@@ -1185,7 +1187,9 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         bar:Hide()
     end
     local barsUsed = 0
-    local function areaBar(top, bottom, col)
+    -- Ed, Dec 5 2026: the band bar is segmented, one segment per row: the row's slot
+    -- (T.BAND_PITCH) less T.BAND_GAP, so segments sit T.BAND_GAP pixels apart.
+    local function areaBar(top, col)
         barsUsed = barsUsed + 1
         local bar = T.areaBars[barsUsed]
         if not bar then
@@ -1195,7 +1199,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         bar:SetColorTexture(col[1], col[2], col[3], 0.9)
         bar:ClearAllPoints()
         bar:SetPoint("TOPLEFT", c, "TOPLEFT", 1, top)
-        bar:SetSize(3, math.max(1, top - bottom))
+        bar:SetSize(3, T.BAND_PITCH - T.BAND_GAP)
         bar:Show()
     end
     local function subHeader(text, tip)
@@ -1298,11 +1302,11 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
                                 end
                             else
                                 subHeader(sec.label, "Quests whose givers stand close together, compared with the usual spacing of givers in this zone.")
-                                local top = y - 1
                                 for _, rec in ipairs(sec.recs) do
+                                    local top = y - 1
                                     pickRow(rec, rec == picks[1], true)
+                                    areaBar(top, sec.color)
                                 end
-                                areaBar(top, y, sec.color)
                             end
                         end
                     end
