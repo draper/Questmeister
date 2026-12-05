@@ -10,9 +10,9 @@ local asNumber, db, pcallVal, public = QM.asNumber, QM.db, QM.pcallVal, QM.publi
 -- Not phase 1: walls inside towns that the graph does not know, flight paths, boats,
 -- zeppelins, the tram, the minimap, and zones without road data (straight guidance there).
 -- Updates are event driven (start and stop moving, zone changes, quest events, the map
--- opening, a click on the bar, /questmeister nav). No OnUpdate. The live arrow is the only
--- timer, a 0.2 second C_Timer ticker that runs only when navLiveArrow is on (default off,
--- Ed to decide).
+-- opening, a click on the bar, /questmeister nav). No OnUpdate. Timers are off by default
+-- until Ed rules on them: the live arrow (0.2 s, navLiveArrow) and the route pulse
+-- (0.14 s, navDotPulse, in Picker.lua).
 local G = { gen = 0 }
 NAV.G = G
 G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the graph
@@ -624,8 +624,9 @@ function G.Command(arg)
     if arg == "" or arg == "status" then
         local g = G.graph()
         local st = G.st
-        P(string.format("own navigation %s, live arrow %s, road graph: %d points, %d roads%s.",
+        P(string.format("own navigation %s, live arrow %s, route pulse %s, road graph: %d points, %d roads%s.",
             NAV.on("navOwn") and "on" or "off (picks go to Shortest Path Forever)", NAV.on("navLiveArrow") and "on" or "off",
+            NAV.on("navDotPulse") and "on" or "off",
             #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or ""))
         if st then
             local info = G.BarInfo()
@@ -666,7 +667,9 @@ function G.Command(arg)
         end
         G.arrowUpdate()
         P("live arrow " .. (arg == "arrow on" and "on (uses a 0.2 s timer while a route is guided)" or "off"))
+    elseif arg == "pulse on" or arg == "pulse off" then
+        NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | pulse on | pulse off | reload]")
     end
 end

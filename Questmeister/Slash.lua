@@ -256,7 +256,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | status | verbose | verbose off")
     end
 end
 

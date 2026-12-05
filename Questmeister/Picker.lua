@@ -48,18 +48,31 @@ PK.COLORS = {
     { 0.80, 0.55, 1.00 }, -- violet
     { 1.00, 0.49, 0.71 }, -- pink #FF7EB6
 }
--- Direction B look. Our own textures (media/), a dark ink for rings and backings.
+-- Robin's dots-only look (Ed approved Dec 5 2026). Our own textures (media/).
 PK.TEX_DOT = "Interface\\AddOns\\Questmeister\\media\\qm-dot"
+PK.TEX_RING = "Interface\\AddOns\\Questmeister\\media\\qm-ring"
 PK.TEX_DIAMOND = "Interface\\AddOns\\Questmeister\\media\\qm-diamond"
 PK.FONT = "Fonts\\ARIALN.TTF"
 PK.INK = { 0.05, 0.07, 0.10 }
-PK.RING = 3                -- dark ring: this many px wider than the dot
-PK.DOT_STEP = 13           -- picked route: px between dots
-PK.DOT_MIN, PK.DOT_BIG = 4, 9 -- picked dot size at the player and at the goal
-PK.FADE_FROM = 0.25        -- picked route alpha at the player end
-PK.PREVIEW_STEP, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA = 10, 3, 0.7
-PK.DOT_MAX = 400
+PK.RING_COL = { 11 / 255, 15 / 255, 20 / 255 } -- #0B0F14
+PK.RING_W = 2              -- 1 px dark ring: this many px wider than the fill
+PK.DOT_STEP = 14           -- target px between picked dots (screen pixels)
+PK.DOT_STEP_MIN = 10
+PK.DOT_MAX = 60            -- cap; spacing grows on long routes
+PK.DOT_MIN, PK.DOT_BIG = 4, 7 -- picked size at the player end and at the goal
+PK.FADE_FROM = 0.35        -- picked fill alpha at the player end
+PK.FADE_OVER = 0.25        -- reaches full alpha over the first quarter of the path
+PK.DOT_START = 16          -- first dot this many px along the path from the player
+PK.DOT_END = 10            -- last dot this many px before the diamond
+PK.CORNER_TIGHT = 0.75     -- spacing just before and after a path corner
+PK.DOT_MERGE = 6           -- merge dots closer than this many px
+PK.PREVIEW_STEP, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA = 20, 3, 0.5
+PK.PREVIEW_CASE = 0.40     -- faint dark casing on preview rings
+PK.PREVIEW_MAX = 80
+PK.PULSE_TICK = 0.14       -- optional pulse; uses a timer, off by default (same rules as the live arrow)
 PK.TAG_DX, PK.TAG_DY = 7, 9 -- number tag offset from the diamond
+PK.GLYPH_SIZES = { 4, 5.5, 7 }
+PK.GLYPH_ALPHA = { 0.70, 0.88, 1 }
 
 local function hex(c)
     return string.format("%02x%02x%02x", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255))
@@ -533,82 +546,477 @@ function PK.hookMap()
 end
 
 function PK.hideDrawn()
+    PK.hidePulse()
     for _, d in ipairs(PK.dots) do
         d.ring:Hide()
         d.core:Hide()
+        if d.case then
+            d.case:Hide()
+        end
     end
     for _, b in ipairs(PK.pins) do
         b:Hide()
     end
 end
 
--- One bead: a thin dark ring under a colored core, centered on canvas fractions x, y.
-function PK.bead(n, x, y, c, size, alpha)
+-- Pooled textures for one route dot, centered on canvas fractions x, y.
+local function takeDot(n)
     local f = PK.frame
     n.dot = n.dot + 1
     local d = PK.dots[n.dot]
     if not d then
         d = {
+            case = f:CreateTexture(nil, "ARTWORK", nil, 0),
             ring = f:CreateTexture(nil, "ARTWORK", nil, 1),
             core = f:CreateTexture(nil, "ARTWORK", nil, 2),
         }
-        d.ring:SetTexture(PK.TEX_DOT)
-        d.core:SetTexture(PK.TEX_DOT)
         PK.dots[n.dot] = d
+    elseif not d.case then
+        d.case = f:CreateTexture(nil, "ARTWORK", nil, 0)
     end
-    local px, py = x * n.w, -y * n.h
-    d.ring:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.85 * alpha)
-    d.ring:SetSize(size + PK.RING, size + PK.RING)
-    d.ring:ClearAllPoints()
-    d.ring:SetPoint("CENTER", f, "TOPLEFT", px, py)
+    return d, f
+end
+
+local function atPoint(tex, f, x, y, w, h)
+    tex:ClearAllPoints()
+    tex:SetPoint("CENTER", f, "TOPLEFT", x * w, -y * h)
+end
+
+-- Picked dot: slot-color fill with a 1 px dark ring (#0B0F14 at 85%).
+function PK.bead(n, x, y, c, size, alpha)
+    local d, f = takeDot(n)
+    d.case:Hide()
+    d.ring:SetTexture(PK.TEX_DOT)
+    d.ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], 0.85)
+    d.ring:SetSize(size + PK.RING_W, size + PK.RING_W)
+    atPoint(d.ring, f, x, y, n.w, n.h)
     d.ring:Show()
+    d.core:SetTexture(PK.TEX_DOT)
     d.core:SetVertexColor(c[1], c[2], c[3], alpha)
     d.core:SetSize(size, size)
-    d.core:ClearAllPoints()
-    d.core:SetPoint("CENTER", f, "TOPLEFT", px, py)
+    atPoint(d.core, f, x, y, n.w, n.h)
     d.core:Show()
 end
 
--- Direction B (Ed, Dec 5 2026, "no line, just dots"): a route is spaced dots only, no
--- stroke between them. pts are canvas fractions, from the player out. A picked route
--- fades in from the player and its dots grow toward the goal; a preview is small faint
--- dots. Returns the number of legs drawn.
-function PK.dotPath(n, pts, c, picked)
-    local w, h = n.w, n.h
-    if #pts < 2 or not (w and h and w > 0 and h > 0) then
-        return 0
-    end
-    local total = 0
-    local lens = {}
+-- Preview: a 3 px hollow ring at 50% opacity, with a faint 40% dark casing.
+function PK.hollow(n, x, y, c)
+    local d, f = takeDot(n)
+    local sz = PK.PREVIEW_DOT
+    d.core:Hide()
+    d.case:SetTexture(PK.TEX_RING)
+    d.case:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], PK.PREVIEW_CASE)
+    d.case:SetSize(sz + 2, sz + 2)
+    atPoint(d.case, f, x, y, n.w, n.h)
+    d.case:Show()
+    d.ring:SetTexture(PK.TEX_RING)
+    d.ring:SetVertexColor(c[1], c[2], c[3], PK.PREVIEW_ALPHA)
+    d.ring:SetSize(sz, sz)
+    atPoint(d.ring, f, x, y, n.w, n.h)
+    d.ring:Show()
+end
+
+-- Path length and sample helpers (screen pixels).
+local function cumLen(pts, w, h)
+    local cum = { 0 }
     for k = 2, #pts do
         local dx, dy = (pts[k].x - pts[k - 1].x) * w, (pts[k].y - pts[k - 1].y) * h
-        lens[k] = math.sqrt(dx * dx + dy * dy)
-        total = total + lens[k]
+        cum[k] = cum[k - 1] + math.sqrt(dx * dx + dy * dy)
     end
-    if total <= 0 then
-        return 0
+    return cum
+end
+
+local function atDist(pts, cum, dist)
+    if dist <= 0 then
+        return pts[1].x, pts[1].y
     end
-    local step = picked and PK.DOT_STEP or PK.PREVIEW_STEP
-    local count = math.min(PK.DOT_MAX, math.max(1, math.floor(total / step)))
-    step = total / count
-    local k, done = 2, 0
-    for i = 1, count do
-        local at = i * step
-        while k < #pts and done + lens[k] < at do
-            done = done + lens[k]
-            k = k + 1
+    for k = 2, #pts do
+        if cum[k] >= dist - 1e-9 then
+            local L = cum[k] - cum[k - 1]
+            local u = L > 0 and ((dist - cum[k - 1]) / L) or 1
+            return pts[k - 1].x + (pts[k].x - pts[k - 1].x) * u, pts[k - 1].y + (pts[k].y - pts[k - 1].y) * u
         end
-        local u = lens[k] > 0 and (at - done) / lens[k] or 1
-        local x = pts[k - 1].x + (pts[k].x - pts[k - 1].x) * u
-        local y = pts[k - 1].y + (pts[k].y - pts[k - 1].y) * u
-        local t = at / total
-        if picked then
-            PK.bead(n, x, y, c, PK.DOT_MIN + (PK.DOT_BIG - PK.DOT_MIN) * t, PK.FADE_FROM + (1 - PK.FADE_FROM) * t)
+    end
+    return pts[#pts].x, pts[#pts].y
+end
+
+-- True when the path turns by more than about 20 degrees at b.
+local function isCorner(a, b, c, w, h)
+    local x1, y1 = (b.x - a.x) * w, (b.y - a.y) * h
+    local x2, y2 = (c.x - b.x) * w, (c.y - b.y) * h
+    local l1, l2 = math.sqrt(x1 * x1 + y1 * y1), math.sqrt(x2 * x2 + y2 * y2)
+    if l1 < 1 or l2 < 1 then
+        return false
+    end
+    return (x1 * x2 + y1 * y2) / (l1 * l2) < 0.94
+end
+
+local function nearCorner(d, corners)
+    for _, c in ipairs(corners) do
+        if math.abs(d - c) < 0.8 then
+            return true
+        end
+    end
+    return false
+end
+
+-- Interior placements strictly between anchors a and b, in px along the path.
+local function fillSeg(a, b, aCorner, bCorner, spacing)
+    local L = b - a
+    if L <= 1e-6 then
+        return {}
+    end
+    local g0 = aCorner and (spacing * PK.CORNER_TIGHT) or spacing
+    local g1 = bCorner and (spacing * PK.CORNER_TIGHT) or spacing
+    if L < g0 + g1 then
+        if L >= PK.DOT_STEP_MIN * 2 and L >= 20 then
+            return { (a + b) / 2 }
+        end
+        return {}
+    end
+    local nmid = math.max(0, math.floor((L - g0 - g1) / spacing + 0.5)) + 1
+    if nmid == 1 then
+        local pos = a + g0 + (L - g0 - g1) / 2
+        if pos - a >= PK.DOT_STEP_MIN and b - pos >= PK.DOT_STEP_MIN then
+            return { pos }
+        end
+        return {}
+    end
+    local s = (L - g0 - g1) / (nmid - 1)
+    while nmid > 1 and s < PK.DOT_STEP_MIN do
+        nmid = nmid - 1
+        if nmid == 1 then
+            local pos = a + g0 + math.max(0, L - g0 - g1) / 2
+            if pos - a >= PK.DOT_STEP_MIN and b - pos >= PK.DOT_STEP_MIN then
+                return { pos }
+            end
+            return {}
+        end
+        s = (L - g0 - g1) / (nmid - 1)
+    end
+    local out = {}
+    for i = 0, nmid - 1 do
+        out[#out + 1] = a + g0 + i * s
+    end
+    return out
+end
+
+local function mergeDots(ds, corners)
+    if #ds == 0 then
+        return ds
+    end
+    local out = { ds[1] }
+    for i = 2, #ds do
+        local x = ds[i]
+        if x - out[#out] < PK.DOT_MERGE then
+            local prev = out[#out]
+            local prevC, thisC = nearCorner(prev, corners), nearCorner(x, corners)
+            if thisC and not prevC then
+                out[#out] = x
+            elseif not thisC and not prevC then
+                out[#out] = 0.5 * (prev + x)
+            end
+            -- else keep the existing corner
         else
-            PK.bead(n, x, y, c, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA)
+            out[#out + 1] = x
         end
+    end
+    return out
+end
+
+-- Sample a path (canvas fractions) into dots. Re-run on every redraw so spacing
+-- stays in screen pixels as the map is zoomed or resized.
+-- Picked: 14 px target, min 10, cap about 60 (spacing grows), a dot on every
+-- path corner with 0.75x gaps on either side, merge under 6 px, first dot 16 px
+-- ahead of the player, last 10 px before the diamond. Size 4 to 7 px, fill alpha
+-- 35% to 100% over the first quarter.
+-- Preview: 20 px, 3 px hollow, 50% opacity, no growth or fade.
+function PK.placeDots(pts, w, h, picked)
+    if #pts < 2 or not (w and h and w > 0 and h > 0) then
+        return {}
+    end
+    local cum = cumLen(pts, w, h)
+    local total = cum[#cum]
+    if total <= 0 then
+        return {}
+    end
+    local d0, d1 = PK.DOT_START, total - PK.DOT_END
+    if d1 <= d0 then
+        return {}
+    end
+    if not picked then
+        local step = PK.PREVIEW_STEP
+        local nfit = math.floor((d1 - d0) / step + 1e-6) + 1
+        if nfit > PK.PREVIEW_MAX then
+            step = (d1 - d0) / math.max(1, PK.PREVIEW_MAX - 1)
+        end
+        local out = {}
+        local d = d0
+        while d <= d1 + 1e-6 do
+            local x, y = atDist(pts, cum, d)
+            out[#out + 1] = { x = x, y = y, size = PK.PREVIEW_DOT, alpha = PK.PREVIEW_ALPHA, along = d }
+            d = d + step
+        end
+        return out, { step = step, d0 = d0, d1 = d1, total = total }
+    end
+    local function cornersOf()
+        local corners = {}
+        for k = 2, #pts - 1 do
+            if isCorner(pts[k - 1], pts[k], pts[k + 1], w, h) then
+                local a = cum[k]
+                if d0 + 4 < a and a < d1 - 4 then
+                    corners[#corners + 1] = a
+                end
+            end
+        end
+        return corners
+    end
+    local function place(spacing)
+        local corners = cornersOf()
+        local anchors, flags = { d0 }, { false }
+        for _, c in ipairs(corners) do
+            anchors[#anchors + 1] = c
+            flags[#flags + 1] = true
+        end
+        anchors[#anchors + 1] = d1
+        flags[#flags + 1] = false
+        local ds = { d0 }
+        for i = 1, #anchors - 1 do
+            local mid = fillSeg(anchors[i], anchors[i + 1], flags[i], flags[i + 1], spacing)
+            for _, v in ipairs(mid) do
+                ds[#ds + 1] = v
+            end
+            ds[#ds + 1] = anchors[i + 1]
+        end
+        ds = mergeDots(ds, corners)
+        local kept = {}
+        for _, d in ipairs(ds) do
+            if d >= d0 - 0.1 and d <= d1 + 0.1 then
+                kept[#kept + 1] = d
+            end
+        end
+        return kept, corners, spacing
+    end
+    local spacing = PK.DOT_STEP
+    local ds, corners = place(spacing)
+    while #ds > PK.DOT_MAX and spacing < 400 do
+        spacing = spacing + 0.25
+        ds, corners = place(spacing)
+    end
+    local usable = d1 - d0
+    local out = {}
+    for _, dist in ipairs(ds) do
+        local t = usable > 0 and ((dist - d0) / usable) or 0
+        local x, y = atDist(pts, cum, dist)
+        out[#out + 1] = {
+            x = x, y = y,
+            size = PK.DOT_MIN + (PK.DOT_BIG - PK.DOT_MIN) * t,
+            alpha = PK.FADE_FROM + (1 - PK.FADE_FROM) * math.min(1, t / PK.FADE_OVER),
+            along = dist,
+            corner = nearCorner(dist, corners),
+        }
+    end
+    return out, { step = spacing, d0 = d0, d1 = d1, total = total, corners = corners }
+end
+
+-- Dots only, no stroke. pts are canvas fractions, from the player out. Returns
+-- the number of path legs. On a pick, unpicked routes are hidden (no fade timer).
+function PK.dotPath(n, pts, c, picked)
+    local placed = PK.placeDots(pts, n.w, n.h, picked)
+    for _, p in ipairs(placed) do
+        if picked then
+            PK.bead(n, p.x, p.y, c, p.size, p.alpha)
+            p.slot = n.dot
+        else
+            PK.hollow(n, p.x, p.y, c)
+        end
+    end
+    if picked then
+        PK.pulseDots, PK.pulseColor, PK.pulseWH = placed, c, { n.w, n.h }
     end
     return #pts - 1
+end
+
+-- Three-dot glyph (small, medium, large, in the route color) to the left of a
+-- route number, for the active bar and the chooser rows.
+function PK.makeGlyph(parent)
+    local g = CreateFrame("Frame", nil, parent)
+    g:SetSize(22, 9)
+    local x = 1
+    g.bits = {}
+    for i = 1, 3 do
+        local sz = PK.GLYPH_SIZES[i]
+        local ring = g:CreateTexture(nil, "ARTWORK", nil, 1)
+        ring:SetTexture(PK.TEX_DOT)
+        ring:SetSize(sz + 2, sz + 2)
+        ring:SetPoint("LEFT", g, "LEFT", x - 1, 0)
+        ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], 0.85)
+        local core = g:CreateTexture(nil, "ARTWORK", nil, 2)
+        core:SetTexture(PK.TEX_DOT)
+        core:SetSize(sz, sz)
+        core:SetPoint("CENTER", ring, "CENTER")
+        g.bits[i] = { ring = ring, core = core, a = PK.GLYPH_ALPHA[i] }
+        x = x + sz + 2
+    end
+    g.SetColor = function(self, c)
+        for _, b in ipairs(self.bits) do
+            b.core:SetVertexColor(c[1], c[2], c[3], b.a)
+        end
+    end
+    return g
+end
+
+-- Optional pulse: one brighter, slightly larger dot that steps along the picked
+-- route every 0.14 s. Uses a repeating timer, so it is off by default, same
+-- rules as the live arrow (Ed has not ruled on timers yet).
+function PK.hidePulse()
+    local p = PK.pulse
+    if not p then
+        return
+    end
+    p.glow:Hide()
+    p.halo:Hide()
+    p.ring:Hide()
+    p.core:Hide()
+    p.lit:Hide()
+    if PK.pulseHide then
+        local d = PK.dots[PK.pulseHide]
+        if d then
+            if d.ring then
+                d.ring:Show()
+            end
+            if d.core then
+                d.core:Show()
+            end
+        end
+        PK.pulseHide = nil
+    end
+end
+
+function PK.stopPulse()
+    if PK.pulseTicker then
+        PK.pulseTicker:Cancel()
+        PK.pulseTicker = nil
+    end
+    PK.hidePulse()
+end
+
+local function ensurePulse()
+    if PK.pulse then
+        return PK.pulse
+    end
+    local f = PK.frame
+    if not f then
+        return nil
+    end
+    local p = {}
+    p.glow = f:CreateTexture(nil, "ARTWORK", nil, 3)
+    p.glow:SetTexture(PK.TEX_DOT)
+    p.halo = f:CreateTexture(nil, "ARTWORK", nil, 4)
+    p.halo:SetTexture(PK.TEX_RING)
+    p.ring = f:CreateTexture(nil, "ARTWORK", nil, 5)
+    p.ring:SetTexture(PK.TEX_DOT)
+    p.core = f:CreateTexture(nil, "ARTWORK", nil, 6)
+    p.core:SetTexture(PK.TEX_DOT)
+    p.lit = f:CreateTexture(nil, "ARTWORK", nil, 7)
+    p.lit:SetTexture(PK.TEX_DOT)
+    PK.pulse = p
+    return p
+end
+
+function PK.showPulse()
+    if not (NAV.on("navDotPulse") and PK.pulseDots and #PK.pulseDots > 0 and PK.frame) then
+        PK.hidePulse()
+        return
+    end
+    local list = PK.pulseDots
+    local at = PK.pulseAt or 1
+    if at < 1 or at > #list then
+        at = 1
+        PK.pulseAt = 1
+    end
+    PK.hidePulse()
+    local q = list[at]
+    local d = q.slot and PK.dots[q.slot]
+    if d then
+        d.ring:Hide()
+        d.core:Hide()
+        if d.case then
+            d.case:Hide()
+        end
+        PK.pulseHide = q.slot
+    end
+    local p = ensurePulse()
+    if not p then
+        return
+    end
+    local f, c = PK.frame, PK.pulseColor or PK.COLORS[1]
+    local w, h = PK.pulseWH[1], PK.pulseWH[2]
+    local diam = q.size * 1.45
+    p.glow:SetVertexColor(c[1], c[2], c[3], 0.18)
+    p.glow:SetSize(diam + 16, diam + 16)
+    atPoint(p.glow, f, q.x, q.y, w, h)
+    p.glow:Show()
+    p.halo:SetVertexColor(c[1], c[2], c[3], 0.75)
+    p.halo:SetSize(diam + 8, diam + 8)
+    atPoint(p.halo, f, q.x, q.y, w, h)
+    p.halo:Show()
+    p.ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], 0.9)
+    p.ring:SetSize(diam + 2.4, diam + 2.4)
+    atPoint(p.ring, f, q.x, q.y, w, h)
+    p.ring:Show()
+    p.core:SetVertexColor(c[1], c[2], c[3], 1)
+    p.core:SetSize(diam, diam)
+    atPoint(p.core, f, q.x, q.y, w, h)
+    p.core:Show()
+    local lit = math.max(1.2, diam * 0.38)
+    p.lit:SetVertexColor(1, 1, 1, 0.8)
+    p.lit:SetSize(lit, lit)
+    atPoint(p.lit, f, q.x, q.y, w, h)
+    p.lit:Show()
+end
+
+function PK.stepPulse()
+    if not (NAV.on("navDotPulse") and PK.chosen and PK.pulseDots and #PK.pulseDots > 0) then
+        PK.stopPulse()
+        return
+    end
+    local W = PK.map and PK.map()
+    if not (W and W.IsShown and W:IsShown()) then
+        return
+    end
+    PK.pulseAt = (PK.pulseAt or 0) + 1
+    if PK.pulseAt > #PK.pulseDots then
+        PK.pulseAt = 1
+    end
+    PK.showPulse()
+end
+
+function PK.armPulse()
+    if not (NAV.on("navDotPulse") and PK.chosen and C_Timer and C_Timer.NewTicker) then
+        return
+    end
+    if not PK.pulseTicker then
+        PK.pulseTicker = C_Timer.NewTicker(PK.PULSE_TICK, function()
+            PK.stepPulse()
+        end)
+    end
+    if not PK.pulseAt then
+        PK.pulseAt = 1
+    end
+    PK.showPulse()
+end
+
+function PK.setPulse(on)
+    db().settings.navDotPulse = on and true or false
+    if on then
+        if PK.chosen then
+            PK.armPulse()
+        end
+        NAV.P("route pulse on (uses a 0.14 s timer while a route is picked)")
+    else
+        PK.stopPulse()
+        NAV.P("route pulse off")
+    end
 end
 
 -- Direction B pin: a tiny diamond on the exact spot and the number in a tag offset up and
@@ -766,6 +1174,10 @@ function PK.Draw()
     PK.retries = 0
     PK.retryLogged = nil
     PK.hideDrawn()
+    if not PK.chosen then
+        PK.stopPulse()
+        PK.pulseDots, PK.pulseAt = nil, nil
+    end
     PK.calibrateStitch()
     local here = NAV.playerPos()
     local n = { dot = 0, w = lw, h = lh }
@@ -798,6 +1210,9 @@ function PK.Draw()
             if #pts >= 2 then
                 PK.dotPath(n, pts, c, picked)
                 drawn = drawn + #cand.stops
+                if picked then
+                    PK.armPulse()
+                end
             end
             local dx, dy = PK.toShown(cand.stops[1])
             if dx then
@@ -907,9 +1322,11 @@ function PK.stripRow(s, i)
     local hl = r:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints(r)
     hl:SetColorTexture(1, 1, 1, 0.12)
+    r.glyph = PK.makeGlyph(r)
+    r.glyph:SetPoint("LEFT", r, "LEFT", 0, 0)
     r.badge = r:CreateTexture(nil, "ARTWORK")
     r.badge:SetSize(14, 14)
-    r.badge:SetPoint("LEFT", r, "LEFT", 0, 0)
+    r.badge:SetPoint("LEFT", r.glyph, "RIGHT", 4, 0)
     r.num = T.fs(r, "GameFontNormalSmall", 10, 0, 0, 0)
     r.num:SetPoint("CENTER", r.badge, "CENTER", 0, 0)
     r.num:SetJustifyH("CENTER")
@@ -1024,6 +1441,9 @@ function PK.paintStrip()
             r.candNum = i
             local c = PK.COLORS[i] or PK.COLORS[1]
             r.badge:SetColorTexture(c[1], c[2], c[3], 1)
+            if r.glyph then
+                r.glyph:SetColor(c)
+            end
             r.num:SetText(tostring(i))
             local yd = PK.legYards(here, cand.stops)
             local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
@@ -1250,6 +1670,8 @@ function PK.Clear()
     if NAV.Bar then
         NAV.Bar.Hide()
     end
+    PK.stopPulse()
+    PK.pulseDots, PK.pulseAt = nil, nil
     if PK.frame then
         PK.hideDrawn()
     end
@@ -1327,11 +1749,16 @@ function PK.BuildOptions(panel, x, y)
             NAV.G.Command(on and "arrow on" or "arrow off")
         end
     end)
+    y = y - 28
+    local pulse = check("navDotPulse", "Route pulse (uses a timer while a route is picked; off by default)", y, function(on)
+        PK.setPulse(on)
+    end)
     return function()
         c:SetChecked(NAV.on("pickerMode"))
         box:SetText(tostring(PK.maxRoutes()))
         own:SetChecked(NAV.on("navOwn"))
         arrow:SetChecked(NAV.on("navLiveArrow"))
+        pulse:SetChecked(NAV.on("navDotPulse"))
     end
 end
 

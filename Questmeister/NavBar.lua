@@ -3,7 +3,7 @@ local _, QM = ...
 local NAV = QM.NAV
 
 -- A flat hairline bar docked top-center, about 32 px down: clear of the middle of the world
--- view and of the action bars. Badge with the route number, the target, distance and compass,
+-- view and of the action bars. A three-dot glyph to the left of the route number, the target, distance and compass,
 -- where the spot came from, and a dotted progress track along the bottom edge. Its X only
 -- hides the bar; the route keeps going (Clear on the route strip, or a new pick, ends it).
 -- No OnUpdate: the bar changes only when someone calls NAV.Bar.Update.
@@ -38,10 +38,12 @@ function B.ensure()
     f.hair:SetPoint("TOPRIGHT")
     f.hair:SetHeight(1)
     f.hair:SetColorTexture(0.17, 0.21, 0.27, 1)
+    f.glyph = NAV.PK.makeGlyph(f)
+    f.glyph:SetPoint("LEFT", f, "LEFT", 8, 0)
     f.badgeEdge = f:CreateTexture(nil, "ARTWORK", nil, 1)
     f.badgeEdge:SetTexture("Interface\\AddOns\\Questmeister\\media\\qm-diamond")
     f.badgeEdge:SetSize(22, 22)
-    f.badgeEdge:SetPoint("LEFT", f, "LEFT", 6, 0)
+    f.badgeEdge:SetPoint("LEFT", f.glyph, "RIGHT", 6, 0)
     f.badgeEdge:SetVertexColor(0.05, 0.07, 0.10, 1)
     f.badge = f:CreateTexture(nil, "ARTWORK", nil, 2)
     f.badge:SetTexture("Interface\\AddOns\\Questmeister\\media\\qm-diamond")
@@ -126,6 +128,9 @@ function B.Update(info, fresh)
     local f = B.ensure()
     local c = info.color or { 1, 1, 1 }
     f.badge:SetVertexColor(c[1], c[2], c[3], 1)
+    if f.glyph then
+        f.glyph:SetColor(c)
+    end
     f.num:SetText(tostring(info.num or ""))
     f.title:SetText(tostring(info.title or ""))
     f.dist:SetText(tostring(info.dist or ""))
