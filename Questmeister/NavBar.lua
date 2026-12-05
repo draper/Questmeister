@@ -1,4 +1,4 @@
--- Questmeister NavBar.lua (0.2.5.7, Dec 5 2026): the active route bar, neon chrome.
+-- Questmeister NavBar.lua (0.2.5.8, Dec 5 2026): the optional route bar, neon chrome.
 local _, QM = ...
 local NAV = QM.NAV
 
@@ -141,47 +141,6 @@ function B.ensure()
         f.title:SetWordWrap(false)
     end
     f.title:SetTextColor(1, 1, 1)
-    local tog = CreateFrame("Button", "QuestmeisterListToggle", f)
-    tog:SetSize(B.TOGGLE_W, B.TOGGLE_W)
-    tog:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
-    tog.bg = tog:CreateTexture(nil, "BACKGROUND")
-    tog.bg:SetAllPoints(tog)
-    tog.bg:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
-    tog.edge = tog:CreateTexture(nil, "BORDER")
-    tog.edge:SetAllPoints(tog)
-    tog.edge:SetColorTexture(0.529, 0.800, 1.0, 1)
-    tog.inner = tog:CreateTexture(nil, "ARTWORK")
-    tog.inner:SetPoint("TOPLEFT", tog, "TOPLEFT", 1, -1)
-    tog.inner:SetPoint("BOTTOMRIGHT", tog, "BOTTOMRIGHT", -1, 1)
-    tog.inner:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
-    tog.t = font(tog:CreateFontString(nil, "OVERLAY"), 11)
-    tog.t:SetPoint("CENTER", tog, "CENTER", 0, 0)
-    tog.t:SetText("Q")
-    tog.t:SetTextColor(0.84, 0.90, 0.96)
-    tog:SetScript("OnClick", function()
-        if Questmeister and Questmeister.ToggleMain then
-            Questmeister.ToggleMain()
-        elseif NAV.TL and NAV.TL.toggle then
-            NAV.TL.toggle()
-        end
-        B.syncToggle()
-    end)
-    tog:SetScript("OnEnter", function(self)
-        if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
-            GameTooltip:SetText(open and "Hide the quest list" or "Show the quest list", 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end
-    end)
-    tog:SetScript("OnLeave", function()
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-    f.toggle = tog
-    f.tag:ClearAllPoints()
-    f.tag:SetPoint("RIGHT", tog, "LEFT", -6, 0)
     B.frame = f
     B.layout(B.W)
     if f.edge then
@@ -225,8 +184,52 @@ end
 
 -- info: { num, color, title, dist (text), tag, progress (0..1), tip }.
 -- A new route (fresh = true) brings back a bar the player closed.
+-- The thin bar is off by default. Lodestar already shows the next step, so
+-- the bar stays fully hidden (the whole frame, not just its text) whenever
+-- Lodestar is on, even if routeBar is later turned on.
+function B.wanted()
+    if not (NAV.on and NAV.on("routeBar")) then
+        return false
+    end
+    if NAV.on and NAV.on("lodestar") then
+        return false
+    end
+    return true
+end
+
+function B.dismiss()
+    B.tip = nil
+    B.last = nil
+    if B.frame then
+        B.frame:Hide()
+    end
+    local arrow = NAV.G and NAV.G.arrow
+    if arrow then
+        arrow:Hide()
+    end
+end
+
 function B.Update(info, fresh)
     if type(info) ~= "table" then
+        return
+    end
+    if not B.wanted() then
+        -- Keep the step text in memory for the popup and Lodestar, but never
+        -- create or show the thin bar frame.
+        B.last = info
+        if info.tip then
+            B.tip = info.tip
+        end
+        if B.frame then
+            B.frame:Hide()
+        end
+        local arrow = NAV.G and NAV.G.arrow
+        if arrow then
+            arrow:Hide()
+        end
+        if NAV.TL and NAV.TL.applyFoot then
+            NAV.TL.applyFoot()
+        end
         return
     end
     if fresh then
@@ -332,6 +335,10 @@ function B.anchor()
     if not f then
         return
     end
+    if not B.wanted() then
+        f:Hide()
+        return
+    end
     local mode = B.mode()
     local panel = (mode == "panel") and B.panel() or nil
     local cluster = rawget(_G, "MinimapCluster") or rawget(_G, "Minimap")
@@ -409,23 +416,20 @@ function B.setMode(mode)
 end
 
 function B.syncToggle()
-    local f = B.frame
-    if not (f and f.toggle and f.toggle.t) then
-        return
-    end
-    local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
-    f.toggle.t:SetText("Q")
-    local a = open and 1 or 0.7
-    if f.toggle.edge and f.toggle.edge.SetVertexColor then
-        f.toggle.edge:SetVertexColor(0.529, 0.800, 1.0, a)
-    end
-    if f.toggle.t.SetTextColor then
-        f.toggle.t:SetTextColor(open and 1 or 0.84, open and 1 or 0.90, open and 1 or 0.96)
+    if NAV.LS and NAV.LS.syncToggle then
+        NAV.LS.syncToggle()
     end
 end
 
--- Clear the route text but keep the bar up so the list toggle stays on screen.
+-- Only used when the optional bar is on and Lodestar is off.
 function B.idle()
+    if not B.wanted() then
+        B.dismiss()
+        if NAV.TL and NAV.TL.applyFoot then
+            NAV.TL.applyFoot()
+        end
+        return B.frame
+    end
     local f = B.ensure()
     B.tip = nil
     B.last = nil
@@ -433,13 +437,12 @@ function B.idle()
     f.title:SetText("No route")
     f.dist:SetText("")
     f.tag:SetText("")
-    if f.num.SetTextColor then
+    if f.title.SetTextColor then
         f.title:SetTextColor(0.62, 0.70, 0.76)
     end
     for _, d in ipairs(B.dots) do
         d:SetColorTexture(B.OFF[1], B.OFF[2], B.OFF[3], 1)
     end
-    B.syncToggle()
     B.anchor()
     f:Show()
     if NAV.TL and NAV.TL.applyFoot then
@@ -449,5 +452,8 @@ function B.idle()
 end
 
 function B.Hide()
-    B.idle()
+    B.dismiss()
+    if NAV.TL and NAV.TL.applyFoot then
+        NAV.TL.applyFoot()
+    end
 end

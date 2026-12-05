@@ -406,6 +406,9 @@ ok(neo and neo.headerH == LS.TOP_H, "header band covers the active-quest top row
 ok(neo and neo.fadeH == 16, "header fade is 16 px below the top row")
 ok(LS.BOTTOM_PAD == 6, "wrap adds 6 px below the last row so type clears the rim")
 ok(f:GetHeight() == LS.TOP_H + LS.ROW_H * 2 + LS.BOTTOM_PAD, "three-row wrap height includes the bottom pad")
+ok(LS.TOP_H == 56, "active-quest top row height is unchanged")
+ok(f.toggle and f.toggle:GetWidth() == 22 and f.toggle:GetHeight() == 22, "22 px list toggle lives on Lodestar")
+ok(f.toggle._name == "QuestmeisterListToggle", "toggle frame is QuestmeisterListToggle")
 ok(f:GetAlpha() == 1, "wrap does not SetAlpha the frame")
 ok(neo.headerFill and neo.headerFill._shown == true, "header band is shown on the wrap")
 

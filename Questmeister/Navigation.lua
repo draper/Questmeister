@@ -1184,10 +1184,12 @@ function NAV.UpdateReadout()
     local stops = NAV.trip.stops or {}
     local hasNoLoc = next(NAV.noLoc) ~= nil
     local barUp = NAV.Bar and NAV.Bar.frame and NAV.Bar.frame.IsShown and NAV.Bar.frame:IsShown()
-    -- The neon route bar now carries the next step. Keep this older trip board hidden
-    -- unless the player asked for it with /questmeister trip show (NAV.readoutForced).
+    local starOn = NAV.on and NAV.on("lodestar")
+    local guiding = NAV.G and NAV.G.st
+    -- Lodestar (or the optional route bar) already shows the next step. Keep
+    -- this older trip board hidden unless /questmeister trip show was used.
     if (not NAV.on("navReadout") or NAV.readoutHidden or (#stops == 0 and not hasNoLoc)
-            or (barUp and not NAV.readoutForced)) then
+            or ((barUp or starOn or guiding) and not NAV.readoutForced)) then
         if NAV.readout then
             NAV.readout:Hide()
         end

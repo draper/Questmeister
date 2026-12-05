@@ -983,21 +983,27 @@ function G.arrowUpdate()
         end
         return
     end
+    -- Lodestar already has live arrows. The optional route bar is the only
+    -- other place this arrow may sit; do not create or show the bar for it,
+    -- and never park it at the top of the screen.
+    local bar = NAV.Bar and NAV.Bar.frame
+    if not (bar and bar.IsShown and bar:IsShown()) then
+        if G.arrow then
+            G.arrow:Hide()
+        end
+        return
+    end
     local f = G.arrow
     if not f then
         f = CreateFrame("Frame", "QuestmeisterNavArrow", UIParent)
         f:SetSize(44, 44)
-        local bar = NAV.Bar and NAV.Bar.ensure and NAV.Bar.ensure()
-        if bar then
-            f:SetPoint("TOP", bar, "BOTTOM", 0, -4)
-        else
-            f:SetPoint("TOP", UIParent, "TOP", 0, -64)
-        end
         f.tex = f:CreateTexture(nil, "ARTWORK")
         f.tex:SetAllPoints(f)
         f.tex:SetTexture("Interface\\Minimap\\MinimapArrow")
         G.arrow = f
     end
+    f:ClearAllPoints()
+    f:SetPoint("TOP", bar, "BOTTOM", 0, -4)
     local here = NAV.playerPos()
     local target = G.st.path[G.st.pi]
     local _, ang = here and target and G.compass(here, target)

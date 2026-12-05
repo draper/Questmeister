@@ -1,4 +1,4 @@
--- Questmeister Lodestar.lua (0.2.5.7): the minimized Pick Up / Questing / Turn In
+-- Questmeister Lodestar.lua (0.2.5.8): the minimized Pick Up / Questing / Turn In
 -- flow, as a stack under the minimap. One row per tracked quest, each with a
 -- lane-coloured glyph, a live arrow and yards. A click opens Three Lanes beside
 -- this panel and starts the route through the existing Lanes select; this file
@@ -23,6 +23,8 @@ LS.W = 256
 LS.TOP_H = 56
 LS.ROW_H = 26
 LS.BOTTOM_PAD = 6     -- extra wrap height so the last row sits clear of the rim
+LS.TOGGLE_W = 22      -- list toggle, sits just left of the wrap
+LS.TOGGLE_GAP = 4
 LS.GAP = 18           -- pixels under the minimap cluster
 LS.LANES_GAP = -12    -- Three Lanes TOPRIGHT to this panel's TOPLEFT
 LS.TICK = 0.1
@@ -827,6 +829,7 @@ function LS.ensure()
                 end
             end
         end
+        LS.ensureToggle(LS.frame)
         return LS.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLodestar", UIParent)
@@ -872,6 +875,7 @@ function LS.ensure()
         end
         LS.queueRebuild()
     end)
+    LS.ensureToggle(f)
     return f
 end
 
@@ -934,6 +938,7 @@ function LS.paint(entries)
     f:SetHeight(h)
     f:SetWidth(LS.W)
     LS.applyHeaderBand(f)
+    LS.ensureToggle(f)
     LS.syncWrapState()
     LS.aimAll()
     return f
@@ -1001,6 +1006,82 @@ function LS.applyHeaderBand(f)
     f = f or LS.frame
     if f and QM.ApplyNeonHeaderBand then
         QM.ApplyNeonHeaderBand(f, LS.TOP_H)
+    end
+end
+
+-- 22 px neon "Q" button just left of the wrap. Does not change row layout.
+function LS.ensureToggle(f)
+    f = f or LS.frame
+    if not f then
+        return nil
+    end
+    if f.toggle then
+        LS.syncToggle()
+        return f.toggle
+    end
+    local tog = CreateFrame("Button", "QuestmeisterListToggle", f)
+    tog:SetSize(LS.TOGGLE_W, LS.TOGGLE_W)
+    tog:SetPoint("TOPRIGHT", f, "TOPLEFT", -LS.TOGGLE_GAP, 0)
+    tog.bg = tog:CreateTexture(nil, "BACKGROUND")
+    tog.bg:SetAllPoints(tog)
+    tog.bg:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
+    tog.edge = tog:CreateTexture(nil, "BORDER")
+    tog.edge:SetAllPoints(tog)
+    tog.edge:SetColorTexture(0.529, 0.800, 1.0, 1)
+    tog.inner = tog:CreateTexture(nil, "ARTWORK")
+    tog.inner:SetPoint("TOPLEFT", tog, "TOPLEFT", 1, -1)
+    tog.inner:SetPoint("BOTTOMRIGHT", tog, "BOTTOMRIGHT", -1, 1)
+    tog.inner:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
+    tog.t = tog:CreateFontString(nil, "OVERLAY")
+    -- Set the button font before any text so a missing font never errors.
+    if tog.t.SetFont then
+        pcall(tog.t.SetFont, tog.t, LS.FRIZ, 11, "")
+    end
+    if not (tog.t.GetFont and tog.t:GetFont()) and tog.t.SetFontObject then
+        pcall(tog.t.SetFontObject, tog.t, rawget(_G, "GameFontHighlightSmall"))
+    end
+    tog.t:SetPoint("CENTER", tog, "CENTER", 0, 0)
+    tog.t:SetText("Q")
+    tog.t:SetTextColor(0.84, 0.90, 0.96)
+    tog:SetScript("OnClick", function()
+        if Questmeister and Questmeister.ToggleMain then
+            Questmeister.ToggleMain()
+        elseif NAV.TL and NAV.TL.toggle then
+            NAV.TL.toggle()
+        end
+        LS.syncToggle()
+    end)
+    tog:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
+            GameTooltip:SetText(open and "Hide the quest list" or "Show the quest list", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    tog:SetScript("OnLeave", function()
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
+    f.toggle = tog
+    LS.toggle = tog
+    LS.syncToggle()
+    return tog
+end
+
+function LS.syncToggle()
+    local tog = LS.toggle or (LS.frame and LS.frame.toggle)
+    if not (tog and tog.t) then
+        return
+    end
+    local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
+    local a = open and 1 or 0.7
+    if tog.edge and tog.edge.SetVertexColor then
+        tog.edge:SetVertexColor(0.529, 0.800, 1.0, a)
+    end
+    if tog.t.SetTextColor then
+        tog.t:SetTextColor(open and 1 or 0.84, open and 1 or 0.90, open and 1 or 0.96)
     end
 end
 

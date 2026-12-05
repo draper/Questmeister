@@ -92,6 +92,7 @@ local NAV = {
         lodestar = true,            -- 0.2.5: minimized three-lane flow under the minimap
         lodestarRows = 3,           -- 0.2.5: tracked rows shown (1 to 4)
         mainShown = false,          -- 0.2.5.7: main list starts hidden; written on toggle, not restored at login
+        routeBar = false,            -- 0.2.5.8: thin route bar off; Lodestar already shows the next step
     },
 }
 

@@ -270,6 +270,22 @@ SlashCmdList.QUESTMEISTER = function(msg)
         pcall(NAV.SetupMinimap)
         NAV.ApplyMinimapHide()
         print(P .. "minimap button " .. (hide and "hidden" or "shown"))
+    elseif msg == "routebar" or msg == "routebar on" or msg == "routebar off" then
+        local on
+        if msg == "routebar" then
+            on = not NAV.on("routeBar")
+        else
+            on = (msg == "routebar on")
+        end
+        store.settings.routeBar = on
+        if NAV.Bar then
+            if on and NAV.Bar.idle then
+                NAV.Bar.idle()
+            elseif NAV.Bar.dismiss then
+                NAV.Bar.dismiss()
+            end
+        end
+        print(P .. "route bar " .. (on and "on (hidden while Lodestar is on)" or "off"))
     elseif msg == "lodestar" or msg == "lodestar on" or msg == "lodestar off" then
         local on
         if msg == "lodestar" then
@@ -281,13 +297,22 @@ SlashCmdList.QUESTMEISTER = function(msg)
         if NAV.LS and NAV.LS.sync then
             NAV.LS.sync()
         end
+        if NAV.Bar then
+            if NAV.Bar.last and NAV.Bar.Update then
+                NAV.Bar.Update(NAV.Bar.last)
+            elseif on and NAV.Bar.frame then
+                NAV.Bar.frame:Hide()
+            elseif (not on) and NAV.Bar.idle then
+                NAV.Bar.idle()
+            end
+        end
         print(P .. "Lodestar panel " .. (on and "on (under the minimap)" or "off"))
     elseif msg == "version" or msg == "status" then
         local m = store.migratedFromGrokbotConnect
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
     end
 end
 
@@ -309,13 +334,14 @@ boot:SetScript("OnEvent", function(_, event, name)
         db()
         registerOptionsPanel()
         -- Always start with the main list hidden. mainShown is stored on toggle
-        -- but is not restored at login, so the route bar stays the always-on control.
+        -- but is not restored at login. Lodestar is the always-on control; the
+        -- thin route bar stays hidden unless routeBar is on and Lodestar is off.
         local function bootUI()
             if NAV.TL and NAV.TL.toggle then
                 NAV.TL.toggle(false)
             end
-            if NAV.Bar and NAV.Bar.idle then
-                NAV.Bar.idle()
+            if NAV.Bar and NAV.Bar.dismiss then
+                NAV.Bar.dismiss()
             end
             if NAV.LS and NAV.LS.sync then
                 NAV.LS.sync()
