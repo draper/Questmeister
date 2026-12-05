@@ -321,8 +321,81 @@ SlashCmdList.QUESTMEISTERTGL = function()
     Questmeister.ToggleMain()
 end
 
+-- One chat notice per session if Questie or QuestieDB is off. Not written to
+-- saved vars. Chat only: never put text at the top of the screen.
+local questieNoticeShown = false
+local QUESTIE_OFF_MSG = "Questie is off on this character, so quest suggestions are unavailable. Turn on Questie and QuestieDB at the character select AddOns list. Holiday and event quests such as the Darkmoon Faire are left out of the pick-up list by design."
+
+local function addonIsLoaded(name)
+    local meta = C_AddOns
+    if type(meta) == "table" and type(meta.IsAddOnLoaded) == "function" then
+        local ok, loaded = pcall(meta.IsAddOnLoaded, name)
+        if ok then
+            return loaded and true or false
+        end
+    end
+    if type(IsAddOnLoaded) == "function" then
+        local ok, loaded = pcall(IsAddOnLoaded, name)
+        if ok then
+            return loaded and true or false
+        end
+    end
+    return nil
+end
+
+function Questmeister.TellIfQuestieMissing()
+    if questieNoticeShown then
+        return false
+    end
+    local st
+    if QuestieFeedAdapter and type(QuestieFeedAdapter.Status) == "function" then
+        st = QuestieFeedAdapter.Status()
+    end
+    if st == "ok" or st == "loading" or st == "outdated" then
+        return false
+    end
+    local q = addonIsLoaded("Questie")
+    local qdb = addonIsLoaded("QuestieDB")
+    if q == true and qdb == true then
+        return false
+    end
+    local absent = (st == "missing") or (q == false) or (qdb == false)
+    if not absent then
+        return false
+    end
+    questieNoticeShown = true
+    print(P .. QUESTIE_OFF_MSG)
+    return true
+end
+
+function Questmeister.ResetQuestieNotice()
+    questieNoticeShown = false
+end
+
+Questmeister.QUESTIE_OFF_MSG = QUESTIE_OFF_MSG
+
 local boot = CreateFrame("Frame")
 boot:RegisterEvent("ADDON_LOADED")
+boot:RegisterEvent("PLAYER_LOGIN")
+local addonReady = false
+local loginReady = false
+local noticeQueued = false
+
+local function queueQuestieNotice()
+    if noticeQueued or not addonReady or not loginReady then
+        return
+    end
+    noticeQueued = true
+    local function go()
+        Questmeister.TellIfQuestieMissing()
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.8, go)
+    else
+        go()
+    end
+end
+
 boot:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" and name == ADDON_NAME then
         local ok, migrated, copied = pcall(migrateFromGrokbotConnect)
@@ -352,6 +425,11 @@ boot:SetScript("OnEvent", function(_, event, name)
         else
             bootUI()
         end
+        addonReady = true
+        queueQuestieNotice()
+    elseif event == "PLAYER_LOGIN" then
+        loginReady = true
+        queueQuestieNotice()
     end
 end)
 

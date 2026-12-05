@@ -174,6 +174,10 @@ Lodestar V1: the minimized Pick Up / Questing / Turn In flow, as a stack under t
 - **Coexistence with the docked route bar.** The NavBar is not removed. Default `navBarAt` stays `panel` (hangs under Three Lanes when that pane is open). When Lodestar is shown and the bar would otherwise hang under the minimap cluster, it hangs under Lodestar instead so the two do not overlap. `navBarAt = top` is unchanged. Settings: `lodestar` (on by default), `lodestarRows` (1 to 4, default 3). `/questmeister lodestar [on|off]`.
 - **Not in this pass.** Pinned slots, flight and cross-zone wings, elite-variant chrome, a 0.12 s fade (alpha on the whole neon frame is not used), the hover menu, and shift-click skip. A full client restart is required for the new `Lodestar.lua` toc entry and the new glyph media files.
 
+## Work in 0.2.5.9 (Dec 5 2026)
+
+At login, after a short C_Timer delay so other addons can finish loading, Questmeister checks `QuestieFeedAdapter.Status()` and `C_AddOns.IsAddOnLoaded` for Questie and QuestieDB. If either is off, it prints one plain chat notice for the session (not saved) and never puts text at the top of the screen. Holiday and event quests stay out of the pick-up list by design.
+
 ## Interfaces
 
 Neither addon needs the other.
