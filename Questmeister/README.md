@@ -151,6 +151,16 @@ A live run (after an install Ed has not asked for) will capture 2D map position 
 
 Run the stub tests with `lua5.1 tools/test_road_stamp.lua .` from the repo root (or pass the repo path). That file labels its capture as a stub run, not live data.
 
+
+## Work in 0.2.4 (Dec 5 2026)
+
+Neon chrome on the route bar, the next-step popup, Three Lanes, and the quest text reader. Local work only; not installed on a live client yet. Syntax check and stub tests on the box only. Preview PNGs are approximations drawn from the same slice math, not live screenshots.
+
+- **Shared helper** `ApplyNeonChrome(frame, opts)` in `Chrome.lua`. Rim and glow art match Traymeister (`Questmeister/media/neon-rim.tga`, `neon-glow.tga`, generated from the same recipe). The glow 9-slice and idle outset match Traymeister.lua: slices 32 (1x units), idle outset **24**, glow alpha capped at **0.8**. Hover adds +2 (26) and a slightly brighter vertex. Selected adds +4 (28), a 1 px `#87CCFF` inner ring, and a 3 px left accent. Disabled hides the glow and sets rim alpha to 0.40. Frames shorter than 40 px (the collapsed route bar) scale outsets by `outset * height / 40`, rounded. State is a vertex / outset / show swap only. No OnUpdate.
+- **Fills.** Route bar (the docked bar): light 73% (`rgba(16,22,28,0.73)`) with a text shadow. Next-step popup and the quest text reader: solid. Three Lanes: solid by default, with an optional 73% glass mode (`lanesGlass`, off by default, on the options page). Alpha is set on the fill texture only, never on the whole frame. No grid pane.
+- **Three Lanes colour.** Gold is dropped everywhere except the top-pick star (`#F4C542`). Titles, tabs, zone headers, the selected row and the ready-to-level banner use cyan, steel or off-white. Elite is an orange `+` only. Lane headers stay cyan (Pick Up), violet (Questing) and green (Turn In). Tab hover: cyan wash and cyan border. Active tab: cyan border plus a 2 px underline. Row hover: cyan wash. Selected row: the wash plus a 1 px cyan inset. Scrollbar: 5 px steel track; thumb `#87CCFF` at rest, `#D7F3FF` with a short bloom on hover (texture swap). Fonts stay FRIZQT / ARIALN (title still uses MORPHEUS). The old 15 s saved-data `OnUpdate` is a `C_Timer` ticker, and thumb drag uses a ticker too.
+- **Not in this pass.** The Lodestar wrap is skipped (Lodestar is being redesigned). The old bottom-of-panel route chooser was already removed, so neon on "the route bar" applies to the docked `QuestmeisterNavBar` only. A full client restart is required for the new `Chrome.lua` toc entry and the new media files.
+
 ## Interfaces
 
 Neither addon needs the other.

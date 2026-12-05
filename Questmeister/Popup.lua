@@ -2,8 +2,7 @@
 -- Ed asked for a popup closer to where he clicks. A click on a Pick Up,
 -- Questing or Turn In row or a map pin shows one small panel beside it with
 -- the quest title, the same next-step line as the route bar, a line for the zone or the
--- distance, and a dot in the route colour. Direction B look: #0B0F14 panel, 1 px border, teal
--- accent. One frame, reused. It goes away on a click elsewhere, on Escape, or after about
+-- distance, and a dot in the route colour. Neon chrome (shared ApplyNeonChrome, solid fill). One frame, reused. It goes away on a click elsewhere, on Escape, or after about
 -- 6 seconds (C_Timer.After, no OnUpdate). While it is up, the guide's refresh updates its text.
 local _, QM = ...
 local NAV = QM.NAV
@@ -152,6 +151,28 @@ function POP.ensure()
     f.extra:SetPoint("TOPRIGHT", f.step, "BOTTOMRIGHT", 0, -3)
     f.extra:SetJustifyH("LEFT")
     f.extra:SetTextColor(POP.TEAL[1], POP.TEAL[2], POP.TEAL[3])
+    if f.edge then
+        f.edge:Hide()
+    end
+    if f.back then
+        f.back:Hide()
+    end
+    if f.accent then
+        f.accent:Hide()
+    end
+    if QM.ApplyNeonChrome then
+        QM.ApplyNeonChrome(f, { fill = "solid", state = "idle" })
+    end
+    f:SetScript("OnEnter", function(self)
+        if QM.SetNeonState then
+            QM.SetNeonState(self, "hover")
+        end
+    end)
+    f:SetScript("OnLeave", function(self)
+        if QM.SetNeonState then
+            QM.SetNeonState(self, "idle")
+        end
+    end)
     -- Escape closes it with the other special frames.
     if type(UISpecialFrames) == "table" then
         table.insert(UISpecialFrames, POP.NAME)

@@ -1,4 +1,4 @@
--- Questmeister Lanes.lua (moved from GrokbotConnect.lua 0.6.10 lines 9460-11343; names changed and split edits listed in README).
+-- Questmeister Lanes.lua (0.2.4 neon chrome; moved from GrokbotConnect.lua 0.6.10 lines 9460-11343).
 local _, QM = ...
 local NAV, QUESTLOG_UNKNOWN_ZONE, QuestieFeedAdapter, ZF, asNumber, clickQuestLogButton = QM.NAV, QM.QUESTLOG_UNKNOWN_ZONE, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.clickQuestLogButton
 local currentZoneCandidates, eliteQuestsShown, log, pcallVal, playerLevelNow, prepareQuestLogGroups = QM.currentZoneCandidates, QM.eliteQuestsShown, QM.log, QM.pcallVal, QM.playerLevelNow, QM.prepareQuestLogGroups
@@ -12,7 +12,15 @@ local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuest
 NAV.TL = {
     W = 860, H = 560, COLW = 270, GAP = 11, TOP = -118, FOOT = 44,
     tab = "zones", open = {}, pools = {}, heads = {},
-    GOLD = { 0.90, 0.76, 0.36 },
+    GOLD = { 0.90, 0.76, 0.36 }, -- kept only as a fallback; chrome no longer uses gold
+    STAR_COL = { 0.957, 0.773, 0.259 }, -- #F4C542, top-pick star only
+    CYAN = { 0.529, 0.800, 1.0 },      -- #87CCFF
+    VIOLET = { 0.722, 0.651, 1.0 },    -- #B8A6FF
+    GREEN = { 0.494, 0.831, 0.627 },   -- #7ED4A0
+    STEEL = { 0.55, 0.60, 0.66 },
+    INK = { 16 / 255, 22 / 255, 28 / 255 },
+    OFFWHITE = { 0.773, 0.816, 0.847 }, -- #C5D0D8
+    MUTE = { 0.400, 0.439, 0.482 },    -- #66707B
     CHECK = "|TInterface\\Buttons\\UI-CheckBox-Check:16:16:0:0:32:32:0:32:0:32:255:40:40|t",
     UP = "|TInterface\\Buttons\\Arrow-Up-Up:12:12:0:-2|t",
     DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12:0:2|t",
@@ -85,7 +93,7 @@ function NAV.TL.paintSaved()
     if m <= 15 then
         f.dot:SetColorTexture(0.12, 0.85, 0.25, 1)
     else
-        f.dot:SetColorTexture(0.95, 0.75, 0.15, 1)
+        f.dot:SetColorTexture(0.53, 0.80, 1.0, 1)
     end
 end
 
@@ -102,7 +110,7 @@ function NAV.TL.lane(f, key, n, label, icon, bg, edge, bottomPad)
     ic:SetHeight(18)
     ic:SetPoint("TOPLEFT", p, "TOPLEFT", 8, -6)
     ic:SetTexture(icon)
-    local h = T.fs(p, "GameFontNormal", 14, 1, 0.82, 0)
+    local h = T.fs(p, "GameFontNormal", 14, edge[1], edge[2], edge[3])
     h:SetPoint("LEFT", ic, "RIGHT", 6, 0)
     h:SetText(label)
     p.head = h
@@ -125,11 +133,34 @@ function NAV.TL.lane(f, key, n, label, icon, bg, edge, bottomPad)
     track:SetWidth(5)
     track:SetPoint("TOPRIGHT", p, "TOPRIGHT", -4, -32)
     track:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -4, bottomPad or 6)
-    T.bd(track, 0.06, 0.06, 0.07, 0.55, 0, 0, 0, 0)
-    local thumb = CreateFrame("Button", nil, track, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    local MEDIA = QM.NEON_MEDIA or "Interface\\AddOns\\Questmeister\\media\\"
+    track.bg = track:CreateTexture(nil, "BACKGROUND")
+    track.bg:SetAllPoints(track)
+    track.bg:SetTexture(MEDIA .. "scroll-track")
+    local thumb = CreateFrame("Button", nil, track)
     thumb:SetWidth(5)
     thumb:SetHeight(24)
-    T.bd(thumb, T.GOLD[1], T.GOLD[2], T.GOLD[3], 0.85, 0, 0, 0, 0)
+    thumb.tex = thumb:CreateTexture(nil, "ARTWORK")
+    thumb.tex:SetAllPoints(thumb)
+    thumb.tex:SetTexture(MEDIA .. "scroll-thumb")
+    thumb.bloom = thumb:CreateTexture(nil, "BACKGROUND")
+    thumb.bloom:SetPoint("TOPLEFT", thumb, "TOPLEFT", -4, 4)
+    thumb.bloom:SetPoint("BOTTOMRIGHT", thumb, "BOTTOMRIGHT", 4, -4)
+    thumb.bloom:SetTexture(MEDIA .. "scroll-thumb-hot")
+    if thumb.bloom.SetBlendMode then
+        thumb.bloom:SetBlendMode("ADD")
+    end
+    thumb.bloom:Hide()
+    thumb:SetScript("OnEnter", function(self)
+        local root = QM.NEON_MEDIA or "Interface\\AddOns\\Questmeister\\media\\"
+        self.tex:SetTexture(root .. "scroll-thumb-hot")
+        self.bloom:Show()
+    end)
+    thumb:SetScript("OnLeave", function(self)
+        local root = QM.NEON_MEDIA or "Interface\\AddOns\\Questmeister\\media\\"
+        self.tex:SetTexture(root .. "scroll-thumb")
+        self.bloom:Hide()
+    end)
     track:Hide()
     thumb:Hide()
     p.scroll, p.content, p.track, p.thumb, p.bottomPad = sf, c, track, thumb, bottomPad or 6
@@ -162,19 +193,7 @@ function NAV.TL.lane(f, key, n, label, icon, bg, edge, bottomPad)
         NAV.TL.syncThumb(p)
     end)
     thumb:RegisterForDrag("LeftButton")
-    thumb:SetScript("OnMouseDown", function(self)
-        self.drag = true
-        local _, y = GetCursorPosition()
-        self.dragY = y
-        self.dragScroll = p.scroll:GetVerticalScroll() or 0
-    end)
-    thumb:SetScript("OnMouseUp", function(self)
-        self.drag = nil
-    end)
-    thumb:SetScript("OnHide", function(self)
-        self.drag = nil
-    end)
-    thumb:SetScript("OnUpdate", function(self)
+    local function dragTick(self)
         if not self.drag then
             return
         end
@@ -186,14 +205,50 @@ function NAV.TL.lane(f, key, n, label, icon, bg, edge, bottomPad)
         local thumbH = math.max(16, math.min(trackH, view / math.max(ch, 1) * trackH))
         local travel = math.max(1, trackH - thumbH)
         local maxs = math.max(0, ch - view)
-        local new = self.dragScroll + ((self.dragY - y) / scale) * (maxs / travel)
-        if new < 0 then
-            new = 0
-        elseif new > maxs then
-            new = maxs
+        local nextY = self.dragScroll + ((self.dragY - y) / scale) * (maxs / travel)
+        if nextY < 0 then
+            nextY = 0
+        elseif nextY > maxs then
+            nextY = maxs
         end
-        p.scroll:SetVerticalScroll(new)
+        p.scroll:SetVerticalScroll(nextY)
         NAV.TL.syncThumb(p)
+    end
+    thumb:SetScript("OnMouseDown", function(self)
+        self.drag = true
+        local _, y = GetCursorPosition()
+        self.dragY = y
+        self.dragScroll = p.scroll:GetVerticalScroll() or 0
+        if self.dragTicker then
+            pcall(function() self.dragTicker:Cancel() end)
+            self.dragTicker = nil
+        end
+        if C_Timer and C_Timer.NewTicker then
+            self.dragTicker = C_Timer.NewTicker(0.05, function()
+                if not self.drag then
+                    if self.dragTicker then
+                        pcall(function() self.dragTicker:Cancel() end)
+                        self.dragTicker = nil
+                    end
+                    return
+                end
+                dragTick(self)
+            end)
+        end
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self.drag = nil
+        if self.dragTicker then
+            pcall(function() self.dragTicker:Cancel() end)
+            self.dragTicker = nil
+        end
+    end)
+    thumb:SetScript("OnHide", function(self)
+        self.drag = nil
+        if self.dragTicker then
+            pcall(function() self.dragTicker:Cancel() end)
+            self.dragTicker = nil
+        end
     end)
     T.pools[key] = {}
     return p
@@ -217,7 +272,7 @@ function NAV.TL.scrollBy(p, dy)
     NAV.TL.syncThumb(p)
 end
 
--- Thin gold thumb; hidden when the lane's rows fit in the pane.
+-- Steel track and cyan thumb; hidden when the lane's rows fit in the pane.
 function NAV.TL.syncThumb(p)
     if not (p and p.scroll and p.track and p.thumb) then
         return
@@ -258,7 +313,7 @@ function NAV.TL.levelBox(parent)
     local b = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     b:SetWidth(24)
     b:SetHeight(16)
-    T.bd(b, 0.08, 0.07, 0.04, 1, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1)
+    T.bd(b, 0.08, 0.09, 0.11, 1, T.STEEL[1], T.STEEL[2], T.STEEL[3], 1)
     b.text = T.fs(b, "GameFontHighlightSmall", 10, 1, 1, 1)
     b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
     b.text:SetJustifyH("CENTER")
@@ -290,13 +345,23 @@ function NAV.TL.row(key, i)
     r = CreateFrame("Button", nil, c, BackdropTemplateMixin and "BackdropTemplate" or nil)
     r:SetHeight(20)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    pcall(r.SetHighlightTexture, r, "Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    local MEDIA = QM.NEON_MEDIA or "Interface\\AddOns\\Questmeister\\media\\"
+    r.wash = r:CreateTexture(nil, "BACKGROUND")
+    r.wash:SetAllPoints(r)
+    r.wash:SetTexture(MEDIA .. "wash")
+    r.wash:SetVertexColor(0.53, 0.80, 1.0, 0.16)
+    r.wash:Hide()
+    r.inset = r:CreateTexture(nil, "BORDER")
+    r.inset:SetAllPoints(r)
+    r.inset:SetTexture(MEDIA .. "inset")
+    r.inset:SetVertexColor(0.53, 0.80, 1.0, 1)
+    r.inset:Hide()
     r.lvl = T.levelBox(r)
     r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
     r.info = T.fs(r, "GameFontHighlightSmall", 10, 0.62, 0.62, 0.62)
     r.info:SetJustifyH("RIGHT")
     r.info:SetPoint("RIGHT", r, "RIGHT", -2, 0)
-    r.star = T.fs(r, "GameFontNormalSmall", 12, 1, 0.82, 0)
+    r.star = T.fs(r, "GameFontNormalSmall", 12, T.STAR_COL[1], T.STAR_COL[2], T.STAR_COL[3])
     r.star:SetJustifyH("CENTER")
     r.star:SetWidth(16)
     r.star:Hide()
@@ -323,16 +388,21 @@ function NAV.TL.row(key, i)
                 end
             end
             clickQuestLogButton(self, mouseButton)
+            if self.questRow and self.questRow.questID then
+                NAV.TL.markSelected(self.questRow.questID)
+            end
         end
     end)
     r:SetScript("OnEnter", function(self)
+        NAV.TL.showRowChrome(self, "hover")
         if self.tlTip and GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(self.tlTip, 1, 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
-    r:SetScript("OnLeave", function()
+    r:SetScript("OnLeave", function(self)
+        NAV.TL.showRowChrome(self, "idle")
         if GameTooltip then
             GameTooltip:Hide()
         end
@@ -371,6 +441,12 @@ function NAV.TL.place(r, y, h)
     if r.zoneFs then
         r.zoneFs:Hide()
         r.zoneFs:SetText("")
+    end
+    if r.wash then
+        r.wash:Hide()
+    end
+    if r.inset then
+        r.inset:Hide()
     end
     r:Show()
 end
@@ -635,6 +711,51 @@ function NAV.TL.isClassQuest(qid)
     return cls and cls > 0 or false
 end
 
+
+function NAV.TL.rowIsSelected(r)
+    if not r or not r.questRow then
+        return false
+    end
+    local qid = r.questRow.questID
+    return qid and NAV.TL.selQid == qid
+end
+
+function NAV.TL.showRowChrome(r, mode)
+    if not (r and r.wash) then
+        return
+    end
+    local selected = NAV.TL.rowIsSelected(r)
+    if selected or mode == "selected" then
+        r.wash:Show()
+        if r.inset then
+            r.inset:Show()
+        end
+    elseif mode == "hover" then
+        r.wash:Show()
+        if r.inset then
+            r.inset:Hide()
+        end
+    else
+        r.wash:Hide()
+        if r.inset then
+            r.inset:Hide()
+        end
+    end
+end
+
+function NAV.TL.markSelected(qid)
+    NAV.TL.selQid = qid
+    local T = NAV.TL
+    for _, key in ipairs({ "Pick", "Quest", "Turn", "pick", "quest", "turn" }) do
+        local pool = T.pools and T.pools[key]
+        if type(pool) == "table" then
+            for i = 1, #pool do
+                T.showRowChrome(pool[i], "idle")
+            end
+        end
+    end
+end
+
 function NAV.TL.setTab(tab)
     NAV.TL.tab = tab
     NAV.TL.paint()
@@ -645,13 +766,54 @@ function NAV.TL.paintTabs()
     local f = T.frame
     f.tabClass.text:SetText("Class: " .. T.className())
     for _, b in ipairs({ f.tabZones, f.tabClass }) do
-        if b.tab == T.tab then
-            T.bd(b, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1, 1, 0.9, 0.5, 1)
-            b.text:SetTextColor(0.08, 0.06, 0.02)
+        local active = b.tab == T.tab
+        if active then
+            T.bd(b, 0.07, 0.10, 0.14, 1, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1)
+            b.text:SetTextColor(0.84, 0.91, 0.97)
+            if b.under then
+                b.under:Show()
+            end
         else
-            T.bd(b, 0.10, 0.09, 0.07, 1, T.GOLD[1], T.GOLD[2], T.GOLD[3], 0.8)
-            b.text:SetTextColor(T.GOLD[1], T.GOLD[2], T.GOLD[3])
+            T.bd(b, 0.07, 0.08, 0.10, 1, 0.22, 0.27, 0.32, 1)
+            b.text:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
+            if b.under then
+                b.under:Hide()
+            end
         end
+        if b.wash and not b.hoverOn then
+            b.wash:Hide()
+        end
+        if b.wash and b.hoverOn and not active then
+            b.wash:Show()
+            T.bd(b, 0.08, 0.12, 0.16, 1, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1)
+            b.text:SetTextColor(0.84, 0.91, 0.97)
+        end
+    end
+end
+
+
+function NAV.TL.startSavedTicker()
+    NAV.TL.stopSavedTicker()
+    if C_Timer and C_Timer.NewTicker then
+        NAV.TL.savedTicker = C_Timer.NewTicker(15, function()
+            NAV.TL.paintSaved()
+        end)
+    end
+end
+
+function NAV.TL.stopSavedTicker()
+    if NAV.TL.savedTicker then
+        pcall(function()
+            NAV.TL.savedTicker:Cancel()
+        end)
+        NAV.TL.savedTicker = nil
+    end
+end
+
+function NAV.TL.applyGlass()
+    local f = NAV.TL.frame
+    if f and QM.SetNeonFill then
+        QM.SetNeonFill(f, NAV.on("lanesGlass") and "light" or "solid")
     end
 end
 
@@ -677,7 +839,11 @@ function NAV.TL.ensure()
         self:StopMovingOrSizing()
     end)
     f:Hide()
-    T.bd(f, 0.035, 0.035, 0.04, 0.96, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1, 2)
+    if QM.ApplyNeonChrome then
+        QM.ApplyNeonChrome(f, { fill = (NAV.on("lanesGlass") and "light" or "solid"), state = "idle" })
+    else
+        T.bd(f, 0.035, 0.035, 0.04, 0.96, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1, 2)
+    end
     if type(UISpecialFrames) == "table" then
         tinsert(UISpecialFrames, "QuestmeisterLanesFrame")
     end
@@ -685,7 +851,7 @@ function NAV.TL.ensure()
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
     title:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -12)
     pcall(title.SetFont, title, "Fonts\\MORPHEUS.TTF", 26, "")
-    title:SetTextColor(1, 0.82, 0)
+    title:SetTextColor(0.84, 0.90, 0.96)
     title:SetText("Questmeister")
     f.title = title
 
@@ -713,8 +879,29 @@ function NAV.TL.ensure()
         b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
         b.text:SetJustifyH("CENTER")
         b.text:SetText(label)
+        local MEDIA = QM.NEON_MEDIA or "Interface\\AddOns\\Questmeister\\media\\"
+        b.wash = b:CreateTexture(nil, "BACKGROUND")
+        b.wash:SetAllPoints(b)
+        b.wash:SetTexture(MEDIA .. "wash")
+        b.wash:SetVertexColor(0.53, 0.80, 1.0, 0.18)
+        b.wash:Hide()
+        b.under = b:CreateTexture(nil, "OVERLAY")
+        b.under:SetHeight(2)
+        b.under:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 2, 1)
+        b.under:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 1)
+        b.under:SetTexture(MEDIA .. "underline")
+        b.under:SetVertexColor(0.53, 0.80, 1.0, 1)
+        b.under:Hide()
         b:SetScript("OnClick", function(self)
             NAV.TL.setTab(self.tab)
+        end)
+        b:SetScript("OnEnter", function(self)
+            self.hoverOn = true
+            NAV.TL.paintTabs()
+        end)
+        b:SetScript("OnLeave", function(self)
+            self.hoverOn = nil
+            NAV.TL.paintTabs()
         end)
         return b
     end
@@ -723,13 +910,13 @@ function NAV.TL.ensure()
     f.tabClass = tabButton("class", "Class", 120)
     f.tabClass:SetPoint("LEFT", f.tabZones, "RIGHT", 6, 0)
 
-    -- key: level box = quest level, gold star = top pick (XP per minute)
+    -- key: level box = quest level, star = top pick (XP per minute)
     local key = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     f.keyBox = key
     key:SetWidth(320)
     key:SetHeight(24)
     key:SetPoint("TOP", f, "TOP", -10, -49)
-    T.bd(key, 0.07, 0.07, 0.08, 1, 0.35, 0.32, 0.25, 1)
+    T.bd(key, 0.07, 0.08, 0.10, 1, 0.22, 0.27, 0.32, 1)
     local kb = T.levelBox(key)
     kb:SetPoint("LEFT", key, "LEFT", 6, 0)
     T.setLevel(kb, 15)
@@ -767,11 +954,11 @@ function NAV.TL.ensure()
 
     T.lanes = {}
     T.lanes.pick = T.lane(f, "Pick", 1, "PICK UP", "Interface\\GossipFrame\\AvailableQuestIcon",
-        { 0.05, 0.09, 0.20 }, { 0.25, 0.40, 0.75 })
+        { 0.05, 0.09, 0.16 }, { T.CYAN[1], T.CYAN[2], T.CYAN[3] })
     T.lanes.quest = T.lane(f, "Quest", 2, "QUESTING", "Interface\\GossipFrame\\IncompleteQuestIcon",
-        { 0.17, 0.11, 0.05 }, { 0.60, 0.42, 0.20 })
+        { 0.10, 0.07, 0.16 }, { T.VIOLET[1], T.VIOLET[2], T.VIOLET[3] })
     T.lanes.turn = T.lane(f, "Turn", 3, "TURN IN", "Interface\\RaidFrame\\ReadyCheck-Ready",
-        { 0.04, 0.15, 0.07 }, { 0.20, 0.62, 0.28 }, 206)
+        { 0.04, 0.12, 0.08 }, { T.GREEN[1], T.GREEN[2], T.GREEN[3] }, 206)
     T.pools.pick, T.pools.quest, T.pools.turn = T.pools.Pick, T.pools.Quest, T.pools.Turn
     T.buildFigures(T.lanes.turn)
 
@@ -783,19 +970,15 @@ function NAV.TL.ensure()
     hint:SetHeight(36)
     hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 6)
     hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 6)
-    hint:SetText("Pick Up, Questing and Turn In: click a gold zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Shift-click a Questing or Turn In quest to read its text.")
+    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Shift-click a Questing or Turn In quest to read its text.")
     f.hint = hint
 
-    f.tick = 0
-    f:SetScript("OnUpdate", function(self, el)
-        self.tick = self.tick + (el or 0)
-        if self.tick > 15 then
-            self.tick = 0
-            NAV.TL.paintSaved()
-        end
-    end)
     f:SetScript("OnShow", function()
         NAV.TL.paint()
+        NAV.TL.startSavedTicker()
+    end)
+    f:SetScript("OnHide", function()
+        NAV.TL.stopSavedTicker()
     end)
     T.frame = f
     return f
@@ -926,12 +1109,12 @@ function NAV.TL.paintFigures()
     local sum = st.checkedXP or 0
     g.ban:Show()
     if sum >= target and target > 0 then
-        T.bd(g.ban, 1, 0.84, 0.10, 1, 1, 0.95, 0.55, 1)
-        g.ban.text:SetTextColor(0.12, 0.09, 0)
-        g.ban.text:SetText(T.UP .. " LEVEL-READY " .. T.DOT .. " " .. NAV.comma(sum - target) .. " XP to spare")
+        T.bd(g.ban, 0.08, 0.14, 0.18, 1, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1)
+        g.ban.text:SetTextColor(0.84, 0.91, 0.97)
+        g.ban.text:SetText(T.UP .. " READY TO LEVEL " .. T.DOT .. " " .. NAV.comma(sum - target) .. " XP TO SPARE")
     else
-        T.bd(g.ban, 0.35, 0.10, 0.08, 1, 0.85, 0.30, 0.25, 1)
-        g.ban.text:SetTextColor(1, 0.85, 0.80)
+        T.bd(g.ban, 0.10, 0.11, 0.13, 1, 0.45, 0.50, 0.56, 1)
+        g.ban.text:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
         g.ban.text:SetText(T.DOWN .. " " .. NAV.comma(target - sum) .. " XP short of the next level")
     end
     local nb = #(st.best or {})
@@ -1232,7 +1415,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         r.lvl:ClearAllPoints()
         r.lvl:SetPoint("LEFT", r, "LEFT", banded and 8 or 2, 0)
         T.setLevel(r.lvl, rec.level)
-        r.title:SetText(NAV.Mark(rec.questID) .. tostring(rec.title) .. (rec.isElite and " |cffff8000(elite)|r" or ""))
+        r.title:SetText(NAV.Mark(rec.questID) .. tostring(rec.title) .. (rec.isElite and " |cffff8000+|r" or ""))
         r.info:SetText(T.pickInfo(rec))
         T.fitRow(r, starred)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
@@ -1397,7 +1580,7 @@ end
 -- When defaultOpen is nil, the player's current zone starts open (Pick Up rule).
 function NAV.TL.paintOpenHead(r, k, text, current, count, defaultOpen)
     local T = NAV.TL
-    T.bd(r, 0.10, 0.09, 0.05, 1, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1)
+    T.bd(r, 0.08, 0.09, 0.11, 1, 0.22, 0.27, 0.32, 1)
     r.lvl:Hide()
     local startsOpen = defaultOpen
     if startsOpen == nil then
@@ -1408,8 +1591,8 @@ function NAV.TL.paintOpenHead(r, k, text, current, count, defaultOpen)
     r.title:ClearAllPoints()
     r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
-    r.title:SetText((open and T.OPEN or T.SHUT) .. " |cffffd100" .. tostring(text) .. "|r")
-    r.info:SetTextColor(T.GOLD[1], T.GOLD[2], T.GOLD[3])
+    r.title:SetText((open and T.OPEN or T.SHUT) .. " |cffc5d0d8" .. tostring(text) .. "|r")
+    r.info:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
     r.info:SetText((current and "current " .. T.DOT .. " " or "") .. tostring(count))
     T.fitRow(r, false)
     r.tlTip = open and "Click to close this zone." or "Click to open this zone."
@@ -1418,13 +1601,13 @@ end
 
 function NAV.TL.paintZoneHead(r, text, current, count)
     local T = NAV.TL
-    T.bd(r, 0.10, 0.09, 0.05, 1, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1)
+    T.bd(r, 0.08, 0.09, 0.11, 1, 0.22, 0.27, 0.32, 1)
     r.lvl:Hide()
     r.title:ClearAllPoints()
     r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
-    r.title:SetText("|cffffd100" .. tostring(text) .. "|r")
-    r.info:SetTextColor(T.GOLD[1], T.GOLD[2], T.GOLD[3])
+    r.title:SetText("|cffc5d0d8" .. tostring(text) .. "|r")
+    r.info:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
     local right = ""
     if current then
         right = "current"
@@ -1582,11 +1765,11 @@ end
 function NAV.TL.formatQuestBody(title, objs, objPara, desc)
     local lines = {}
     if title and title ~= "" then
-        lines[#lines + 1] = "|cffffd100" .. tostring(title) .. "|r"
+        lines[#lines + 1] = "|cff87ccff" .. tostring(title) .. "|r"
         lines[#lines + 1] = ""
     end
     if type(objs) == "table" and #objs > 0 then
-        lines[#lines + 1] = "|cffffd100Objectives|r"
+        lines[#lines + 1] = "|cff87ccffObjectives|r"
         for _, o in ipairs(objs) do
             local text = tostring(o.text or "")
             local mark
@@ -1637,7 +1820,7 @@ function NAV.TL.questTextBody(row)
     end
     local msg = "No quest text is available."
     if title ~= "" then
-        return "|cffffd100" .. title .. "|r\n\n" .. msg, "none"
+        return "|cff87ccff" .. title .. "|r\n\n" .. msg, "none"
     end
     return msg, "none"
 end
@@ -1663,11 +1846,15 @@ function NAV.TL.ensureReader()
     f:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
     end)
-    T.bd(f, 0.035, 0.035, 0.04, 0.97, T.GOLD[1], T.GOLD[2], T.GOLD[3], 1, 2)
+    if QM.ApplyNeonChrome then
+        QM.ApplyNeonChrome(f, { fill = "solid", state = "idle" })
+    else
+        T.bd(f, 0.035, 0.035, 0.04, 0.97, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1, 2)
+    end
     if type(UISpecialFrames) == "table" then
         tinsert(UISpecialFrames, "QuestmeisterQuestTextFrame")
     end
-    local head = T.fs(f, "GameFontNormalLarge", 16, 1, 0.82, 0)
+    local head = T.fs(f, "GameFontNormalLarge", 16, 0.84, 0.90, 0.96)
     head:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -12)
     head:SetPoint("RIGHT", f, "RIGHT", -40, 0)
     f.head = head
@@ -1747,7 +1934,7 @@ function NAV.TL.showQuestText(row)
             head = "L" .. tostring(row.level) .. "  " .. title
         end
         if row.isElite then
-            head = head .. "  (elite)"
+            head = head .. "  |cffff8000+|r"
         end
         f.head:SetText(head)
         local body, src = T.questTextBody(row)
@@ -1834,10 +2021,10 @@ function NAV.TL.paintQuest(groups)
                 r.lvl:ClearAllPoints()
                 r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
                 local starred = suggest and row.title == suggest
-                r.title:SetText(NAV.Mark(qid) .. tostring(row.title or ("Quest " .. qid)) .. (row.isElite and " |cffff8000(elite)|r" or ""))
+                r.title:SetText(NAV.Mark(qid) .. tostring(row.title or ("Quest " .. qid)) .. (row.isElite and " |cffff8000+|r" or ""))
                 local _, txt = T.progress(row)
                 r.info:SetText(txt)
-                r.info:SetTextColor(1, 0.85, 0.45)
+                r.info:SetTextColor(0.70, 0.82, 0.90)
                 T.fitRow(r, starred)
                 if r.bar then
                     r.bar:Hide()
@@ -2086,6 +2273,7 @@ function NAV.TL.paintInner()
     end
     f.summary:SetText(table.concat(parts, " " .. T.DOT .. " ") .. tail)
     T.lastCounts = { ready = ready, picks = picks, inLog = allCount or #allRows, questing = inProgress, best = best }
+    T.markSelected(T.selQid)
 end
 
 function NAV.TL.paint()

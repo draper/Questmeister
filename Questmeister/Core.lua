@@ -88,6 +88,7 @@ local NAV = {
         navPopup = true,            -- Dec 5 2026: next-step popup beside the clicked row, strip row or pin (Popup.lua)
         navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
         navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until Ed rules on timers
+        lanesGlass = false,         -- 0.2.4: optional 73% fill on Three Lanes; solid is the default
     },
 }
 

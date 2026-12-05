@@ -1,4 +1,4 @@
--- Questmeister NavBar.lua (0.2.1 work, Dec 5 2026): the active route bar, direction B.
+-- Questmeister NavBar.lua (0.2.4, Dec 5 2026): the active route bar, neon chrome.
 local _, QM = ...
 local NAV = QM.NAV
 
@@ -129,14 +129,36 @@ function B.ensure()
     f.title:SetTextColor(1, 1, 1)
     B.frame = f
     B.layout(B.W)
+    if f.edge then
+        f.edge:Hide()
+    end
+    if f.back then
+        f.back:Hide()
+    end
+    if f.accent then
+        f.accent:Hide()
+    end
+    if QM.ApplyNeonChrome then
+        QM.ApplyNeonChrome(f, {
+            fill = "light",
+            state = "idle",
+            shadow = { f.title, f.dist, f.tag, f.num, f.close and f.close.t },
+        })
+    end
     f:SetScript("OnEnter", function(self)
+        if QM.SetNeonState then
+            QM.SetNeonState(self, "hover")
+        end
         if GameTooltip and B.tip then
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
             GameTooltip:SetText(B.tip, 1, 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
-    f:SetScript("OnLeave", function()
+    f:SetScript("OnLeave", function(self)
+        if QM.SetNeonState then
+            QM.SetNeonState(self, "idle")
+        end
         if GameTooltip then
             GameTooltip:Hide()
         end

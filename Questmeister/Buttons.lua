@@ -103,6 +103,12 @@ function NAV.BuildOptions(panel)
     end, function()
         return not NAV.on("minimapHide")
     end)
+    check("lanesGlass", "Three Lanes glass fill (73 percent)", function(on)
+        db().settings.lanesGlass = on
+        if NAV.TL and NAV.TL.applyGlass then
+            NAV.TL.applyGlass()
+        end
+    end)
     return function()
         for _, c in ipairs(checks) do
             c:SetChecked(c.gbcRead() and true or false)
