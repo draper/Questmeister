@@ -364,11 +364,80 @@ function PK.farText(here, stop)
     end
     NAV.fillWorld(here)
     NAV.fillWorld(stop)
-    if here.wi ~= nil and stop.wi ~= nil and here.wi ~= stop.wi then
+    local far = here.wi ~= nil and stop.wi ~= nil and here.wi ~= stop.wi
+    if not far then
+        -- No world position for one of them: compare the continents the maps belong to.
+        local a, b = PK.continentOf(here.map), PK.continentOf(stop.map)
+        far = a ~= nil and b ~= nil and a ~= b
+    end
+    if far then
         local name = ZF.mapName(stop.map)
         return "other continent" .. (name and (": " .. name) or "")
     end
     return nil
+end
+
+-- The continent map a map sits under (map type 2), or nil when the game does not say.
+function PK.continentOf(map)
+    local m = tonumber(map)
+    for _ = 1, 8 do
+        local info = m and C_Map and C_Map.GetMapInfo and pcallVal(C_Map.GetMapInfo, m)
+        if type(info) ~= "table" then
+            return nil
+        end
+        if info.mapType == 2 then
+            return m
+        end
+        local parent = tonumber(info.parentMapID)
+        if not parent or parent == 0 then
+            return nil
+        end
+        m = parent
+    end
+    return nil
+end
+
+-- The stops of a candidate as the guide takes them: verb, who and area for the step line.
+function PK.stopsFor(t, cand)
+    local stops = {}
+    for k, s in ipairs(cand.stops) do
+        local label = (k == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
+        local lastTurn = (k == #cand.stops and cand.viaTurnIn)
+        stops[#stops + 1] = {
+            map = s.map, x = s.x, y = s.y, title = label,
+            verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or "go",
+            who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or t.objFrom),
+            area = s.area or (t.stage == "turnin" and t.whoArea or nil),
+        }
+    end
+    return stops
+end
+
+-- What a route row says: the next step, then how far when that is known. Never a bare
+-- "unknown": another zone says "Head to <zone>", another continent says so, and with no
+-- distance at all the row is just the step.
+function PK.rowText(t, cand, here)
+    local stops = PK.stopsFor(t, cand)
+    local first = stops[1]
+    local step
+    if NAV.G and NAV.G.stepLine then
+        step = NAV.G.stepLine({ title = t.title, qid = t.qid, objFrom = t.objFrom }, first)
+    else
+        step = tostring(t.title)
+    end
+    local label = PK.candText(cand)
+    local yd = here and PK.legYards(here, cand.stops)
+    local dist
+    if yd then
+        local dir = PK.bearing(here, cand.stops[1])
+        dist = string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) .. (dir and (", " .. dir) or "")
+    else
+        dist = PK.farText(here, cand.stops[1])
+        if not dist and here and first and here.map ~= first.map then
+            dist = "Head to " .. (NAV.G and (NAV.G.where(first)) or ZF.mapName(first.map) or "the next zone")
+        end
+    end
+    return (label ~= "" and (label .. ": ") or "") .. step .. (dist and (" - " .. dist) or "")
 end
 
 function PK.legYards(here, stops)
@@ -1583,13 +1652,8 @@ function PK.paintStrip()
                 r.glyph:SetColor(c)
             end
             r.num:SetText(tostring(i))
-            local yd = PK.legYards(here, cand.stops)
-            local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN)
-                or PK.farText(here, cand.stops[1]) or (here and "distance unknown" or "your position is unknown")
-            local dir = PK.bearing(here, cand.stops[1])
             local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
-            local label = PK.candText(cand)
-            r.text:SetText((label ~= "" and (label .. " - ") or "") .. mins .. (dir and (", " .. dir) or "") .. mark)
+            r.text:SetText(PK.rowText(t, cand, here) .. mark)
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", s, "TOPLEFT", 8, y)
             r:SetPoint("TOPRIGHT", s, "TOPRIGHT", -8, y)
@@ -1756,17 +1820,7 @@ function PK.pickBody(i)
         end
         PK.chosen = nil
     end
-    local stops = {}
-    for k, s in ipairs(cand.stops) do
-        local label = (k == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
-        local lastTurn = (k == #cand.stops and cand.viaTurnIn)
-        stops[#stops + 1] = {
-            map = s.map, x = s.x, y = s.y, title = label,
-            verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or "go",
-            who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or t.objFrom),
-            area = s.area or (t.stage == "turnin" and t.whoArea or nil),
-        }
-    end
+    local stops = PK.stopsFor(t, cand)
     local head = "route " .. tostring(n) .. " for " .. tostring(t.title) .. " (" .. tostring(cand.label) .. "): "
     if NAV.on("navOwn") and NAV.G then
         -- Dec 5 2026: Questmeister guides the route itself (Guide.lua). Shortest Path Forever

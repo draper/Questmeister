@@ -363,8 +363,10 @@ function G.Start(stops, meta)
     elseif not here0 then
         note = "your position is unknown"
     else
-        note = (st.how == "roads" and (tostring(#st.path - 1) .. " road points, ") or (tostring(st.how) .. ", "))
-            .. (st.legYards and string.format("%d yd", st.legYards) or "distance unknown")
+        note = (st.how == "roads") and (tostring(#st.path - 1) .. " road points") or tostring(st.how)
+        if st.legYards then
+            note = note .. string.format(", %d yd", st.legYards)
+        end
     end
     P("Next step: " .. line .. " (" .. note .. ").")
     G.startTicker()
