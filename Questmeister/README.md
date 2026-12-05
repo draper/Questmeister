@@ -178,6 +178,10 @@ Lodestar V1: the minimized Pick Up / Questing / Turn In flow, as a stack under t
 
 At login, after a short C_Timer delay so other addons can finish loading, Questmeister checks `QuestieFeedAdapter.Status()` and `C_AddOns.IsAddOnLoaded` for Questie and QuestieDB. If either is off, it prints one plain chat notice for the session (not saved) and never puts text at the top of the screen. Holiday and event quests stay out of the pick-up list by design.
 
+## Work in 0.2.6.0 (Dec 5 2026)
+
+Three Lanes can be left-dragged by its header band, and Lodestar can be left-dragged by the panel or any row. The neon Q toggle stays attached to Lodestar and travels with it. The new spot lasts for the session only: a /reload or relog puts both frames back at their defaults, which is how you put them back. Combat blocks the move. The client does not cache the spot, and no saved vars were added.
+
 ## Interfaces
 
 Neither addon needs the other.

@@ -474,3 +474,52 @@ function QM.NeonMuteText()
 end
 
 QM.NEON_MEDIA = MEDIA
+
+-- Drag a frame for this session only. A /reload or relog restores the default
+-- anchor. Combat blocks the move. The client layout cache is not used, and no
+-- saved vars are written. grip is the mouse target; host is the frame that
+-- moves (defaults to grip).
+function QM.allowSessionDrag(grip, host)
+    if not grip then
+        return
+    end
+    host = host or grip
+    if host.SetMovable then
+        host:SetMovable(true)
+    end
+    if host.SetClampedToScreen then
+        host:SetClampedToScreen(true)
+    end
+    if host.SetDontSavePosition then
+        pcall(host.SetDontSavePosition, host, true)
+    end
+    if host.SetUserPlaced then
+        pcall(host.SetUserPlaced, host, false)
+    end
+    if grip.EnableMouse then
+        grip:EnableMouse(true)
+    end
+    if grip.RegisterForDrag then
+        grip:RegisterForDrag("LeftButton")
+    end
+    grip:SetScript("OnDragStart", function()
+        if InCombatLockdown and InCombatLockdown() then
+            return
+        end
+        if host.StartMoving then
+            host:StartMoving()
+        end
+    end)
+    grip:SetScript("OnDragStop", function()
+        if host.StopMovingOrSizing then
+            host:StopMovingOrSizing()
+        end
+        if host.SetUserPlaced then
+            pcall(host.SetUserPlaced, host, false)
+        end
+        if host.SetDontSavePosition then
+            pcall(host.SetDontSavePosition, host, true)
+        end
+        host._stayPut = true
+    end)
+end

@@ -403,6 +403,9 @@ function LS.anchor(f)
     if not f then
         return
     end
+    if f._stayPut then
+        return
+    end
     local cluster = clusterFrame()
     f:ClearAllPoints()
     if cluster then
@@ -514,6 +517,11 @@ local function makeRow(parent, i)
             LS.click(self.entry)
         end
     end)
+    -- A left-drag on a row moves the wrap, so the headline can be used as
+    -- a grip. A plain click still opens Three Lanes on that quest.
+    if QM.allowSessionDrag then
+        QM.allowSessionDrag(r, parent)
+    end
     return r
 end
 
@@ -745,6 +753,9 @@ function LS.placeLanes()
         return nil
     end
     LS.watchLanes(f)
+    if f._stayPut then
+        return f
+    end
     f:ClearAllPoints()
     f:SetPoint("TOPRIGHT", LS.frame, "TOPLEFT", LS.LANES_GAP, 0)
     return f
@@ -839,6 +850,9 @@ function LS.ensure()
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:Hide()
+    if QM.allowSessionDrag then
+        QM.allowSessionDrag(f)
+    end
     LS.anchor(f)
     if QM.ApplyNeonChrome then
         QM.ApplyNeonChrome(f, { fill = "light", state = "idle" })

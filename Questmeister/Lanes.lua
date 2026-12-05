@@ -832,16 +832,19 @@ function NAV.TL.ensure()
     f:SetFrameStrata("DIALOG")
     f:SetToplevel(true)
     f:SetClampedToScreen(true)
-    f:SetMovable(true)
     f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self)
-        self:StartMoving()
-    end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-    end)
     f:Hide()
+    -- Drag from the header band only (title, tabs, elite toggle, summary).
+    -- Lane rows and header buttons keep their clicks. The new spot lasts
+    -- for this session; a /reload puts the frame back at its default.
+    local dragBand = CreateFrame("Frame", nil, f)
+    dragBand:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    dragBand:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    dragBand:SetHeight(-T.TOP)
+    f.dragBand = dragBand
+    if QM.allowSessionDrag then
+        QM.allowSessionDrag(dragBand, f)
+    end
     if QM.ApplyNeonChrome then
         QM.ApplyNeonChrome(f, { fill = (NAV.on("lanesGlass") and "light" or "solid"), state = "idle" })
         if QM.ApplyNeonHeaderBand then
@@ -958,6 +961,17 @@ function NAV.TL.ensure()
     summary:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -88)
     summary:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -88)
     f.summary = summary
+
+    -- Keep the drag band under header buttons so their clicks still work.
+    if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
+        local base = f:GetFrameLevel()
+        pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
+        for _, w in ipairs({ close, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+            if w and w.SetFrameLevel then
+                pcall(w.SetFrameLevel, w, base + 3)
+            end
+        end
+    end
 
     T.lanes = {}
     T.lanes.pick = T.lane(f, "Pick", 1, "PICK UP", "Interface\\GossipFrame\\AvailableQuestIcon",
@@ -2389,6 +2403,9 @@ end
 function NAV.TL.placeNextTo(rel)
     local f = NAV.TL.ensure()
     if not (f and rel) then
+        return f
+    end
+    if f._stayPut then
         return f
     end
     f:ClearAllPoints()
