@@ -2039,6 +2039,8 @@ function PK.BuildOptions(panel, x, y)
         end
     end)
     y = y - 28
+    local flights = check("navFlights", "Route through flight masters when the stop is in another zone", y)
+    y = y - 28
     local popup = check("navPopup", "Next-step popup (beside what you click)", y, function(on)
         if not on and NAV.Pop then
             NAV.Pop.Hide("setting off")
@@ -2054,6 +2056,7 @@ function PK.BuildOptions(panel, x, y)
         own:SetChecked(NAV.on("navOwn"))
         arrow:SetChecked(NAV.on("navLiveArrow"))
         mini:SetChecked(NAV.on("navMinimap"))
+        flights:SetChecked(NAV.on("navFlights"))
         popup:SetChecked(NAV.on("navPopup"))
         pulse:SetChecked(NAV.on("navDotPulse"))
     end

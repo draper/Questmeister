@@ -22,6 +22,8 @@ Picker.lua
 NavBar.lua
 RoadData.lua
 Guide.lua
+FlightData.lua
+Flight.lua
 Minimap.lua
 Popup.lua
 Slash.lua

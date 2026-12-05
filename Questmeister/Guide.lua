@@ -161,7 +161,7 @@ end
 -- A* from `from` to `to`. Returns path points (road nodes, then `to`), how it was found
 -- ("roads", "direct", "direct: no road data here", "other continent"), and total yards.
 function G.plan(from, to)
-    local goal = { map = to.map, x = to.x, y = to.y, title = to.title, stop = true }
+    local goal = { map = to.map, x = to.x, y = to.y, title = to.title, stop = true, arrive = to.arrive, verb = to.verb }
     local d = yards(from, goal)
     if not d then
         return { goal }, "other continent", nil
@@ -302,7 +302,11 @@ function G.stepLine(st, stop)
     local _, _, at = G.where(stop)
     local who = stop.who
     local title = tostring(st.title or stop.title or "the quest")
-    if stop.verb == "pickup" then
+    if stop.verb == "flightstart" then
+        return string.format("Go to flight master %s at %s, then fly to %s", who or "the flight master", at, stop.toLabel or "the next flight point")
+    elseif stop.verb == "fly" then
+        return "Fly to " .. tostring(stop.fpLabel or at) .. (stop.note and (". " .. stop.note) or "")
+    elseif stop.verb == "pickup" then
         if st.reached then
             return string.format("Accept %s from %s", title, who or "the quest giver")
         end
@@ -343,6 +347,7 @@ function G.Start(stops, meta)
         qid = meta.qid, stage = meta.stage, source = meta.source, gen = G.gen,
         objNum = meta.objNum, objCls = meta.objCls, objFrom = meta.objFrom,
     }
+    G.flightLegs(G.st, 1)
     G.planLeg()
     G.listen()
     local st = G.st
@@ -383,7 +388,13 @@ function G.planLeg()
         return
     end
     world(here)
-    st.path, st.how, st.legYards = G.plan(here, stop)
+    if stop.verb == "fly" then
+        -- The flight itself: a straight line to the landing point, no roads.
+        local goal = { map = stop.map, x = stop.x, y = stop.y, title = stop.title, stop = true, arrive = stop.arrive, verb = "fly" }
+        st.path, st.how, st.legYards = { goal }, "flight", yards(here, goal)
+    else
+        st.path, st.how, st.legYards = G.plan(here, stop)
+    end
     st.pi = 1
     st.inst = here.wi
 end
@@ -415,6 +426,8 @@ function G.Check(reason)
     if st.inst ~= nil and here.wi ~= nil and here.wi ~= st.inst then
         G.planLeg() -- another continent (boat, tram, portal): plan again from here
     end
+    -- Already in the stop's zone (walked, flew, or took a portal): the flight legs are not needed.
+    G.dropFlights(st, here)
     -- Skip ahead to the nearest point still ahead (the player may have walked past some).
     local bestJ, bestD
     for j = st.pi, #st.path do
@@ -438,7 +451,7 @@ function G.Check(reason)
         return
     end
     if d then
-        if target.stop and d <= G.ARRIVE_STOP then
+        if target.stop and d <= (target.arrive or G.ARRIVE_STOP) then
             return G.arrive()
         elseif not target.stop and d <= G.ARRIVE_NODE and st.pi < #st.path then
             st.pi = st.pi + 1
@@ -453,9 +466,77 @@ function G.Check(reason)
     G.refresh()
 end
 
+-- Flights (Flight.lua). When the stop at idx is in another zone on this continent and a flight
+-- plan exists, two stops go in before it: the nearest flight master, then the landing point.
+function G.flightLegs(st, idx)
+    local stop = st.stops[idx]
+    st.flyAsked = st.flyAsked or {}
+    if not (stop and not stop.fly and not st.flyAsked[stop] and NAV.Fly) then
+        return false
+    end
+    local here = NAV.playerPos()
+    if not here then
+        return false
+    end
+    st.flyAsked[stop] = true      -- ask once per stop and guide run: after landing, the same stop is not planned again
+    local plan = NAV.Fly.plan(here, stop)
+    if not plan then
+        return false
+    end
+    table.insert(st.stops, idx, plan.aStop)
+    table.insert(st.stops, idx + 1, plan.bStop)
+    return true
+end
+
+-- Take the flight stops out when the player is already in the zone of the real stop.
+function G.dropFlights(st, here)
+    local cur = st.stops[st.idx]
+    if not (cur and cur.fly and here) then
+        return false
+    end
+    local real, at
+    for k = st.idx, #st.stops do
+        if not st.stops[k].fly then
+            real, at = st.stops[k], k
+            break
+        end
+    end
+    if not (real and here.map == real.map) then
+        return false
+    end
+    if cur.verb == "fly" then
+        -- On the flight leg: aboard, or at the landing point, the arrival check takes over.
+        if UnitOnTaxi and UnitOnTaxi("player") then
+            return false
+        end
+        local near = yards(here, cur)
+        if near and near <= 150 then
+            return false
+        end
+    end
+    for _ = st.idx, at - 1 do
+        table.remove(st.stops, st.idx)
+    end
+    G.planLeg()
+    P("in " .. (G.where(real)) .. " already, walking on.")
+    return true
+end
+
 function G.arrive()
     local st = G.st
     local s = st.stops[st.idx]
+    if s.verb == "flightstart" then
+        st.idx = st.idx + 1
+        G.planLeg()
+        P("Next step: " .. G.stepLine(st, st.stops[st.idx]) .. ".")
+        return G.refresh()
+    elseif s.verb == "fly" then
+        P("landed near " .. tostring(s.fpLabel or s.title) .. ".")
+        st.idx = st.idx + 1
+        G.planLeg()
+        P("Next step: " .. G.stepLine(st, st.stops[st.idx]) .. ".")
+        return G.refresh()
+    end
     if st.idx >= #st.stops then
         -- The last stop. The step is now the action there (Accept, Kill, Turn in); the quest
         -- events (accepted, objective done, turned in) move to the step after it.
@@ -465,6 +546,7 @@ function G.arrive()
     end
     P("arrived: " .. tostring(s.title or "stop " .. st.idx) .. ". On to the next stop.")
     st.idx = st.idx + 1
+    G.flightLegs(st, st.idx)
     G.planLeg()
     G.refresh()
 end
@@ -542,7 +624,7 @@ function G.PathFor(num)
     return out
 end
 
-local HOW = { roads = "Roads", direct = "Direct", ["direct: no road data here"] = "Direct", ["other continent"] = "Far", ["position unknown"] = "" }
+local HOW = { flight = "Flight", roads = "Roads", direct = "Direct", ["direct: no road data here"] = "Direct", ["other continent"] = "Far", ["position unknown"] = "" }
 
 function G.BarInfo()
     local st = G.st
@@ -560,8 +642,17 @@ function G.BarInfo()
     end
     local cross = G.otherZone(here, stop)
     local title = G.stepLine(st, stop)
-    if #st.stops > 1 then
-        title = string.format("%s (%d/%d)", title, st.idx, #st.stops)
+    local realN, realAt = 0, 0
+    for k, q in ipairs(st.stops) do
+        if not q.fly then
+            realN = realN + 1
+            if k <= st.idx then
+                realAt = realAt + 1
+            end
+        end
+    end
+    if realN > 1 then
+        title = string.format("%s (%d/%d)", title, math.max(1, realAt), realN)
     end
     local nextLabel = (target and not target.stop and target.label) and ("Next: " .. target.label .. "\n") or ""
     local distText = (rem and string.format("%d yd", rem) or "") .. (dir and dir ~= "here" and (" " .. dir) or "")
@@ -573,6 +664,11 @@ function G.BarInfo()
         -- Across the sea: no straight line or path exists. Say where it is.
         local where = ZF.mapName(stop.map)
         distText = "Other continent" .. (where and (": " .. where) or "")
+        -- Name the boat or zeppelin dock when Questie has one on this continent.
+        local dock = NAV.Fly and NAV.Fly.dock(here)
+        if dock then
+            distText = distText .. string.format(" - %s: %s, %s", dock.k, dock.npc, dock.label)
+        end
         tip = string.format("%s is on another continent (%s, %.1f, %.1f). Take a boat, zeppelin or portal; routes across the sea are not built yet. This bar plans a walk when you arrive on that continent.\nSource: %s",
             tostring(stop.title or st.title), tostring(where or ("map " .. tostring(stop.map))), (stop.x or 0) * 100, (stop.y or 0) * 100, tostring(st.source or "?"))
     elseif st.how == "position unknown" then
@@ -899,6 +995,9 @@ function G.Command(arg)
         db().settings.navLiveArrow = (arg == "arrow on")
         G.syncTicker()
         P("live arrow " .. (arg == "arrow on" and "on (a 0.15 s timer runs while a route is guided)" or "off"))
+    elseif arg == "flights on" or arg == "flights off" then
+        db().settings.navFlights = (arg == "flights on")
+        P("route through flight masters " .. (arg == "flights on" and "on" or "off") .. ".")
     elseif arg == "popup on" or arg == "popup off" then
         db().settings.navPopup = (arg == "popup on")
         if arg == "popup off" and NAV.Pop then
@@ -916,6 +1015,6 @@ function G.Command(arg)
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | flights on | flights off | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
 end
