@@ -174,6 +174,28 @@ def make_glyph_turn():
 
 
 
+def make_glyph_wing():
+    """Wing badge (16x16, white art) for a flight step, tinted with SetVertexColor."""
+    img = tray.canvas(16, 16)
+    yy, xx = np.mgrid[0:16, 0:16]
+    x = xx + 0.5
+    y = yy + 0.5
+    # Two lobes from a short body, tip toward the upper right.
+    def lobe(cx, cy, rx, ry, rot):
+        ca, sa = np.cos(rot), np.sin(rot)
+        dx, dy = x - cx, y - cy
+        xr, yr = ca * dx + sa * dy, -sa * dx + ca * dy
+        # teardrop / ellipse taper
+        val = (xr / rx) ** 2 + (yr / ry) ** 2
+        return np.clip(1.15 - val, 0, 1)
+    mask = np.maximum(lobe(6.2, 9.2, 5.4, 2.4, -0.55), lobe(9.0, 6.4, 5.0, 2.1, -0.85))
+    # a thin body
+    body = np.exp(-0.55 * ((x - 7.4) ** 2 + (y - 8.6) ** 2) / 2.2)
+    mask = np.maximum(mask, np.clip(body * 1.4, 0, 1))
+    return _stamp(img, mask)
+
+
+
 def main():
     os.makedirs(MEDIA, exist_ok=True)
     pieces = {
@@ -189,6 +211,7 @@ def main():
         "glyph-pick": make_glyph_pick(),
         "glyph-quest": make_glyph_quest(),
         "glyph-turn": make_glyph_turn(),
+        "glyph-wing": make_glyph_wing(),
     }
     for name, img in pieces.items():
         path = os.path.join(MEDIA, name + ".tga")

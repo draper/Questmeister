@@ -174,6 +174,17 @@ Lodestar V1: the minimized Pick Up / Questing / Turn In flow, as a stack under t
 - **Coexistence with the docked route bar.** The NavBar is not removed. Default `navBarAt` stays `panel` (hangs under Three Lanes when that pane is open). When Lodestar is shown and the bar would otherwise hang under the minimap cluster, it hangs under Lodestar instead so the two do not overlap. `navBarAt = top` is unchanged. Settings: `lodestar` (on by default), `lodestarRows` (1 to 4, default 3). `/questmeister lodestar [on|off]`.
 - **Not in this pass.** Pinned slots, flight and cross-zone wings, elite-variant chrome, a 0.12 s fade (alpha on the whole neon frame is not used), the hover menu, and shift-click skip. A full client restart is required for the new `Lodestar.lua` toc entry and the new glyph media files.
 
+## Work in 0.2.5-v2exp (experimental, Dec 5 2026)
+
+Lodestar V2 states on the local branch `questmeister-lodestar-v2`, based on V1 plus the later font and row repairs. This branch is never merged into `questmeister-split` and is never pushed. Leave it off the live client until Ed asks to switch. Syntax check and stub tests on the box only. The preview PNGs are approximations, not live screenshots.
+
+- **Single quest.** When only one quest is in the stack, the wrap is a single 256×56 top row. Compact rows stay hidden.
+- **Flight step.** When the guided quest's current stop is a walk to the flight master, the top row reads "Fly to &lt;master&gt;", aims the arrow at the master, shows a lane-tinted wing badge (`media/glyph-wing.tga`) on the lower right of the medallion, and drops the objective count. A compact 256×40 Light neon route bar sits 8 px under the wrap, with a FLIGHT tag and "then &lt;landing&gt;". Its X hides that bar only; the route keeps running. When Three Lanes is open, the compact bar hides and the wide NavBar carries the same short copy. Chat still uses the longer `G.stepLine`. No new router: this reads the current flight stop only.
+- **Elite.** An orange `+` (`#FF8A3D`) sits after the name. The gold star (`#F4C542`) is only on a top pick. Wrap chrome stays cyan Light 73%; there is no orange chrome.
+- **Fonts and rows.** Every Lodestar font string gets `setFont` right after it is created, before any `SetText`. If `SetFont` fails or `GetFont` is empty, `setFont` falls back to `GameFontHighlightSmall`. `LS.ensure` makes any missing rows again; `paint` / `rebuild` wait until all four exist.
+- **Version.** Toc `## Version: 0.2.5-v2exp`. Title: Questmeister (Lodestar V2 exp).
+- **Switch plan.** Ed only, when he says. Backup the live `Questmeister` folder first (`Questmeister.bak-v2exp-<timestamp>`). Copy this branch's `Questmeister` folder over. A full client restart is required (toc and new wing media). To go back, put the backup folder in place, or copy a V1 build from `questmeister-split` (0.2.5.3 or the 0.2.5 live bak). Addon files that change versus V1 0.2.5: `Lodestar.lua`, `Guide.lua`, `NavBar.lua`, `Questmeister.toc`, `media/glyph-wing.tga`. Tools, tests and this README stay on the box.
+
 ## Interfaces
 
 Neither addon needs the other.

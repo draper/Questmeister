@@ -442,6 +442,34 @@ function G.prompt(stop, st)
     return G.stepLine(st or { title = stop.title }, stop)
 end
 
+-- Short copy for Lodestar and the route bar when the current stop is a flight
+-- leg. Presentation only: the plan and G.stepLine (chat) stay as they are.
+function G.flightCopy(st)
+    st = st or G.st
+    if not st or type(st.stops) ~= "table" then
+        return nil
+    end
+    local stop = st.stops[st.idx]
+    -- Short "Fly to <master>" copy is only for the walk-to-master stop.
+    -- The fly leg itself keeps G.stepLine ("Fly to <landing>…").
+    if type(stop) ~= "table" or stop.verb ~= "flightstart" then
+        return nil
+    end
+    local who = stop.who or stop.fpLabel or "the flight master"
+    local zone, sub = G.where(stop)
+    local place = sub or zone
+    return {
+        who = who,
+        verb = "Fly to",
+        line = "Fly to " .. tostring(who),
+        hop = stop.toLabel,
+        dest = { map = stop.map, x = stop.x, y = stop.y, area = stop.area },
+        place = place,
+        tag = "Flight",
+        verbKey = stop.verb,
+    }
+end
+
 -- True when the stop is in another zone (another map) than the player.
 function G.otherZone(here, stop)
     return here and stop and not G.sameZone(here, stop)
@@ -768,6 +796,13 @@ function G.BarInfo()
     if realN > 1 then
         title = string.format("%s (%d/%d)", title, math.max(1, realAt), realN)
     end
+    local fly = G.flightCopy(st)
+    local hop
+    if fly then
+        -- Same short copy the Lodestar flight row and compact bar use.
+        title = fly.line
+        hop = fly.hop
+    end
     local nextLabel = (target and not target.stop and target.label) and ("Next: " .. target.label .. "\n") or ""
     local distText = (rem and string.format("%d yd", rem) or "") .. (dir and dir ~= "here" and (" " .. dir) or "")
     local tip = nextLabel .. "Route: " .. tostring(st.how) .. ". Source: " .. tostring(st.source or "?")
@@ -793,10 +828,15 @@ function G.BarInfo()
         distText = "Head " .. ((d2 and d2 ~= "here") and (d2 .. " ") or "") .. "to " .. (G.where(stop))
             .. (rem and (", " .. string.format("%d yd", rem)) or "")
     end
+    local tag = st.reached and "HERE" or (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or "")
+    if fly and not st.reached then
+        tag = fly.tag
+    end
     return {
         num = st.num, color = st.color, title = title, quest = st.title,
         dist = distText,
-        tag = st.reached and "HERE" or (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or ""),
+        tag = tag,
+        hop = hop,
         progress = prog,
         tip = tip,
     }

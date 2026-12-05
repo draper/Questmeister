@@ -36,8 +36,10 @@ LS.LANE = {
     turn = { key = "turn", rgb = { 0.49411765, 0.83137255, 0.62745098 }, word = "TURN IN", verb = "Turn in", glyph = "glyph-turn" },
 }
 LS.STAR_COL = { 0.957, 0.773, 0.259 } -- #F4C542
-LS.ELITE = " |cffff8000+|r"
+LS.ELITE_COL = { 1.000, 0.541176, 0.239216 } -- #FF8A3D, elite + only; no orange chrome
 LS.MUTE = { 0.84, 0.90, 0.96 }
+LS.FLY_H = 40
+LS.FLY_GAP = 8
 
 local function public(v)
     if type(QM.public) == "function" then
@@ -386,6 +388,9 @@ function LS.collect(here)
     for i = 1, math.min(cap, #list) do
         out[i] = list[i]
     end
+    if out[1] then
+        LS.applyFlight(out[1])
+    end
     return out
 end
 
@@ -485,6 +490,18 @@ local function makeRow(parent, i)
     r.star:SetText((NAV.STAR) or "\226\152\133") -- U+2605 when NAV.STAR is not yet set
     r.star:Hide()
 
+    r.plus = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.plus, LS.FRIZ, 13)
+    r.plus:SetJustifyH("CENTER")
+    pcall(r.plus.SetTextColor, r.plus, LS.ELITE_COL[1], LS.ELITE_COL[2], LS.ELITE_COL[3])
+    r.plus:SetText("+")
+    r.plus:Hide()
+
+    r.wing = r:CreateTexture(nil, "OVERLAY")
+    r.wing:SetTexture(LS.MEDIA .. "glyph-wing")
+    r.wing:SetSize(16, 16)
+    r.wing:Hide()
+
     r:SetScript("OnEnter", function(self)
         LS.hover = self
         LS.paintRowState(self)
@@ -524,6 +541,8 @@ local function layoutRow(r, guided)
         r.arrow:SetSize(28, 28)
         r.arrow:ClearAllPoints()
         r.arrow:SetPoint("CENTER", r.ring, "CENTER", 0, 0)
+        r.wing:ClearAllPoints()
+        r.wing:SetPoint("BOTTOMRIGHT", r.ring, "BOTTOMRIGHT", 3, -2)
         r.glyph:Hide()
         setFont(r.line1, LS.FRIZ, 13)
         setFont(r.line2, LS.ARIAL, 12)
@@ -554,6 +573,7 @@ local function layoutRow(r, guided)
         r.glyph:SetPoint("LEFT", r.ring, "RIGHT", 6, 0)
         r.glyph:SetSize(12, 12)
         r.glyph:Show()
+        r.wing:Hide()
         setFont(r.line1, LS.ARIAL, 12)
         setFont(r.yards, LS.ARIAL, 12)
         r.chip:Hide()
@@ -625,9 +645,6 @@ function LS.paintEntry(r, entry, guided, showDiv)
         r.glyph:Show()
     end
     local title = entry.title or ""
-    if entry.elite then
-        title = title .. LS.ELITE
-    end
     if guided then
         local head = (entry.verb and (entry.verb .. " ") or "") .. title
         if entry.count then
@@ -647,16 +664,12 @@ function LS.paintEntry(r, entry, guided, showDiv)
     end
     r.yards:SetText(yardsText(entry, NAV.playerPos and NAV.playerPos()))
     pcall(r.yards.SetTextColor, r.yards, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
-    if entry.starred then
-        if guided then
-            -- Star sits after the title; a simple suffix on line 1 would
-            -- steal the lane colour, so a gold fontstring is used instead.
-            r.star:ClearAllPoints()
-            r.star:SetPoint("RIGHT", r, "RIGHT", -10, 10)
-        end
-        r.star:Show()
-    else
-        r.star:Hide()
+    LS.placeMarks(r, entry)
+    if guided and entry.flight and r.wing then
+        pcall(r.wing.SetVertexColor, r.wing, cr, cg, cb, 1)
+        r.wing:Show()
+    elseif r.wing then
+        r.wing:Hide()
     end
     r:Show()
     LS.paintRowState(r)
@@ -780,6 +793,7 @@ function LS.onLanesClosed()
     for _, r in ipairs(LS.rows or {}) do
         LS.paintRowState(r)
     end
+    LS.syncFlightBar()
     if NAV.Bar and NAV.Bar.anchor then
         pcall(NAV.Bar.anchor)
     end
@@ -790,6 +804,7 @@ function LS.onLanesOpened()
     for _, r in ipairs(LS.rows or {}) do
         LS.paintRowState(r)
     end
+    LS.syncFlightBar()
     if NAV.Bar and NAV.Bar.anchor then
         pcall(NAV.Bar.anchor)
     end
@@ -852,6 +867,9 @@ function LS.ensure()
     end)
     f:SetScript("OnHide", function()
         LS.cancelTicker()
+        if LS.flightBar then
+            LS.flightBar:Hide()
+        end
         if NAV.Bar and NAV.Bar.anchor then
             pcall(NAV.Bar.anchor)
         end
@@ -878,6 +896,9 @@ function LS.paint(entries)
         return
     end
     entries = entries or LS.entries or {}
+    if entries[1] then
+        LS.applyFlight(entries[1])
+    end
     LS.entries = entries
     local n = #entries
     local h = 0
@@ -892,6 +913,12 @@ function LS.paint(entries)
         r.ring:Hide()
         r.arrow:Hide()
         r.star:Hide()
+        if r.plus then
+            r.plus:Hide()
+        end
+        if r.wing then
+            r.wing:Hide()
+        end
         r.chip:Hide()
         r.line2:Hide()
         r.accent:Hide()
@@ -931,6 +958,7 @@ function LS.paint(entries)
     f:SetWidth(LS.W)
     LS.syncWrapState()
     LS.aimAll()
+    LS.syncFlightBar()
     return f
 end
 
@@ -999,6 +1027,212 @@ end
 
 function LS.rowHasChrome(r)
     return r and r._neon and true or false
+end
+
+
+-- ------------------------------------------------------------------ V2 states
+-- Elite + and the gold star sit immediately after the name, never as chrome.
+-- GetStringWidth is used when the client (or a stub) supplies it.
+local function textWidth(fs)
+    if fs and fs.GetStringWidth then
+        local w = fs:GetStringWidth()
+        if type(w) == "number" and w > 0 then
+            return w
+        end
+    end
+    local s = fs and fs.GetText and fs:GetText()
+    if type(s) == "string" then
+        return #s * 7
+    end
+    return 0
+end
+
+function LS.placeMarks(r, entry)
+    if not r then
+        return
+    end
+    if r.plus then
+        r.plus:Hide()
+    end
+    if r.star then
+        r.star:Hide()
+    end
+    if not entry then
+        return
+    end
+    local dx = textWidth(r.line1) + 4
+    if entry.elite and r.plus then
+        r.plus:ClearAllPoints()
+        r.plus:SetPoint("LEFT", r.line1, "LEFT", dx, 0)
+        pcall(r.plus.SetTextColor, r.plus, LS.ELITE_COL[1], LS.ELITE_COL[2], LS.ELITE_COL[3])
+        r.plus:Show()
+        if entry.starred and r.star then
+            r.star:ClearAllPoints()
+            r.star:SetPoint("LEFT", r.plus, "RIGHT", 4, 0)
+            r.star:Show()
+        end
+    elseif entry.starred and r.star then
+        r.star:ClearAllPoints()
+        r.star:SetPoint("LEFT", r.line1, "LEFT", dx, 0)
+        r.star:Show()
+    end
+end
+
+-- Read the current flight leg from the guide. No new router.
+function LS.flightCopy()
+    local G = NAV.G
+    if G and G.flightCopy then
+        return G.flightCopy()
+    end
+    return nil
+end
+
+function LS.applyFlight(entry)
+    if type(entry) ~= "table" then
+        return entry
+    end
+    local c = LS.flightCopy()
+    local st = NAV.G and NAV.G.st
+    if not (c and st and asNumber(st.qid) == entry.qid) then
+        entry.flight = nil
+        return entry
+    end
+    entry.flight = c
+    entry.verb = c.verb
+    entry.title = c.who
+    entry.count = nil
+    entry.dest = c.dest
+    entry.place = c.place
+    if NAV.yards and NAV.playerPos and c.dest then
+        entry.yards = NAV.yards(NAV.playerPos(), c.dest)
+    end
+    return entry
+end
+
+function LS.ensureFlightBar()
+    if LS.flightBar then
+        return LS.flightBar
+    end
+    local parent = LS.frame or rawget(_G, "UIParent")
+    local f = CreateFrame("Frame", "QuestmeisterLodestarFlightBar", parent or UIParent)
+    f:SetWidth(LS.W)
+    f:SetHeight(LS.FLY_H)
+    f:SetFrameStrata("MEDIUM")
+    f:EnableMouse(true)
+    f:Hide()
+    if QM.ApplyNeonChrome then
+        QM.ApplyNeonChrome(f, { fill = "light", state = "idle" })
+    end
+    f.title = f:CreateFontString(nil, "OVERLAY")
+    setFont(f.title, LS.FRIZ, 13)
+    f.title:SetJustifyH("LEFT")
+    shadow(f.title)
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -6)
+    f.title:SetPoint("RIGHT", f, "RIGHT", -28, 0)
+
+    f.yards = f:CreateFontString(nil, "OVERLAY")
+    setFont(f.yards, LS.ARIAL, 12)
+    f.yards:SetJustifyH("LEFT")
+    shadow(f.yards)
+    f.yards:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 6)
+
+    f.hop = f:CreateFontString(nil, "OVERLAY")
+    setFont(f.hop, LS.ARIAL, 12)
+    f.hop:SetJustifyH("LEFT")
+    shadow(f.hop)
+    f.hop:SetPoint("LEFT", f.yards, "RIGHT", 8, 0)
+
+    f.tag = f:CreateFontString(nil, "OVERLAY")
+    setFont(f.tag, LS.ARIAL, 10)
+    f.tag:SetJustifyH("RIGHT")
+    shadow(f.tag)
+    f.tag:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -28, 6)
+
+    local close = CreateFrame("Button", nil, f)
+    close:SetWidth(16)
+    close:SetHeight(16)
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+    close.t = close:CreateFontString(nil, "OVERLAY")
+    setFont(close.t, LS.ARIAL, 12)
+    close.t:SetPoint("CENTER", close, "CENTER", 0, 0)
+    close.t:SetText("X")
+    close:SetScript("OnClick", function()
+        -- Hide only this compact bar; the route keeps running.
+        LS.flightBarClosed = true
+        f:Hide()
+        if NAV.Bar and NAV.Bar.anchor then
+            pcall(NAV.Bar.anchor)
+        end
+    end)
+    f.close = close
+    f:SetScript("OnHide", function()
+        if NAV.Bar and NAV.Bar.anchor then
+            pcall(NAV.Bar.anchor)
+        end
+    end)
+    LS.flightBar = f
+    return f
+end
+
+function LS.syncFlightBar()
+    local c = nil
+    local top = LS.entries and LS.entries[1]
+    if top and top.flight then
+        c = top.flight
+    else
+        c = LS.flightCopy()
+        if c and top then
+            c = (asNumber((NAV.G and NAV.G.st and NAV.G.st.qid)) == top.qid) and c or nil
+        end
+    end
+    local lanes = NAV.TL and NAV.TL.frame
+    local lanesUp = lanes and lanes.IsShown and lanes:IsShown()
+    if not (c and LS.frame and LS.frame:IsShown()) or lanesUp or LS.flightBarClosed then
+        if LS.flightBar then
+            LS.flightBar:Hide()
+        end
+        if NAV.Bar and NAV.Bar.anchor then
+            pcall(NAV.Bar.anchor)
+        end
+        return
+    end
+    LS.flightBarClosed = nil
+    local f = LS.ensureFlightBar()
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", LS.frame, "BOTTOMLEFT", 0, -LS.FLY_GAP)
+    f:SetWidth(LS.W)
+    f:SetHeight(LS.FLY_H)
+    f.title:SetText(c.line or ("Fly to " .. tostring(c.who or "")))
+    pcall(f.title.SetTextColor, f.title, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
+    local here = NAV.playerPos and NAV.playerPos()
+    local yards = (top and yardsText(top, here)) or ""
+    local dir
+    if here and c.dest and NAV.G and NAV.G.compass then
+        dir = NAV.G.compass(here, c.dest)
+        if dir == "here" then
+            dir = nil
+        end
+    end
+    if dir and yards ~= "" then
+        yards = yards .. " " .. dir
+    end
+    f.yards:SetText(yards)
+    if c.hop and c.hop ~= "" then
+        f.hop:SetText("then " .. tostring(c.hop))
+        f.hop:Show()
+    else
+        f.hop:SetText("")
+        f.hop:Hide()
+    end
+    f.tag:SetText(c.tag and string.upper(c.tag) or "FLIGHT")
+    f:Show()
+    if NAV.Bar and NAV.Bar.Update and NAV.G and NAV.G.BarInfo then
+        -- Refresh the wide bar so, when Three Lanes is later opened, it
+        -- already carries the same copy. It stays hidden while this bar is up.
+        pcall(NAV.Bar.Update, NAV.G.BarInfo(), true)
+    elseif NAV.Bar and NAV.Bar.anchor then
+        pcall(NAV.Bar.anchor)
+    end
 end
 
 -- Show the stack shortly after login when the setting is on.

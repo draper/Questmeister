@@ -116,6 +116,11 @@ function B.ensure()
     f.tag = font(f:CreateFontString(nil, "OVERLAY"), 10)
     f.tag:SetPoint("RIGHT", f.close, "LEFT", -6, 0)
     f.tag:SetTextColor(0.5, 0.55, 0.63)
+    -- "then <landing>" for a flight leg; font is set by font() before any text.
+    f.hop = font(f:CreateFontString(nil, "OVERLAY"), 11)
+    f.hop:SetPoint("RIGHT", f.tag, "LEFT", -8, 0)
+    f.hop:SetTextColor(0.72, 0.78, 0.84)
+    f.hop:Hide()
     f.dist = font(f:CreateFontString(nil, "OVERLAY"), 14)
     f.dist:SetPoint("RIGHT", f.tag, "LEFT", -8, 0)
     f.dist:SetTextColor(1, 1, 1)
@@ -142,7 +147,7 @@ function B.ensure()
         QM.ApplyNeonChrome(f, {
             fill = "light",
             state = "idle",
-            shadow = { f.title, f.dist, f.tag, f.num, f.close and f.close.t },
+            shadow = { f.title, f.dist, f.tag, f.hop, f.num, f.close and f.close.t },
         })
     end
     f:SetScript("OnEnter", function(self)
@@ -188,8 +193,19 @@ function B.Update(info, fresh)
     end
     f.num:SetText(tostring(info.num or ""))
     f.title:SetText(tostring(info.title or ""))
-    f.dist:SetText(tostring(info.dist or ""))
     f.tag:SetText(string.upper(tostring(info.tag or "")))
+    if info.hop and info.hop ~= "" then
+        f.hop:SetText("then " .. tostring(info.hop))
+        f.hop:Show()
+        f.dist:ClearAllPoints()
+        f.dist:SetPoint("RIGHT", f.hop, "LEFT", -8, 0)
+    else
+        f.hop:SetText("")
+        f.hop:Hide()
+        f.dist:ClearAllPoints()
+        f.dist:SetPoint("RIGHT", f.tag, "LEFT", -8, 0)
+    end
+    f.dist:SetText(tostring(info.dist or ""))
     local p = math.max(0, math.min(1, tonumber(info.progress) or 0))
     local lit = math.floor(p * (B.nDots or #B.dots) + 0.5)
     for i, d in ipairs(B.dots) do
@@ -203,7 +219,9 @@ function B.Update(info, fresh)
     B.last = info
     B.hookPanels()
     B.anchor()
-    f:Show()
+    if not B.heldBack then
+        f:Show()
+    end
 end
 
 -- ------------------------------------------------------------------ where it sits
@@ -255,6 +273,7 @@ function B.anchor()
     if not f then
         return
     end
+    B.heldBack = nil
     local mode = B.mode()
     local panel = (mode == "panel") and B.panel() or nil
     local cluster = rawget(_G, "MinimapCluster") or rawget(_G, "Minimap")
@@ -270,6 +289,16 @@ function B.anchor()
         -- Lodestar already sits under the cluster. Hang the route bar under
         -- that stack when it is shown so the two do not occupy the same spot.
         local star = NAV.LS and NAV.LS.frame
+        local flyBar = NAV.LS and NAV.LS.flightBar
+        if flyBar and flyBar.IsShown and flyBar:IsShown() then
+            -- The compact flight bar already sits under Lodestar with the
+            -- same copy; do not stack the wide bar on top of it.
+            f:Hide()
+            B.heldBack = true
+            B.placed = { mode = mode, where = "flightbar", side = "held", width = width, strata = B.strata() }
+            return
+        end
+        B.heldBack = nil
         if star and star.IsShown and star:IsShown() then
             side = hang(f, star, true)
             where = "lodestar"

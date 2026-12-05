@@ -1,4 +1,4 @@
--- Stubbed Lua 5.1 checks for Questmeister 0.2.5 Lodestar V1.
+-- Stubbed Lua 5.1 checks for Questmeister Lodestar (V1 plus V2 states).
 -- Usage: lua5.1 tools/test_lodestar.lua <repo>
 
 local REPO = arg[1] or "."
@@ -102,9 +102,38 @@ local function newObj(objType, parent)
         return v[1], v[2], v[3], v[4]
     end
     o.SetRotation = function(self, ang) self._rot = ang end
-    o.SetFont = function(self, pth, size) self._font = pth; return true end
-    o.SetFontObject = function(self, obj) self._font = obj end
-    o.GetFont = function(self) return self._font end
+    -- Strict: SetText errors on a FontString until a font is set (3af4e45).
+    -- LS_FONT_FAIL modes also cover SetFont failure / empty GetFont fallback.
+    o.SetFont = function(self, path, size, flags)
+        local mode = rawget(_G, "LS_FONT_FAIL")
+        if mode == "error" then
+            error("SetFont failed")
+        end
+        if mode == "false" then
+            return false
+        end
+        if mode == "empty" then
+            self._font = nil
+            return true
+        end
+        self._font = path
+        self._fontSize = size
+        self._fontFlags = flags
+        return true
+    end
+    o.GetFont = function(self)
+        return self._font
+    end
+    o.SetFontObject = function(self, obj)
+        self._fontObject = obj
+        -- Mark the string as having a font, same as the 3af4e45 stub.
+        if obj then
+            self._font = obj
+        end
+    end
+    o.GetStringWidth = function(self)
+        return #(self._text or "") * 7
+    end
     o.SetText = function(self, s)
         if self._type == "FontString" and not self._font then
             error("FontString:SetText(): Font not set")
@@ -168,6 +197,9 @@ function GetPlayerFacing()
 end
 
 QUESTMEISTER_DB = { settings = { lodestar = true, lodestarRows = 3, pickerMode = true, lanesGlass = false } }
+GameFontHighlightSmall = { _font = "Fonts\\FRIZQT__.TTF" }
+_G.GameFontHighlightSmall = GameFontHighlightSmall
+
 
 local NAV = {}
 NAV.on = function(key)
@@ -202,6 +234,11 @@ NAV.G.aimTexture = function(tex, here, dest, facing, rgb)
     tex:SetRotation(ang - facing)
     return true
 end
+NAV.Bar = {
+    anchor = function() end,
+    Update = function() end,
+    shown = function() return false end,
+}
 NAV.PK = {}
 local opened = {}
 NAV.PK.Open = function(row, lane)
@@ -443,6 +480,133 @@ end
 -- Hide cancels the ticker.
 f:Hide()
 ok(LS.ticker == nil or (LS.ticker.cancelled == true), "ticker is cancelled when the panel hides")
+
+
+-- ------------------------------------------------------------------ V2 states and font harness
+local bare = CreateFrame("Frame"):CreateFontString()
+local bareOk, bareErr = pcall(bare.SetText, bare, "hi")
+ok(not bareOk and tostring(bareErr):match("Font not set"), "SetText errors when no font is set")
+
+local function remakePanel()
+    if LS.cancelTicker then
+        LS.cancelTicker()
+    end
+    LS.frame = nil
+    LS.rows = nil
+    LS.flightBar = nil
+    LS.flightBarClosed = nil
+    return LS.ensure()
+end
+
+for _, mode in ipairs({ "error", "false", "empty" }) do
+    _G.LS_FONT_FAIL = mode
+    local loadOk, loadErr = pcall(function()
+        local nf = remakePanel()
+        nf:Show()
+        LS.paint(entries)
+    end)
+    ok(loadOk, "panel load is safe when SetFont mode is " .. mode .. (loadOk and "" or (": " .. tostring(loadErr))))
+    local clickOk, clickErr = pcall(function()
+        local r = LS.rows and LS.rows[1]
+        if r and r.GetScript and r:GetScript("OnClick") then
+            r:GetScript("OnClick")(r)
+        else
+            LS.click(entries[1])
+        end
+        -- a paint after the click is the same path as a live row refresh
+        LS.paint(LS.entries or entries)
+    end)
+    ok(clickOk, "row click is safe when SetFont mode is " .. mode .. (clickOk and "" or (": " .. tostring(clickErr))))
+    local fs = LS.rows and LS.rows[1] and LS.rows[1].line1
+    ok(fs and (fs._fontObject == GameFontHighlightSmall or fs._font), "setFont falls back when SetFont mode is " .. mode)
+end
+_G.LS_FONT_FAIL = nil
+f = remakePanel()
+f:Show()
+
+-- Single quest: wrap collapses to one 256x56 top row.
+LS.paint({ entries[1] })
+ok(f:GetHeight() == LS.TOP_H and f:GetWidth() == LS.W, "single quest wrap is 256 by 56")
+ok(LS.rows[1]._shown and not LS.rows[2]._shown and not LS.rows[3]._shown, "single quest shows only the top row")
+ok(LS.rows[1]._h == LS.TOP_H, "single quest top row is 56 tall")
+
+-- Elite: orange + after the name, gold star only if top pick, no orange chrome.
+local elite = {
+    qid = 176, title = "Kill Hogger", lane = "quest",
+    row = { questID = 176, title = "Kill Hogger" },
+    dest = { map = 1429, x = 0.26, y = 0.80, _yards = 220 }, yards = 220,
+    verb = "Kill", place = "Hogger Hill", starred = true, elite = true,
+}
+LS.paint({ elite })
+ok(LS.rows[1].plus and LS.rows[1].plus._shown, "elite shows a plus after the name")
+local pc = LS.rows[1].plus._tc or {}
+ok(near(pc[1], 1) and near(pc[2], 0.541176) and near(pc[3], 0.239216), "elite plus is #FF8A3D")
+ok(LS.rows[1].star and LS.rows[1].star._shown, "gold star shows only when the row is the top pick")
+ok(not (LS.rows[1].line1._text or ""):match("%+"), "elite plus is not baked into the title string")
+local neoV2 = QM.NeonInfo(f)
+ok(neoV2 and neoV2.fillAlpha == 0.73, "elite wrap still uses Light 73 percent fill")
+-- No orange on the wrap chrome itself.
+ok(f:GetAlpha() == 1, "elite wrap does not SetAlpha the frame")
+
+local eliteQuiet = {
+    qid = 176, title = "Kill Hogger", lane = "quest",
+    row = { questID = 176, title = "Kill Hogger" },
+    dest = { map = 1429, x = 0.26, y = 0.80, _yards = 220 }, yards = 220,
+    verb = "Kill", place = "Hogger Hill", starred = false, elite = true,
+}
+LS.paint({ elite, eliteQuiet })
+ok(LS.rows[1].star._shown and not LS.rows[2].star._shown, "gold star is only on the starred top pick")
+ok(LS.rows[2].plus._shown and not LS.rows[2].star._shown, "a lower elite row still gets the plus, not the star")
+
+-- Flight: short "Fly to <master>", wing badge, compact 256x40 bar 8 px under the wrap.
+NAV.G.st = { qid = 6, title = "Kobold Laborers", path = { { map = 1453, x = 0.66, y = 0.62 } }, pi = 1 }
+NAV.G.flightCopy = function()
+    return {
+        who = "Dungar Longdrink",
+        verb = "Fly to",
+        line = "Fly to Dungar Longdrink",
+        hop = "Lakeshire",
+        dest = { map = 1453, x = 0.66, y = 0.62, _yards = 40 },
+        place = "the Trade District",
+        tag = "Flight",
+        verbKey = "flightstart",
+    }
+end
+local flyEntry = {
+    qid = 6, title = "Kobold Laborers", lane = "quest",
+    row = { questID = 6, title = "Kobold Laborers" },
+    dest = { map = 1429, x = 0.49, y = 0.27, _yards = 140 }, yards = 140,
+    verb = "Kill", count = "3/12", place = "Echo Ridge Mine", starred = false, elite = false,
+}
+if lanes and lanes.Hide then
+    lanes:Hide()
+end
+LS.flightBarClosed = nil
+LS.paint({ flyEntry, entries[2] })
+ok(flyEntry.verb == "Fly to" and flyEntry.title == "Dungar Longdrink", "flight row reads Fly to the master")
+ok(flyEntry.count == nil, "flight row drops the objective count")
+ok(flyEntry.dest and flyEntry.dest.x == 0.66, "flight arrow aims at the flight master")
+ok(LS.rows[1].wing and LS.rows[1].wing._shown, "wing badge is shown on the guided flight row")
+ok(LS.rows[1].wing._tex and LS.rows[1].wing._tex:match("glyph%-wing"), "wing uses glyph-wing")
+local wr, wg, wb = vc(LS.rows[1].wing)
+ok(near(wr, qr) and near(wg, qg) and near(wb, qb), "wing is tinted with the lane colour")
+local bar = LS.flightBar
+ok(bar and bar._shown, "compact flight bar is shown")
+ok(bar._w == LS.W and bar._h == LS.FLY_H, "compact flight bar is 256 by 40")
+local bp1, bp2, bp3, bp4, bp5 = bar:GetPoint(1)
+ok(bp1 == "TOPLEFT" and bp2 == f and bp3 == "BOTTOMLEFT" and bp5 == -LS.FLY_GAP,
+    "compact flight bar sits 8 px under the wrap")
+ok((bar.title._text or ""):match("Dungar Longdrink"), "compact bar title is Fly to the master")
+ok((bar.hop._text or ""):match("then Lakeshire"), "compact bar shows then <landing>")
+ok((bar.tag._text or ""):upper() == "FLIGHT", "compact bar tag is FLIGHT")
+if lanes then
+    lanes:Show()
+    LS.onLanesOpened()
+    ok(not bar._shown, "compact bar hides when Three Lanes is open")
+    lanes:Hide()
+    LS.onLanesClosed()
+    ok(bar._shown, "compact bar returns when Three Lanes closes")
+end
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then

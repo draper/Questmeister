@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: Questmeister
-## Notes: Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one; Shortest Path Forever walks it. Reads Questie read-only. /questmeister
+## Title: Questmeister (Lodestar V2 exp)
+## Notes: Experimental Lodestar V2 (single, flight, elite). Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one; Shortest Path Forever walks it. Reads Questie read-only. /questmeister
 ## Author: Questmeister
-## Version: 0.2.5.3
+## Version: 0.2.5-v2exp
 ## SavedVariables: QUESTMEISTER_DB
 ## OptionalDeps: Questie, QuestieDB, ShortestPathForever, GrokbotConnect
 
