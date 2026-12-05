@@ -10,7 +10,10 @@ local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuest
 -- level strip checks, Best set). Same data as 0.5.0: prepareQuestLogGroups, the
 -- Zone Feed, the Questie adapter (read-only) and NAV. No new main-chunk locals.
 NAV.TL = {
-    W = 860, H = 560, COLW = 270, GAP = 11, TOP = -118, FOOT = 44,
+    W = 860, H = 570, COLW = 270, GAP = 11, TOP = -118, FOOT = 54,
+    HINT_H = 36, HINT_Y = 12,   -- two 10 px lines, 12 px above the frame edge (6+ px above the rim)
+    FOOT_HELP = 54, H_OPEN = 570,   -- help text visible
+    FOOT_ROUTE = 12, H_ROUTE = 528, -- help hidden while a route is on (same lane area, shorter frame)
     tab = "zones", open = {}, pools = {}, heads = {},
     GOLD = { 0.90, 0.76, 0.36 }, -- kept only as a fallback; chrome no longer uses gold
     STAR_COL = { 0.957, 0.773, 0.259 }, -- #F4C542, top-pick star only
@@ -971,13 +974,14 @@ function NAV.TL.ensure()
         hint:SetWordWrap(true)
     end
     hint:SetJustifyV("TOP")
-    hint:SetHeight(36)
-    hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 6)
-    hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 6)
+    hint:SetHeight(T.HINT_H)
+    hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, T.HINT_Y)
+    hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, T.HINT_Y)
     hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Shift-click a Questing or Turn In quest to read its text.")
     f.hint = hint
 
     f:SetScript("OnShow", function()
+        NAV.TL.applyFoot()
         NAV.TL.paint()
         NAV.TL.startSavedTicker()
     end)
@@ -2298,7 +2302,60 @@ function NAV.TL.paint()
     end
 end
 
+-- True when Questmeister is guiding a picked route (bar has the next step).
+function NAV.TL.routeOn()
+    return (NAV.G and NAV.G.Active and NAV.G.Active()) or (NAV.PK and NAV.PK.chosen) and true or false
+end
+
+-- Size the footer: two-line help when idle, or a short clear pad while a route is on.
+function NAV.TL.applyFoot()
+    local T = NAV.TL
+    local f = T.frame
+    if not f then
+        return
+    end
+    local on = T.routeOn()
+    if on then
+        T.FOOT, T.H = T.FOOT_ROUTE, T.H_ROUTE
+        if f.hint then
+            f.hint:Hide()
+        end
+    else
+        T.FOOT, T.H = T.FOOT_HELP, T.H_OPEN
+        if f.hint then
+            f.hint:Show()
+        end
+    end
+    f:SetHeight(T.H)
+    if T.lanes then
+        local n = 0
+        for _, key in ipairs({ "pick", "quest", "turn" }) do
+            n = n + 1
+            local p = T.lanes[key]
+            if p then
+                local x = 14 + (n - 1) * (T.COLW + T.GAP)
+                p:ClearAllPoints()
+                p:SetPoint("TOPLEFT", f, "TOPLEFT", x, T.TOP)
+                p:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, T.FOOT)
+            end
+        end
+    end
+end
+
 function NAV.TL.toggle(show)
+    -- Do not build the list at login just to hide it.
+    if show == false and not NAV.TL.frame then
+        if QM.db then
+            local s = QM.db().settings
+            if s then
+                s.mainShown = false
+            end
+        end
+        if NAV.Bar and NAV.Bar.syncToggle then
+            NAV.Bar.syncToggle()
+        end
+        return
+    end
     local f = NAV.TL.ensure()
     if show == true then
         f:Show()
@@ -2309,8 +2366,22 @@ function NAV.TL.toggle(show)
     else
         f:Show()
     end
-    if f:IsShown() then
+    local open = f:IsShown() and true or false
+    if QM.db then
+        local s = QM.db().settings
+        if s then
+            s.mainShown = open
+        end
+    end
+    if open then
+        NAV.TL.applyFoot()
         NAV.TL.paint()
+    end
+    if NAV.Bar and NAV.Bar.syncToggle then
+        NAV.Bar.syncToggle()
+    end
+    if NAV.Bar and NAV.Bar.anchor then
+        NAV.Bar.anchor()
     end
 end
 
@@ -2345,7 +2416,11 @@ function NAV.TL.Select(qid, row, lane)
         end
     end
     local f = NAV.TL.ensure()
-    f:Show()
+    -- Honor the hidden state: a Lodestar click or route change must not force the list open.
+    if f:IsShown() then
+        f:Show()
+        NAV.TL.applyFoot()
+    end
     NAV.TL.markSelected(qid)
     -- Existing route start only. Lodestar must not own routing.
     if NAV.on("pickerMode") and NAV.PK and NAV.PK.Open then

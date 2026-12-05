@@ -91,6 +91,7 @@ local NAV = {
         lanesGlass = false,         -- 0.2.4: optional 73% fill on Three Lanes; solid is the default
         lodestar = true,            -- 0.2.5: minimized three-lane flow under the minimap
         lodestarRows = 3,           -- 0.2.5: tracked rows shown (1 to 4)
+        mainShown = false,          -- 0.2.5.7: main list starts hidden; written on toggle, not restored at login
     },
 }
 

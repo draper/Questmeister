@@ -1,4 +1,4 @@
--- Questmeister NavBar.lua (0.2.4, Dec 5 2026): the active route bar, neon chrome.
+-- Questmeister NavBar.lua (0.2.5.7, Dec 5 2026): the active route bar, neon chrome.
 local _, QM = ...
 local NAV = QM.NAV
 
@@ -16,8 +16,13 @@ local NAV = QM.NAV
 -- the world map's OnShow and OnHide, and on every NAV.Bar.Update.
 local B = { dots = {} }
 NAV.Bar = B
-B.W, B.H, B.TOP = 380, 26, -32
+B.W, B.H, B.TOP = 380, 36, -32
 B.GAP = 4
+B.PAD = 5          -- clear space above and below the 14 px type, inside the rim
+B.RIM_IN = 5       -- neon rim occupies this many px inward from the frame edge
+B.TITLE_SIZE = 14
+B.TAG_SIZE = 10
+B.TOGGLE_W = 22
 B.MODES = { panel = true, minimap = true, top = true }
 B.BACK = { 0.043, 0.059, 0.078, 0.97 }      -- #0B0F14
 B.EDGE = { 0.17, 0.24, 0.29, 1 }
@@ -41,7 +46,7 @@ function B.layout(width)
     for i = #B.dots + 1, n do
         local d = f:CreateTexture(nil, "ARTWORK")
         d:SetSize(B.TRACK_DOT, 2)
-        d:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", (i - 1) * B.TRACK_STEP + 4, 1)
+        d:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", (i - 1) * B.TRACK_STEP + 4, B.RIM_IN + 1)
         B.dots[i] = d
     end
     for i, d in ipairs(B.dots) do
@@ -113,20 +118,70 @@ function B.ensure()
             GameTooltip:Hide()
         end
     end)
-    f.tag = font(f:CreateFontString(nil, "OVERLAY"), 10)
+    f.tag = font(f:CreateFontString(nil, "OVERLAY"), B.TAG_SIZE)
     f.tag:SetPoint("RIGHT", f.close, "LEFT", -6, 0)
     f.tag:SetTextColor(0.5, 0.55, 0.63)
-    f.dist = font(f:CreateFontString(nil, "OVERLAY"), 14)
+    if f.tag.SetJustifyV then
+        f.tag:SetJustifyV("MIDDLE")
+    end
+    f.dist = font(f:CreateFontString(nil, "OVERLAY"), B.TITLE_SIZE)
     f.dist:SetPoint("RIGHT", f.tag, "LEFT", -8, 0)
     f.dist:SetTextColor(1, 1, 1)
-    f.title = font(f:CreateFontString(nil, "OVERLAY"), 14)
+    if f.dist.SetJustifyV then
+        f.dist:SetJustifyV("MIDDLE")
+    end
+    f.title = font(f:CreateFontString(nil, "OVERLAY"), B.TITLE_SIZE)
     f.title:SetPoint("LEFT", f.badgeEdge, "RIGHT", 6, 0)
     f.title:SetPoint("RIGHT", f.dist, "LEFT", -8, 0)
     f.title:SetJustifyH("LEFT")
+    if f.title.SetJustifyV then
+        f.title:SetJustifyV("MIDDLE")
+    end
     if f.title.SetWordWrap then
         f.title:SetWordWrap(false)
     end
     f.title:SetTextColor(1, 1, 1)
+    local tog = CreateFrame("Button", "QuestmeisterListToggle", f)
+    tog:SetSize(B.TOGGLE_W, B.TOGGLE_W)
+    tog:SetPoint("RIGHT", f.close, "LEFT", -4, 0)
+    tog.bg = tog:CreateTexture(nil, "BACKGROUND")
+    tog.bg:SetAllPoints(tog)
+    tog.bg:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
+    tog.edge = tog:CreateTexture(nil, "BORDER")
+    tog.edge:SetAllPoints(tog)
+    tog.edge:SetColorTexture(0.529, 0.800, 1.0, 1)
+    tog.inner = tog:CreateTexture(nil, "ARTWORK")
+    tog.inner:SetPoint("TOPLEFT", tog, "TOPLEFT", 1, -1)
+    tog.inner:SetPoint("BOTTOMRIGHT", tog, "BOTTOMRIGHT", -1, 1)
+    tog.inner:SetColorTexture(16 / 255, 22 / 255, 28 / 255, 0.92)
+    tog.t = font(tog:CreateFontString(nil, "OVERLAY"), 11)
+    tog.t:SetPoint("CENTER", tog, "CENTER", 0, 0)
+    tog.t:SetText("Q")
+    tog.t:SetTextColor(0.84, 0.90, 0.96)
+    tog:SetScript("OnClick", function()
+        if Questmeister and Questmeister.ToggleMain then
+            Questmeister.ToggleMain()
+        elseif NAV.TL and NAV.TL.toggle then
+            NAV.TL.toggle()
+        end
+        B.syncToggle()
+    end)
+    tog:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
+            GameTooltip:SetText(open and "Hide the quest list" or "Show the quest list", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    tog:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    f.toggle = tog
+    f.tag:ClearAllPoints()
+    f.tag:SetPoint("RIGHT", tog, "LEFT", -6, 0)
     B.frame = f
     B.layout(B.W)
     if f.edge then
@@ -201,9 +256,14 @@ function B.Update(info, fresh)
     end
     B.tip = info.tip
     B.last = info
+    f.title:SetTextColor(1, 1, 1)
     B.hookPanels()
     B.anchor()
+    B.syncToggle()
     f:Show()
+    if NAV.TL and NAV.TL.applyFoot then
+        NAV.TL.applyFoot()
+    end
 end
 
 -- ------------------------------------------------------------------ where it sits
@@ -239,15 +299,32 @@ end
 local function hang(f, rel, rightAligned, width)
     local k = ((rel.GetEffectiveScale and rel:GetEffectiveScale()) or 1) / ((f.GetEffectiveScale and f:GetEffectiveScale()) or 1)
     local bottom = rel.GetBottom and rel:GetBottom()
-    local flip = bottom ~= nil and (bottom * k - B.GAP - B.H) < 0
+    local floorY = B.actionTop()
+    local flip = bottom ~= nil and (bottom * k - B.GAP - B.H) < floorY
     f:ClearAllPoints()
     local me = rightAligned and "RIGHT" or "LEFT"
     if flip then
+        -- Bottom of the bar is fixed; extra height grows upward.
         f:SetPoint("BOTTOM" .. me, rel, "TOP" .. me, 0, B.GAP)
     else
         f:SetPoint("TOP" .. me, rel, "BOTTOM" .. me, 0, -B.GAP)
     end
     return flip and "above" or "below"
+end
+
+-- Top of the default action bars, or a modest lift if that frame is absent.
+function B.actionTop()
+    local mb = rawget(_G, "MainMenuBar")
+    if not mb then
+        return 0
+    end
+    if mb.IsShown and mb:IsShown() and mb.GetTop then
+        local top = mb:GetTop()
+        if type(top) == "number" and top > 0 then
+            return top
+        end
+    end
+    return 80
 end
 
 function B.anchor()
@@ -265,10 +342,8 @@ function B.anchor()
         f:SetWidth(width)
         side = hang(f, panel, false)
         where = "panel"
-    elseif mode ~= "top" and cluster then
+    elseif mode == "minimap" and cluster then
         f:SetWidth(width)
-        -- Lodestar already sits under the cluster. Hang the route bar under
-        -- that stack when it is shown so the two do not occupy the same spot.
         local star = NAV.LS and NAV.LS.frame
         if star and star.IsShown and star:IsShown() then
             side = hang(f, star, true)
@@ -277,6 +352,15 @@ function B.anchor()
             side = hang(f, cluster, true)
             where = "minimap"
         end
+    elseif mode ~= "top" then
+        -- Main list is hidden (or not yet made): keep the bar as the always-on
+        -- control, just above the action bars. Extra height grows upward.
+        f:SetWidth(width)
+        local lift = B.actionTop() + B.GAP
+        f:ClearAllPoints()
+        f:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, lift)
+        side = "up"
+        where = "bottom"
     else
         f:SetWidth(width)
         f:ClearAllPoints()
@@ -324,10 +408,46 @@ function B.setMode(mode)
     return true
 end
 
-function B.Hide()
+function B.syncToggle()
+    local f = B.frame
+    if not (f and f.toggle and f.toggle.t) then
+        return
+    end
+    local open = NAV.TL and NAV.TL.shown and NAV.TL.shown()
+    f.toggle.t:SetText("Q")
+    local a = open and 1 or 0.7
+    if f.toggle.edge and f.toggle.edge.SetVertexColor then
+        f.toggle.edge:SetVertexColor(0.529, 0.800, 1.0, a)
+    end
+    if f.toggle.t.SetTextColor then
+        f.toggle.t:SetTextColor(open and 1 or 0.84, open and 1 or 0.90, open and 1 or 0.96)
+    end
+end
+
+-- Clear the route text but keep the bar up so the list toggle stays on screen.
+function B.idle()
+    local f = B.ensure()
     B.tip = nil
     B.last = nil
-    if B.frame then
-        B.frame:Hide()
+    f.num:SetText("")
+    f.title:SetText("No route")
+    f.dist:SetText("")
+    f.tag:SetText("")
+    if f.num.SetTextColor then
+        f.title:SetTextColor(0.62, 0.70, 0.76)
     end
+    for _, d in ipairs(B.dots) do
+        d:SetColorTexture(B.OFF[1], B.OFF[2], B.OFF[3], 1)
+    end
+    B.syncToggle()
+    B.anchor()
+    f:Show()
+    if NAV.TL and NAV.TL.applyFoot then
+        NAV.TL.applyFoot()
+    end
+    return f
+end
+
+function B.Hide()
+    B.idle()
 end

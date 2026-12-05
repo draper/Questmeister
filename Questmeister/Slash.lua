@@ -119,7 +119,20 @@ local function registerOptionsPanel()
     end
 end
 
+function Questmeister.ToggleMain(show)
+    if NAV.TL and NAV.TL.toggle then
+        NAV.TL.toggle(show)
+        return NAV.TL.shown and NAV.TL.shown() or false
+    end
+    return false
+end
+
+function Questmeister_ToggleMain(show)
+    return Questmeister.ToggleMain(show)
+end
+
 SLASH_QUESTMEISTER1 = "/questmeister"
+SLASH_QUESTMEISTER2 = "/qm"
 SlashCmdList.QUESTMEISTER = function(msg)
     msg = string.lower(strtrim(msg or ""))
     local store = db()
@@ -145,6 +158,8 @@ SlashCmdList.QUESTMEISTER = function(msg)
         else
             print(P .. "elite quests hidden on the zone-grouped log (default)")
         end
+    elseif msg == "toggle" or msg == "quests toggle" then
+        Questmeister.ToggleMain()
     elseif msg == "quests" or msg == "quest" or msg == "log" or msg == "questlog" or msg == "lanes" then
         toggleQuestLogFrame()
     elseif msg == "quests old" or msg == "oldlist" then
@@ -228,6 +243,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         NAV.Recalc("print")
         NAV.PrintTrip()
     elseif msg == "trip clear" then
+        NAV.readoutForced = nil
         NAV.Clear()
         NAV.PK.Clear()
     elseif msg == "trip reroute" then
@@ -235,6 +251,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         NAV.Recalc("reroute")
     elseif msg == "trip show" then
         NAV.readoutHidden = false
+        NAV.readoutForced = true
         NAV.UpdateReadout()
     elseif msg == "strip" then
         NAV.PrintStrip()
@@ -270,8 +287,13 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
     end
+end
+
+SLASH_QUESTMEISTERTGL1 = "/qmt"
+SlashCmdList.QUESTMEISTERTGL = function()
+    Questmeister.ToggleMain()
 end
 
 local boot = CreateFrame("Frame")
@@ -286,10 +308,23 @@ boot:SetScript("OnEvent", function(_, event, name)
         end
         db()
         registerOptionsPanel()
-        if C_Timer and C_Timer.After and NAV.LS and NAV.LS.sync then
-            C_Timer.After(0.2, function()
+        -- Always start with the main list hidden. mainShown is stored on toggle
+        -- but is not restored at login, so the route bar stays the always-on control.
+        local function bootUI()
+            if NAV.TL and NAV.TL.toggle then
+                NAV.TL.toggle(false)
+            end
+            if NAV.Bar and NAV.Bar.idle then
+                NAV.Bar.idle()
+            end
+            if NAV.LS and NAV.LS.sync then
                 NAV.LS.sync()
-            end)
+            end
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, bootUI)
+        else
+            bootUI()
         end
     end
 end)

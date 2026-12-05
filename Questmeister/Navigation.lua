@@ -1183,7 +1183,11 @@ end
 function NAV.UpdateReadout()
     local stops = NAV.trip.stops or {}
     local hasNoLoc = next(NAV.noLoc) ~= nil
-    if not NAV.on("navReadout") or NAV.readoutHidden or (#stops == 0 and not hasNoLoc) then
+    local barUp = NAV.Bar and NAV.Bar.frame and NAV.Bar.frame.IsShown and NAV.Bar.frame:IsShown()
+    -- The neon route bar now carries the next step. Keep this older trip board hidden
+    -- unless the player asked for it with /questmeister trip show (NAV.readoutForced).
+    if (not NAV.on("navReadout") or NAV.readoutHidden or (#stops == 0 and not hasNoLoc)
+            or (barUp and not NAV.readoutForced)) then
         if NAV.readout then
             NAV.readout:Hide()
         end

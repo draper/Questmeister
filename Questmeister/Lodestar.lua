@@ -1,4 +1,4 @@
--- Questmeister Lodestar.lua (0.2.5.4): the minimized Pick Up / Questing / Turn In
+-- Questmeister Lodestar.lua (0.2.5.7): the minimized Pick Up / Questing / Turn In
 -- flow, as a stack under the minimap. One row per tracked quest, each with a
 -- lane-coloured glyph, a live arrow and yards. A click opens Three Lanes beside
 -- this panel and starts the route through the existing Lanes select; this file
@@ -22,6 +22,7 @@ QM.LS = LS
 LS.W = 256
 LS.TOP_H = 56
 LS.ROW_H = 26
+LS.BOTTOM_PAD = 6     -- extra wrap height so the last row sits clear of the rim
 LS.GAP = 18           -- pixels under the minimap cluster
 LS.LANES_GAP = -12    -- Three Lanes TOPRIGHT to this panel's TOPLEFT
 LS.TICK = 0.1
@@ -760,7 +761,8 @@ function LS.click(entry)
     elseif T and T.markSelected then
         -- Fall back: paint the selection, then the existing click path.
         local f = T.ensure and T.ensure() or T.frame
-        if f then
+        -- Do not force the main list open; the route bar is the always-on control.
+        if f and f:IsShown() then
             f:Show()
         end
         T.markSelected(entry.qid)
@@ -928,6 +930,7 @@ function LS.paint(entries)
             end
         end
     end
+    h = h + (LS.BOTTOM_PAD or 0)
     f:SetHeight(h)
     f:SetWidth(LS.W)
     LS.applyHeaderBand(f)
