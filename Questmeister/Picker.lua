@@ -743,6 +743,8 @@ function PK.ensureStrip()
         s:SetClipsChildren(true)
     end
     s:EnableMouse(true)
+    s:SetFrameStrata("FULLSCREEN_DIALOG")
+    s:SetToplevel(true)
     s:SetScript("OnEnter", function(self)
         if GameTooltip and self.tip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -912,6 +914,7 @@ function PK.paintStrip()
     local h = -y + 20
     s:SetHeight(h)
     s:Show()
+    s:Raise()
     PK.fitLanes(h + 4)
     PK.refreshNote()
     return s:IsVisible() and true or false
@@ -951,7 +954,10 @@ function PK.Open(row)
     PK.hookMap()
     PK.Draw()
     -- 0.2.1: the options show in the main frame's route strip; no separate box any more.
-    if not PK.paintStrip() then
+    local okStrip, shown = xpcall(PK.paintStrip, tostring)
+    if not okStrip then
+        print("|cff88ccffQuestmeister|r " .. tostring(shown))
+    elseif not shown then
         NAV.P(tostring(#cands) .. " route" .. (#cands == 1 and "" or "s") .. " for " .. tostring(t.title) .. ". Open the Questmeister panel to pick one, or click a numbered pin on the map.")
     end
     return true
