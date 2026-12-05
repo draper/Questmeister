@@ -114,13 +114,15 @@ end
 
 -- What the click is about: stage, destination points, source, and (questing only)
 -- the finisher spot used by the "on the way to turn-in" candidate.
-function PK.targets(row)
+function PK.targets(row, lane)
     local A = QuestieFeedAdapter
     local qid = asNumber(row.questID)
     local title = tostring(row.title or ("Quest " .. tostring(qid)))
     local logRow = (row.turnin and type(row.row) == "table") and row.row or row
     local t = { qid = qid, title = title, points = {} }
-    if row.available then
+    -- A click in the Pick Up lane is always a giver run, even if the row also
+    -- looks like a turn-in.
+    if lane == "pick" or row.available then
         t.stage, t.noun = "pickup", "giver spot"
         local pts, name = PK.actorPoints(pcallVal(A.Field, qid, "startedBy"))
         t.points, t.source, t.who = pts, "Questie giver spawns", name
@@ -347,30 +349,35 @@ function PK.openMap()
     return api
 end
 
--- Canvas fractions for a game point on OpenMap's stitched canvas, using the axis order
--- PK.stitchMode chose for this draw ("xy" or "yx"), or nil.
+-- Canvas fractions for a game point on OpenMap's stitched canvas, or nil.
+-- WorldFromMap takes uiMap fractions (the same space our points use); MapFromWorld
+-- puts them on the map the canvas is tied to. CanvasFromWorldPos wants continent
+-- 0 or 1 plus world yards, so this path does not use it.
 function PK.stitched(api, p)
-    if not (api and PK.stitchMode and type(api.CanvasFromWorldPos) == "function") then
+    if not (api and PK.stitchMode and type(api.WorldFromMap) == "function" and type(api.MapFromWorld) == "function") then
         return nil
     end
-    local wx, wy, inst = ZF.worldPos(p.map, p.x, p.y)
-    if not (wx and wy and inst) then
+    local W = PK.map()
+    local shown = W and W.GetMapID and pcallVal(W.GetMapID, W)
+    if not (p and p.map and p.x and p.y and shown) then
         return nil
     end
-    if PK.stitchMode == "yx" then
-        wx, wy = wy, wx
+    local ok, u, v = pcall(api.WorldFromMap, p.map, p.x, p.y)
+    u, v = ok and public(u), ok and public(v)
+    if type(u) ~= "number" or type(v) ~= "number" or u ~= u or v ~= v then
+        return nil
     end
-    local ok, cx, cy = pcall(api.CanvasFromWorldPos, inst, wx, wy)
-    cx, cy = ok and public(cx), ok and public(cy)
+    local okC, cx, cy = pcall(api.MapFromWorld, shown, u, v)
+    cx, cy = okC and public(cx), okC and public(cy)
     if type(cx) ~= "number" or type(cy) ~= "number" or cx ~= cx or cy ~= cy then
         return nil
     end
     return cx, cy
 end
 
--- Pick the world axis order OpenMap expects by placing the middle of the shown map: on the
--- stitched canvas the shown map keeps its own 0..1 fractions, so the right order lands near
--- (0.5, 0.5). Neither order matching turns the stitched path off for this draw.
+-- Prove the stitched path by placing the middle of the shown map: on the stitched
+-- canvas that map keeps its own 0..1 fractions, so a good result lands near
+-- (0.5, 0.5). A miss turns the stitched path off for this draw.
 function PK.calibrateStitch()
     PK.stitchMode = nil
     local api = PK.openMap()
@@ -379,13 +386,10 @@ function PK.calibrateStitch()
     if not shown then
         return nil
     end
-    local mid = { map = shown, x = 0.5, y = 0.5 }
-    for _, mode in ipairs({ "xy", "yx" }) do
-        PK.stitchMode = mode
-        local cx, cy = PK.stitched(api, mid)
-        if cx and math.abs(cx - 0.5) < 0.02 and math.abs(cy - 0.5) < 0.02 then
-            return api
-        end
+    PK.stitchMode = "map"
+    local cx, cy = PK.stitched(api, { map = shown, x = 0.5, y = 0.5 })
+    if cx and math.abs(cx - 0.5) < 0.02 and math.abs(cy - 0.5) < 0.02 then
+        return api
     end
     PK.stitchMode = nil
     return nil
@@ -931,13 +935,13 @@ function PK.ClearAll()
     NAV.CancelSPF(PK.OLD_OWNER)
 end
 
-function PK.Open(row)
+function PK.Open(row, lane)
     local qid = type(row) == "table" and asNumber(row.questID)
     if not qid then
         return false
     end
     PK.ClearAll() -- before anything else, including the no-candidates return below
-    local ok, t = pcall(PK.targets, row)
+    local ok, t = pcall(PK.targets, row, lane)
     if not ok then
         log("picker error: " .. tostring(t))
         return false
@@ -1105,7 +1109,7 @@ function NAV.OnRowClick(btn, mouseButton)
     if NAV.on("pickerMode") and mouseButton ~= "RightButton" then
         local row = btn and btn.questRow
         if type(row) == "table" and asNumber(row.questID) then
-            return PK.Open(row)
+            return PK.Open(row, btn.laneKey)
         end
     end
     return baseRowClick(btn, mouseButton)
