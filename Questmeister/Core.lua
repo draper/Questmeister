@@ -82,6 +82,7 @@ local NAV = {
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
         navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
         navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Ed, Dec 5: on by default)
+        navPopup = true,            -- Dec 5 2026: next-step popup beside the clicked row, strip row or pin (Popup.lua)
         navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
         navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until Ed rules on timers
     },

@@ -1256,6 +1256,9 @@ function PK.pin(i, x, y, c, cand)
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
             PK.Pick(self.candNum)
+            if NAV.Pop then
+                NAV.Pop.Show(self)
+            end
         end)
         b:SetScript("OnEnter", function(self)
             if GameTooltip and self.tip then
@@ -1539,6 +1542,9 @@ function PK.stripRow(s, i)
     r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
     r:SetScript("OnClick", function(self)
         PK.Pick(self.candNum)
+        if NAV.Pop then
+            NAV.Pop.Show(self)
+        end
     end)
     s.rows[i] = r
     return r
@@ -1702,7 +1708,7 @@ function PK.noLocation(t)
     if NAV.Bar then
         NAV.Bar.Update({
             title = obj and NAV.G.objectiveLine(obj, t.objFrom, nil) or (who and ((t.stage == "turnin" and "Turn in to " or "Talk to ") .. who) or tostring(t.title)),
-            dist = "location unknown", tag = "NO LOCATION", progress = 0, color = { 0.6, 0.65, 0.72 },
+            quest = tostring(t.title), dist = "location unknown", tag = "NO LOCATION", progress = 0, color = { 0.6, 0.65, 0.72 },
             tip = line .. "\nNeither Questie nor ForeverDB has a spot for it yet.",
         }, true)
     end
@@ -1928,6 +1934,9 @@ end
 -- the route Questmeister sent off Shortest Path Forever.
 function PK.Cancel()
     local had = PK.cands ~= nil
+    if NAV.Pop then
+        NAV.Pop.Hide("cleared")
+    end
     PK.Clear()
     NAV.CancelSPF(PK.OLD_OWNER)
     NAV.P(had and "picker cleared, guide stopped, any Shortest Path route Questmeister sent cancelled." or "picker was already empty; any Shortest Path route Questmeister sent cancelled.")
@@ -2030,6 +2039,12 @@ function PK.BuildOptions(panel, x, y)
         end
     end)
     y = y - 28
+    local popup = check("navPopup", "Next-step popup (beside what you click)", y, function(on)
+        if not on and NAV.Pop then
+            NAV.Pop.Hide("setting off")
+        end
+    end)
+    y = y - 28
     local pulse = check("navDotPulse", "Route pulse (uses a timer while a route is picked; off by default)", y, function(on)
         PK.setPulse(on)
     end)
@@ -2039,6 +2054,7 @@ function PK.BuildOptions(panel, x, y)
         own:SetChecked(NAV.on("navOwn"))
         arrow:SetChecked(NAV.on("navLiveArrow"))
         mini:SetChecked(NAV.on("navMinimap"))
+        popup:SetChecked(NAV.on("navPopup"))
         pulse:SetChecked(NAV.on("navDotPulse"))
     end
 end
@@ -2050,7 +2066,11 @@ function NAV.OnRowClick(btn, mouseButton)
     if NAV.on("pickerMode") and mouseButton ~= "RightButton" then
         local row = btn and btn.questRow
         if type(row) == "table" and asNumber(row.questID) then
-            return PK.Open(row, btn.laneKey)
+            local handled = PK.Open(row, btn.laneKey)
+            if NAV.Pop then
+                NAV.Pop.Show(btn)   -- the next step, beside the row that was clicked
+            end
+            return handled
         end
     end
     return baseRowClick(btn, mouseButton)

@@ -497,6 +497,9 @@ end
 -- The route is done: drop the picker's routes too (they were for this route).
 function G.Finish()
     G.Stop(true)
+    if NAV.Pop then
+        NAV.Pop.Hide("route done")   -- not in G.Stop: a step change stops and restarts, and the popup follows it
+    end
     local PK = NAV.PK
     if PK and PK.chosen then
         PK.Clear()
@@ -581,7 +584,7 @@ function G.BarInfo()
             .. (rem and (", " .. string.format("%d yd", rem)) or "")
     end
     return {
-        num = st.num, color = st.color, title = title,
+        num = st.num, color = st.color, title = title, quest = st.title,
         dist = distText,
         tag = st.reached and "HERE" or (st.how == "other continent") and "OTHER CONTINENT" or (HOW[st.how] or ""),
         progress = prog,
@@ -602,6 +605,9 @@ function G.refresh()
         if PK.refreshNote then
             PK.refreshNote()
         end
+    end
+    if NAV.Pop then
+        NAV.Pop.Update()   -- the popup, if it is up, follows the step
     end
     G.live()
 end
@@ -876,6 +882,9 @@ function G.Command(arg)
             P("route planned again from here.")
         end
     elseif arg == "stop" then
+        if NAV.Pop then
+            NAV.Pop.Hide("stopped")
+        end
         if not G.Stop(false) then
             P("no route is being guided.")
         end
@@ -890,6 +899,12 @@ function G.Command(arg)
         db().settings.navLiveArrow = (arg == "arrow on")
         G.syncTicker()
         P("live arrow " .. (arg == "arrow on" and "on (a 0.15 s timer runs while a route is guided)" or "off"))
+    elseif arg == "popup on" or arg == "popup off" then
+        db().settings.navPopup = (arg == "popup on")
+        if arg == "popup off" and NAV.Pop then
+            NAV.Pop.Hide("setting off")
+        end
+        P("next-step popup " .. (arg == "popup on" and "on" or "off"))
     elseif arg == "minimap on" or arg == "minimap off" then
         db().settings.navMinimap = (arg == "minimap on")
         G.syncTicker()
@@ -901,6 +916,6 @@ function G.Command(arg)
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
     end
 end

@@ -23,4 +23,5 @@ NavBar.lua
 RoadData.lua
 Guide.lua
 Minimap.lua
+Popup.lua
 Slash.lua
