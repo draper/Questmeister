@@ -20,7 +20,7 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- alternatives here; the map lines are straight-line previews from the player. After the
 -- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
 -- Drawn with stock Line regions (dotted textures when CreateLine is missing) on the
--- world map canvas. No libraries. The minimap is not drawn on (chooser shows a bearing).
+-- world map canvas. No libraries. The minimap is not drawn on (the route strip shows a bearing).
 
 local PK = { lines = {}, dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
@@ -494,7 +494,7 @@ function PK.hookMap()
             -- 0.2.1: candidates outlive the box, so opening the map brings the box back
             -- beside it (the pick stays reachable). Never opens or changes the map itself.
             if PK.cands and PK.target then
-                PK.paintChooser()
+                PK.paintStrip()
             end
         end)
         pcall(W.HookScript, W, "OnHide", function()
@@ -633,7 +633,7 @@ function PK.retryDraw()
 end
 
 -- Draw every candidate (before a pick) or only the picked one (after).
--- Records how many lines were really drawn (PK.drawn of PK.drawWant) for the chooser text.
+-- Records how many lines were really drawn (PK.drawn of PK.drawWant) for the strip's note.
 function PK.Draw()
     PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
     if not PK.cands then
@@ -704,153 +704,221 @@ function PK.Draw()
     PK.refreshNote()
 end
 
--- ---------------------------------------------------------------- chooser
-function PK.ensureChooser()
-    if PK.chooser then
-        return PK.chooser
+-- ---------------------------------------------------------------- route strip
+-- 0.2.1 (Ed, Dec 4 2026, about 8:58 PM): the separate yellow chooser box is removed for good.
+-- The numbered route options live in a compact strip at the bottom of the main Questmeister
+-- frame, under the Pick Up and Questing lanes (they shrink while it shows), so a route can
+-- be picked with the map closed. Map pins stay as a second way to pick. The strip never
+-- opens the main frame or the map. Every text is one line, cut short with an ellipsis
+-- inside the strip; the full note is in the strip's tooltip.
+PK.STRIP_ROW = 16
+PK.STRIP_EDGE = { 0.45, 0.45, 0.48 }
+PK.STRIP_LANES = { "pick", "quest" }
+
+function PK.oneLine(fs)
+    if fs.SetWordWrap then
+        fs:SetWordWrap(false)
     end
-    local f = CreateFrame("Frame", "QuestmeisterPickerFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    f:SetSize(340, 90)
-    f:SetFrameStrata("FULLSCREEN_DIALOG")
-    f:SetClampedToScreen(true)
-    NAV.TL.bd(f, 0, 0, 0, 0.9, 0.90, 0.76, 0.36, 1, 12)
-    f.title = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    f.title:SetPoint("TOPLEFT", 10, -10)
-    f.title:SetPoint("RIGHT", -30, 0)
-    f.title:SetJustifyH("LEFT")
-    f.note = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    f.note:SetPoint("BOTTOMLEFT", 10, 8)
-    f.note:SetPoint("RIGHT", -70, 0) -- 0.2.1: room for the Clear button
-    f.note:SetJustifyH("LEFT")
-    -- 0.2.1: the X only hides the box. Candidates, previews and map pins stay; opening the
-    -- map or clicking the quest again brings the box back. Clear (below) drops them.
-    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
-    close:SetScript("OnClick", function()
-        f:Hide()
+    if fs.SetMaxLines then
+        fs:SetMaxLines(1)
+    end
+    return fs
+end
+
+function PK.ensureStrip()
+    if PK.strip then
+        return PK.strip
+    end
+    local T = NAV.TL
+    local main = T and T.frame
+    if not (main and T.lanes and T.lanes.pick and T.lanes.quest) then
+        return nil
+    end
+    local s = CreateFrame("Frame", "QuestmeisterRouteStrip", main, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    s:SetWidth(T.COLW * 2 + T.GAP)
+    s:SetHeight(60)
+    s:SetPoint("BOTTOMLEFT", main, "BOTTOMLEFT", 14, T.FOOT)
+    T.bd(s, 0.05, 0.05, 0.06, 0.95, PK.STRIP_EDGE[1], PK.STRIP_EDGE[2], PK.STRIP_EDGE[3], 0.9)
+    if s.SetClipsChildren then
+        s:SetClipsChildren(true)
+    end
+    s:EnableMouse(true)
+    s:SetScript("OnEnter", function(self)
+        if GameTooltip and self.tip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(self.tip, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
     end)
-    local clear = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    clear:SetSize(54, 18)
-    clear:SetPoint("BOTTOMRIGHT", -8, 6)
-    clear:SetText("Clear")
-    clear:SetScript("OnClick", function()
-        PK.Cancel()
-    end)
-    f.clear = clear
-    -- 0.2.1: hiding never wipes candidates (0.2.0 cleared PK.cands here), and the box is no
-    -- longer in UISpecialFrames, so Escape does not close it or drop the routes.
-    f:SetScript("OnHide", function()
+    s:SetScript("OnLeave", function()
         if GameTooltip then
             GameTooltip:Hide()
         end
     end)
-    f:Hide()
-    PK.chooser = f
-    return f
+    -- Small X: drops the routes and cancels Questmeister's Shortest Path route (PK.Cancel).
+    local close = CreateFrame("Button", nil, s, "UIPanelCloseButton")
+    close:SetSize(20, 20)
+    close:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
+    close:SetScript("OnClick", function()
+        PK.Cancel()
+    end)
+    close:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Clear these routes and cancel Questmeister's Shortest Path route.", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    close:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    s.title = PK.oneLine(T.fs(s, "GameFontNormal", 11, 0.95, 0.95, 0.95))
+    s.title:SetPoint("TOPLEFT", s, "TOPLEFT", 8, -5)
+    s.title:SetPoint("RIGHT", close, "LEFT", -4, 0)
+    s.note = PK.oneLine(T.fs(s, "GameFontDisableSmall", 10, 0.6, 0.6, 0.6))
+    s.note:SetPoint("BOTTOMLEFT", s, "BOTTOMLEFT", 8, 5)
+    s.note:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", -8, 5)
+    s.rows = {}
+    s:Hide()
+    PK.strip = s
+    return s
 end
 
--- What the chooser says about the previews. Claims lines only when they were drawn.
+function PK.stripRow(s, i)
+    local r = s.rows[i]
+    if r then
+        return r
+    end
+    local T = NAV.TL
+    r = CreateFrame("Button", nil, s)
+    r:SetHeight(PK.STRIP_ROW)
+    r:RegisterForClicks("LeftButtonUp")
+    local hl = r:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(r)
+    hl:SetColorTexture(1, 1, 1, 0.12)
+    r.badge = r:CreateTexture(nil, "ARTWORK")
+    r.badge:SetSize(14, 14)
+    r.badge:SetPoint("LEFT", r, "LEFT", 0, 0)
+    r.num = T.fs(r, "GameFontNormalSmall", 10, 0, 0, 0)
+    r.num:SetPoint("CENTER", r.badge, "CENTER", 0, 0)
+    r.num:SetJustifyH("CENTER")
+    r.text = PK.oneLine(T.fs(r, "GameFontHighlightSmall", 10, 0.9, 0.9, 0.9))
+    r.text:SetPoint("LEFT", r.badge, "RIGHT", 5, 0)
+    r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+    r:SetScript("OnClick", function(self)
+        PK.Pick(self.candNum)
+    end)
+    s.rows[i] = r
+    return r
+end
+
+-- Lanes over the strip end above it while it shows, and return to the footer after.
+function PK.fitLanes(lift)
+    local T = NAV.TL
+    local main = T and T.frame
+    if not (main and T.lanes) then
+        return
+    end
+    for n, key in ipairs(PK.STRIP_LANES) do
+        local p = T.lanes[key]
+        if p then
+            p:SetPoint("BOTTOMLEFT", main, "BOTTOMLEFT", 14 + (n - 1) * (T.COLW + T.GAP), T.FOOT + lift)
+            if T.syncThumb then
+                pcall(T.syncThumb, p)
+            end
+        end
+    end
+end
+
+function PK.hideStrip()
+    if PK.strip and PK.strip:IsShown() then
+        PK.strip:Hide()
+        PK.fitLanes(0)
+    end
+end
+
+-- What the strip says about the previews. Claims lines only when they were drawn.
 function PK.drawNote()
     local W = PK.map()
     if not (W and W.IsShown and W:IsShown()) then
-        return "The world map is closed. Open it yourself to see the previews; Questmeister never opens it. "
+        return "Open the map to see previews (Questmeister never opens it)."
     end
     if PK.sizeZero then
         if PK.retries >= PK.RETRY_MAX then
-            return "No lines drawn: the map layer has no size yet. Close and reopen the map. "
+            return "No preview lines: the map layer has no size. Reopen the map."
         end
-        return "No lines drawn yet: the map is still sizing, retrying. "
+        return "Preview lines: map still sizing, retrying."
     end
     if PK.drawWant then
-        return string.format("Drew %d of %d straight-line preview lines. ", PK.drawn or 0, PK.drawWant)
+        return string.format("Drew %d of %d preview lines.", PK.drawn or 0, PK.drawWant)
     end
     return ""
 end
 
+function PK.noteText()
+    local t = PK.target
+    if PK.chosen then
+        return (PK.sentText or "") .. " " .. PK.drawNote()
+    end
+    local head = PK.sentText and (PK.sentText .. " ") or ""
+    return head .. PK.drawNote() .. " Shortest Path Forever walks the pick. Source: " .. tostring(t and t.source or "?")
+end
+
 function PK.refreshNote()
-    local f = PK.chooser
-    if not (f and f:IsShown() and PK.target and PK.cands) then
+    local s = PK.strip
+    if not (s and s:IsShown() and PK.target and PK.cands) then
         return
     end
-    if PK.chosen then
-        f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
-    else
-        f.note:SetText((PK.sentText and (PK.sentText .. " ") or "") .. PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(PK.target.source or "?"))
-    end
+    local txt = PK.noteText()
+    s.note:SetText(txt)
+    s.tip = txt
 end
 
-function PK.placeChooser()
-    local f = PK.chooser
-    local W = PK.map()
-    f:ClearAllPoints()
-    if W and W.IsShown and W:IsShown() then
-        f:SetPoint("TOPRIGHT", W, "TOPRIGHT", -24, -72)
-    else
-        f:SetPoint("TOP", UIParent, "TOP", 0, -120)
-    end
-end
-
-function PK.paintChooser()
-    local f = PK.ensureChooser()
+-- Fill the strip from PK.target and PK.cands. Returns true when it is on screen.
+function PK.paintStrip()
+    local s = PK.ensureStrip()
     local t = PK.target
+    if not (s and t and PK.cands) then
+        return false
+    end
     local here = NAV.playerPos()
     local stageText = ({ pickup = "pick up", questing = "objective", turnin = "turn in" })[t.stage] or t.stage
-    if PK.chosen then
-        f.title:SetText("Route picked: " .. t.title)
-    else
-        f.title:SetText("Pick a route: " .. t.title .. " (" .. stageText .. ")")
-    end
-    local y = -32
-    for _, r in ipairs(PK.rows) do
+    s.title:SetText((PK.chosen and "Route picked for " or "Route for ") .. tostring(t.title) .. " (" .. tostring(stageText) .. "):")
+    for _, r in ipairs(s.rows) do
         r:Hide()
     end
+    local y = -22
     for i, cand in ipairs(PK.cands) do
-        local r = PK.rows[i]
-        if not r then
-            r = CreateFrame("Button", nil, f)
-            r:SetHeight(20)
-            r:SetPoint("LEFT", 10, 0)
-            r:SetPoint("RIGHT", -10, 0)
-            r.text = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            r.text:SetAllPoints(r)
-            r.text:SetJustifyH("LEFT")
-            local hl = r:CreateTexture(nil, "HIGHLIGHT")
-            hl:SetAllPoints(r)
-            hl:SetColorTexture(0.53, 0.80, 1.00, 0.2)
-            r:SetScript("OnClick", function(self)
-                PK.Pick(self.candNum)
-            end)
-            PK.rows[i] = r
-        end
-        r.candNum = i
-        local c = PK.COLORS[i] or PK.COLORS[1]
-        local yd = PK.legYards(here, cand.stops)
-        local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
-        local dir = PK.bearing(here, cand.stops[1])
-        local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
-        r.text:SetText("|cff" .. hex(c) .. tostring(i) .. ".|r " .. cand.label .. " - " .. mins .. (dir and (", " .. dir) or "") .. mark)
-        r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 10, y)
-        r:SetPoint("RIGHT", -10, 0)
-        if PK.chosen and PK.chosen ~= i then
-            r:Hide()
-        else
+        if not PK.chosen or PK.chosen == i then
+            local r = PK.stripRow(s, i)
+            r.candNum = i
+            local c = PK.COLORS[i] or PK.COLORS[1]
+            r.badge:SetColorTexture(c[1], c[2], c[3], 1)
+            r.num:SetText(tostring(i))
+            local yd = PK.legYards(here, cand.stops)
+            local mins = yd and string.format("~%.1f min straight-line", yd / ZF.RUN_YARDS_PER_MIN) or "distance unknown"
+            local dir = PK.bearing(here, cand.stops[1])
+            local mark = (PK.chosen == i) and " |cff1eff00(picked)|r" or ""
+            r.text:SetText(tostring(cand.label) .. " - " .. mins .. (dir and (", " .. dir) or "") .. mark)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", s, "TOPLEFT", 8, y)
+            r:SetPoint("TOPRIGHT", s, "TOPRIGHT", -8, y)
             r:Show()
-            y = y - 20
+            y = y - PK.STRIP_ROW
         end
     end
-    if PK.chosen then
-        f.note:SetText((PK.sentText or "") .. " " .. PK.drawNote())
-    else
-        f.note:SetText((PK.sentText and (PK.sentText .. " ") or "") .. PK.drawNote() .. "Shortest Path Forever plans the walk after you pick. Source: " .. tostring(t.source or "?"))
-    end
-    f:SetHeight(-y + 70)
-    PK.placeChooser()
-    f:Show()
+    local h = -y + 20
+    s:SetHeight(h)
+    s:Show()
+    PK.fitLanes(h + 4)
+    PK.refreshNote()
+    return s:IsVisible() and true or false
 end
 
 -- ---------------------------------------------------------------- flow
--- Wipe everything a previous click left: the picker's own previews, pins, chooser and
+-- Wipe everything a previous click left: the picker's own previews, pins, route strip and
 -- state, the merged trip, and any Shortest Path Forever route owned by Questmeister (or by
 -- the old Grokbot Connect optimizer). Never touches the world map frame. PK.Open sets the
 -- new target and candidates AFTER this, so nothing new is lost.
@@ -882,7 +950,10 @@ function PK.Open(row)
     -- the player opens the map (OnShow / OnMapChanged / canvas size hooks).
     PK.hookMap()
     PK.Draw()
-    PK.paintChooser()
+    -- 0.2.1: the options show in the main frame's route strip; no separate box any more.
+    if not PK.paintStrip() then
+        NAV.P(tostring(#cands) .. " route" .. (#cands == 1 and "" or "s") .. " for " .. tostring(t.title) .. ". Open the Questmeister panel to pick one, or click a numbered pin on the map.")
+    end
     return true
 end
 
@@ -948,7 +1019,7 @@ function PK.pickBody(i)
     end
     NAV.P(head .. PK.sentText)
     PK.Draw()
-    PK.paintChooser()
+    PK.paintStrip()
 end
 
 -- Explicit cancel from the box's Clear button: drop the candidates and previews and take
@@ -968,9 +1039,7 @@ function PK.Clear()
     if PK.frame then
         PK.hideDrawn()
     end
-    if PK.chooser then
-        PK.chooser:Hide()
-    end
+    PK.hideStrip()
 end
 
 -- Options: picker on/off and how many routes (second column, under navigation).
