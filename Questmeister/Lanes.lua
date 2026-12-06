@@ -376,6 +376,14 @@ function NAV.TL.row(key, i)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
     r.laneKey = key
     r:SetScript("OnClick", function(self, mouseButton)
+        if mouseButton == "RightButton" and self.questRow and not self.tlHeader then
+            -- 0.2.6.1: right-click on a quest row opens the Suppress menu. A ready
+            -- turn-in has no Suppress; it keeps the old right-click.
+            local lk = self.laneKey
+            if (lk == "pick" or lk == "quest") and QM.OpenSuppressMenu and QM.OpenSuppressMenu(self.questRow) then
+                return
+            end
+        end
         if self.tlHeader then
             local k = self.tlHeader
             NAV.TL.open[k] = not NAV.TL.isOpen(k, self.tlCurrent)
@@ -672,6 +680,10 @@ function NAV.TL.classPicks(allRows, showElites)
     table.sort(sig)
     local completed, completedCount, haveList = ZF.zoneFeedCompletedSet()
     local key = table.concat({ level, completedCount, table.concat(sig, ","), tostring(showElites) }, "|")
+    local SUP = QM.SUPPRESS
+    if SUP and SUP.count() > 0 then
+        key = key .. "|s" .. tostring(SUP.count())
+    end
     local T = NAV.TL
     if T.classCache and T.classCache.key == key then
         return T.classCache.list
@@ -692,7 +704,7 @@ function NAV.TL.classPicks(allRows, showElites)
                 local okE, eligible = pcall(ZF.zoneFeedEligible, e2, ctx)
                 if okE and eligible then
                     local okS, rec = pcall(ZF.zoneFeedScore, e2, ctx)
-                    if okS and type(rec) == "table" and (showElites or not rec.isElite) then
+                    if okS and type(rec) == "table" and (showElites or not rec.isElite) and not (SUP and SUP.is(rec.questID)) then
                         list[#list + 1] = rec
                     end
                 end
@@ -870,6 +882,32 @@ function NAV.TL.ensure()
     close:SetScript("OnClick", function()
         f:Hide()
     end)
+    -- 0.2.6.1: Rescan brings back every quest suppressed on this character. It is the
+    -- only way back. Small, beside the title, never at the top of the screen.
+    local rescan = CreateFrame("Button", "QuestmeisterRescanButton", f, "UIPanelButtonTemplate")
+    rescan:SetWidth(84)
+    rescan:SetHeight(20)
+    rescan:SetPoint("LEFT", title, "RIGHT", 14, -2)
+    rescan:SetText("Rescan")
+    rescan:RegisterForClicks("LeftButtonUp")
+    rescan:SetScript("OnClick", function()
+        if QM.RescanSuppressed then
+            QM.RescanSuppressed()
+        end
+    end)
+    rescan:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("Rescan: put every suppressed quest back in Pick Up and Questing.", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    rescan:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    f.rescan = rescan
     local saved = T.fs(f, "GameFontHighlightSmall", 11, 0.8, 0.8, 0.8)
     saved:SetJustifyH("RIGHT")
     saved:SetPoint("RIGHT", close, "LEFT", -6, 0)
@@ -966,7 +1004,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
@@ -1004,6 +1042,17 @@ function NAV.TL.ensure()
     end)
     T.frame = f
     return f
+end
+
+-- Label the Rescan button with how many quests are suppressed.
+function NAV.TL.paintRescan()
+    local f = NAV.TL.frame
+    if not (f and f.rescan) then
+        return
+    end
+    local n = QM.SUPPRESS and QM.SUPPRESS.count() or 0
+    f.rescan:SetText(n > 0 and ("Rescan (" .. n .. ")") or "Rescan")
+    f.rescan:SetAlpha(n > 0 and 1 or 0.55)
 end
 
 -- Fixed figures under the Turn In list: XP, bar, banner, Best set, buttons.
@@ -1441,7 +1490,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         r.info:SetText(T.pickInfo(rec))
         T.fitRow(r, starred)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
-        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: remove."
+        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: menu (Suppress)."
         y = y - 21
     end
     if T.tab == "class" then
@@ -2057,7 +2106,7 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: remove." ..
+                    "\nClick: add to the trip and route to the next objective. Right-click: menu (Suppress)." ..
                     "\nShift-click: read the full quest text."
                 y = y - 28
             end
@@ -2261,6 +2310,7 @@ function NAV.TL.paintInner()
     T.questSuggest = T.nearestQuestTitle(groups, here)
     T.paintTabs()
     T.paintSaved()
+    T.paintRescan()
     local hiddenN = (hidden or 0) + (feedHidden or 0)
     f.pill.text:SetText(string.format("Show Elite Quests (%s %s %d hidden)", showElites and "on" or "off", T.DOT, hiddenN))
     if showElites then

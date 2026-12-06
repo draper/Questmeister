@@ -523,3 +523,116 @@ function QM.allowSessionDrag(grip, host)
         host._stayPut = true
     end)
 end
+
+-- ---------------------------------------------------------------- suppress (0.2.6.1)
+-- Right-click a quest row (Three Lanes, Lodestar, the pick list) for a small menu:
+-- Suppress takes the quest out of Pick Up, Questing and Lodestar for this character,
+-- across sessions. The Rescan button on Three Lanes is the only way back. The menu is
+-- the stock dropdown, and it never opens in combat.
+local suppressMenu, suppressTarget
+
+-- Repaint every list that can show a quest. The lists filter in the data layer
+-- before any row is laid out, so the pooled rows are simply reused.
+function QM.SuppressRefresh()
+    local api = rawget(_G, "Questmeister")
+    if api and api.RefreshQuestLog then
+        pcall(api.RefreshQuestLog)
+    end
+    if api and api.RefreshQuestPickList then
+        pcall(api.RefreshQuestPickList)
+    end
+    local LS = QM.LS
+    if LS and LS.rebuild then
+        pcall(LS.rebuild)
+    end
+    local T = QM.NAV and QM.NAV.TL
+    if T and T.paintRescan then
+        pcall(T.paintRescan)
+    end
+end
+
+function QM.SuppressQuest(qid, title)
+    if not (QM.SUPPRESS and QM.SUPPRESS.add(qid, title)) then
+        return false
+    end
+    print("|cff88ccffQuestmeister|r " .. tostring(title or ("Quest " .. tostring(qid))) ..
+        " is suppressed. Rescan on Three Lanes brings it back.")
+    QM.SuppressRefresh()
+    return true
+end
+
+-- The Rescan button: every suppressed quest for this character comes back.
+function QM.RescanSuppressed()
+    local n = QM.SUPPRESS and QM.SUPPRESS.clear() or 0
+    if n > 0 then
+        print("|cff88ccffQuestmeister|r Rescan: " .. tostring(n) .. " suppressed quest" ..
+            (n == 1 and " is" or "s are") .. " back in your lists.")
+    else
+        print("|cff88ccffQuestmeister|r Rescan: nothing was suppressed.")
+    end
+    QM.SuppressRefresh()
+    return n
+end
+
+local function suppressMenuInit(_, level)
+    local t = suppressTarget
+    if not t then
+        return
+    end
+    local function info()
+        local i = UIDropDownMenu_CreateInfo and UIDropDownMenu_CreateInfo() or {}
+        i.notCheckable = true
+        return i
+    end
+    local head = info()
+    head.isTitle = true
+    head.text = tostring(t.title or ("Quest " .. tostring(t.qid)))
+    UIDropDownMenu_AddButton(head, level)
+    local sup = info()
+    sup.text = "Suppress"
+    sup.func = function()
+        QM.SuppressQuest(t.qid, t.title)
+    end
+    UIDropDownMenu_AddButton(sup, level)
+    local NAV = QM.NAV
+    if NAV and NAV.sel and NAV.sel[t.qid] and NAV.OnRowClick then
+        local rm = info()
+        rm.text = "Remove from trip"
+        rm.func = function()
+            pcall(NAV.OnRowClick, { questRow = t.row }, "RightButton")
+        end
+        UIDropDownMenu_AddButton(rm, level)
+    end
+    local cancel = info()
+    cancel.text = "Cancel"
+    cancel.func = function()
+        if CloseDropDownMenus then
+            CloseDropDownMenus()
+        end
+    end
+    UIDropDownMenu_AddButton(cancel, level)
+end
+
+-- rec: any row with questID (or id) and title (or name). Returns true when the menu opened.
+function QM.OpenSuppressMenu(rec)
+    if InCombatLockdown and InCombatLockdown() then
+        return false
+    end
+    if type(rec) ~= "table" then
+        return false
+    end
+    local qid = tonumber(rec.questID or rec.id)
+    if not qid then
+        return false
+    end
+    if not (UIDropDownMenu_Initialize and UIDropDownMenu_AddButton and ToggleDropDownMenu) then
+        return false
+    end
+    suppressTarget = { qid = qid, title = rec.title or rec.name, row = rec }
+    if not suppressMenu then
+        suppressMenu = CreateFrame("Frame", "QuestmeisterSuppressMenu", UIParent, "UIDropDownMenuTemplate")
+    end
+    UIDropDownMenu_Initialize(suppressMenu, suppressMenuInit, "MENU")
+    ToggleDropDownMenu(1, nil, suppressMenu, "cursor", 0, 0)
+    return true
+end

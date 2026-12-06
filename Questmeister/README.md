@@ -182,6 +182,12 @@ At login, after a short C_Timer delay so other addons can finish loading, Questm
 
 Three Lanes can be left-dragged by its header band, and Lodestar can be left-dragged by the panel or any row. The neon Q toggle stays attached to Lodestar and travels with it. The new spot lasts for the session only: a /reload or relog puts both frames back at their defaults, which is how you put them back. Combat blocks the move. The client does not cache the spot, and no saved vars were added.
 
+## Work in 0.2.6.1 (Dec 6 2026)
+
+Right-click a quest row in Pick Up, Questing, Lodestar or the pick list for a small menu: **Suppress** (also Remove from trip when the quest is on the trip, and Cancel). A suppressed quest leaves Pick Up, Questing and Lodestar at once and stays gone across sessions. It is kept per character in `QUESTMEISTER_DB.suppressed["Name-Realm"][questID]` (the value is the quest title, for readable saved variables), because "too hard" depends on level and gear. The lists filter in the data layer before any row is laid out, so the pooled rows are reused as before. The menu is the stock dropdown and does not open in combat. A ready turn-in is never suppressed, so a finished quest is not lost.
+
+The **Rescan** button beside the Three Lanes title is the only way back: it clears this character's whole suppressed set and repaints every list, so quests can be reconsidered (for example when a party makes a tough elite doable). There is no slash command for it. Test: `tools/test_suppress.lua`.
+
 ## Interfaces
 
 Neither addon needs the other.

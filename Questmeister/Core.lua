@@ -300,11 +300,112 @@ local function migrateFromGrokbotConnect()
     return true, copied
 end
 
+-- Suppressed quests (0.2.6.1). Per character, keyed by questID, kept in
+-- QUESTMEISTER_DB.suppressed[Name-Realm][questID] = title. One character's
+-- "too hard" is not another's. The only way back is the Rescan button on Three Lanes,
+-- which clears this character's whole set. Reads skip db() so row loops stay cheap.
+local SUPPRESS = {}
+local suppressKeyCache
+
+local function suppressKey()
+    if suppressKeyCache then
+        return suppressKeyCache
+    end
+    local k = characterKey()
+    if k then
+        suppressKeyCache = k
+        return k
+    end
+    return "unknown"
+end
+
+local function suppressSet(create)
+    local d = QUESTMEISTER_DB
+    if type(d) ~= "table" then
+        if not create then
+            return nil
+        end
+        d = db()
+    end
+    if type(d.suppressed) ~= "table" then
+        if not create then
+            return nil
+        end
+        d.suppressed = {}
+    end
+    local key = suppressKey()
+    local set = d.suppressed[key]
+    if type(set) ~= "table" then
+        if not create then
+            return nil
+        end
+        set = {}
+        d.suppressed[key] = set
+    end
+    return set
+end
+
+function SUPPRESS.is(qid)
+    qid = tonumber(qid)
+    if not qid then
+        return false
+    end
+    local set = suppressSet(false)
+    return set ~= nil and set[qid] ~= nil
+end
+
+function SUPPRESS.add(qid, title)
+    qid = tonumber(qid)
+    if not qid then
+        return false
+    end
+    suppressSet(true)[qid] = (type(title) == "string" and title ~= "") and title or true
+    return true
+end
+
+function SUPPRESS.count()
+    local set = suppressSet(false)
+    local n = 0
+    if set then
+        for _ in pairs(set) do
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- Clear every suppressed quest for this character. Returns how many came back.
+function SUPPRESS.clear()
+    local n = SUPPRESS.count()
+    local d = QUESTMEISTER_DB
+    if n > 0 and type(d) == "table" and type(d.suppressed) == "table" then
+        d.suppressed[suppressKey()] = nil
+    end
+    return n
+end
+
+-- Keep only the recs whose questID is not suppressed. Returns the same table when
+-- nothing is suppressed, so cached lists are never copied needlessly.
+function SUPPRESS.filter(list, getID)
+    if type(list) ~= "table" or SUPPRESS.count() == 0 then
+        return list
+    end
+    local out = {}
+    for _, rec in ipairs(list) do
+        local qid = getID and getID(rec) or (type(rec) == "table" and (rec.questID or rec.id))
+        if not SUPPRESS.is(qid) then
+            out[#out + 1] = rec
+        end
+    end
+    return out
+end
+
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
 QM.ADDON_NAME = ADDON_NAME
 QM.INTEGRATION_DEFAULTS = INTEGRATION_DEFAULTS
 QM.INTEGRATION_LABELS = INTEGRATION_LABELS
 QM.NAV = NAV
+QM.SUPPRESS = SUPPRESS
 QM.QUESTLOG_DEFAULTS = QUESTLOG_DEFAULTS
 QM.captureQuestLog = captureQuestLog
 QM.characterKey = characterKey

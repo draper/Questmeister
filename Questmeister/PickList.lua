@@ -365,8 +365,9 @@ end
 local function rankedQuestPickList()
     local src = questPickList()
     local wrapped = {}
+    local SUP = QM.SUPPRESS
     for i, entry in ipairs(src) do
-        if type(entry) == "table" then
+        if type(entry) == "table" and not (SUP and SUP.is(entry.questID)) then
             wrapped[#wrapped + 1] = { entry = entry, orig = i }
         end
     end
@@ -648,12 +649,21 @@ local function rebuildQuestPickButtons()
             if not btn then
                 btn = CreateFrame("Button", "QuestmeisterQuestPick"..tostring(shown), f, "UIPanelButtonTemplate")
                 btn:SetHeight(28)
-                btn:SetScript("OnClick", function(self)
+                btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+                btn:SetScript("OnClick", function(self, mouseButton)
+                    if mouseButton == "RightButton" then
+                        local e = self.pickRec
+                        if e and QM.OpenSuppressMenu then
+                            QM.OpenSuppressMenu(e)
+                        end
+                        return
+                    end
                     selectQuestPick(self.pickIndex)
                 end)
                 questPickButtons[shown] = btn
             end
             btn.pickIndex = i
+            btn.pickRec = entry
             btn:ClearAllPoints()
             btn:SetPoint("TOPLEFT", f, "TOPLEFT", 20, y)
             btn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -20, y)
@@ -665,6 +675,7 @@ local function rebuildQuestPickButtons()
     for j = shown + 1, #questPickButtons do
         questPickButtons[j]:Hide()
         questPickButtons[j].pickIndex = nil
+        questPickButtons[j].pickRec = nil
     end
     local height = math.max(140, 52 + shown * 30 + 36)
     f:SetHeight(height)

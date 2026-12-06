@@ -25,8 +25,14 @@ local function prepareQuestLogGroups()
     local showElites = eliteQuestsShown()
     local hidden = 0
     local visible = {}
+    local SUP = QM.SUPPRESS
+    local readyFn = QM.questReadyForTurnIn
     for _, row in ipairs(allRows) do
-        if questRowIsElite(row, pickByID) then
+        -- 0.2.6.1: a suppressed quest never reaches the lists. A ready turn-in stays, so a
+        -- finished quest is never lost.
+        if SUP and SUP.is(row.questID) and not (readyFn and readyFn(row)) then
+            -- skipped
+        elseif questRowIsElite(row, pickByID) then
             if showElites then
                 visible[#visible + 1] = row
             else
@@ -218,6 +224,12 @@ local function clickQuestLogButton(self, mouseButton)
     local row = self.questRow
     if type(row) ~= "table" then
         return
+    end
+    -- 0.2.6.1: right-click opens the Suppress menu (Remove from trip is on it).
+    if mouseButton == "RightButton" and QM.OpenSuppressMenu and not row.turnin and row.questID then
+        if QM.OpenSuppressMenu(row) then
+            return
+        end
     end
     if NAV.OnRowClick then
         local okNav, handled = pcall(NAV.OnRowClick, self, mouseButton)

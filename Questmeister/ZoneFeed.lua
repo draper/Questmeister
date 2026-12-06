@@ -1544,9 +1544,15 @@ function ZF.zoneFeedMergeGroups(groups, logRows, showElites, candidates)
             currentGroup = g
         end
     end
+    -- 0.2.6.1: suppressed quests drop out here, after the cache, so a new suppression
+    -- shows at once and the cached ranking is never edited.
+    local SUP = QM.SUPPRESS
+    local function pickable(list)
+        return SUP and SUP.filter(list) or list
+    end
     local picksBy = {}
     if currentGroup then
-        picksBy[currentGroup] = result.current
+        picksBy[currentGroup] = pickable(result.current)
     end
     local shownZones = 0
     for _, z in ipairs(result.others) do
@@ -1554,7 +1560,8 @@ function ZF.zoneFeedMergeGroups(groups, logRows, showElites, candidates)
             break
         end
         local visible = false
-        for _, rec in ipairs(z.rows) do
+        local zrows = pickable(z.rows)
+        for _, rec in ipairs(zrows) do
             if showElites or not rec.isElite then
                 visible = true
                 break
@@ -1571,7 +1578,7 @@ function ZF.zoneFeedMergeGroups(groups, logRows, showElites, candidates)
                 end
             end
             if g ~= currentGroup then
-                picksBy[g] = z.rows
+                picksBy[g] = zrows
                 shownZones = shownZones + 1
             end
         end

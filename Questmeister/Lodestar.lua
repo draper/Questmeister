@@ -354,7 +354,7 @@ function LS.collect(here)
         local lane = classify(row)
         if lane == "turn" then
             add(row, "turn", false)
-        elseif lane == "quest" then
+        elseif lane == "quest" and not (QM.SUPPRESS and QM.SUPPRESS.is(row.questID)) then
             add(row, "quest", suggest and row.title == suggest)
         end
     end
@@ -422,7 +422,7 @@ local function makeRow(parent, i)
     r:SetWidth(LS.W)
     r:SetHeight(LS.ROW_H)
     r:EnableMouse(true)
-    r:RegisterForClicks("LeftButtonUp")
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     r._idx = i
 
     r.wash = r:CreateTexture(nil, "BACKGROUND")
@@ -498,7 +498,7 @@ local function makeRow(parent, i)
         LS.syncWrapState()
         if GameTooltip then
             pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click to open Three Lanes on this quest.", 1, 1, 1)
+            pcall(GameTooltip.SetText, GameTooltip, "Click to open Three Lanes on this quest. Right-click: suppress.", 1, 1, 1)
             pcall(GameTooltip.Show, GameTooltip)
         end
     end)
@@ -512,7 +512,15 @@ local function makeRow(parent, i)
             GameTooltip:Hide()
         end
     end)
-    r:SetScript("OnClick", function(self)
+    r:SetScript("OnClick", function(self, mouseButton)
+        if mouseButton == "RightButton" then
+            -- 0.2.6.1: right-click opens the Suppress menu on pick-up and questing rows.
+            local e = self.entry
+            if e and e.row and e.lane ~= "turn" and QM.OpenSuppressMenu then
+                QM.OpenSuppressMenu(e.row)
+            end
+            return
+        end
         if self.entry then
             LS.click(self.entry)
         end
