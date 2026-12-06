@@ -79,7 +79,12 @@ local function newObj(objType, parent)
         end
         return p[1], p[2], p[3], p[4], p[5]
     end
-    o.SetTexture = function(self, pth) self._tex = pth end
+    o.SetTexture = function(self, pth)
+        -- A real SetTexture can restore the file's native size (64 px here).
+        -- Size must be set again after the texture, or the pin would be huge.
+        self._tex = pth
+        self._w, self._h = 64, 64
+    end
     o.GetTexture = function(self) return self._tex end
     o.SetVertexColor = function(self, r, g, b, a) self._vc = { r, g, b, a or 1 } end
     o.GetVertexColor = function(self)
@@ -109,8 +114,11 @@ local function newObj(objType, parent)
     o.CreateFontString = function(self)
         return newObj("FontString", self)
     end
-    o.CreateTexture = function(self)
-        return newObj("Texture", self)
+    o.CreateTexture = function(self, name, layer, inherit, sub)
+        local t = newObj("Texture", self)
+        t._layer = layer
+        t._sub = sub
+        return t
     end
     o.CreateLine = function(self)
         self._madeLine = true
@@ -183,10 +191,14 @@ ok(b.tag == nil, "the pin has no offset tag box")
 ok(b.leader == nil, "the pin has no lead line")
 ok(b.hole == nil, "the pin has no diamond hole")
 ok(b._madeLine ~= true, "the pin did not create a line")
-ok(b.fill and b.fill:GetTexture() == PK.TEX_DOT, "fill uses qm-dot")
-ok(b.edge and b.edge:GetTexture() == PK.TEX_RING, "ring uses qm-ring")
-ok(b.fill:GetTexture() ~= PK.TEX_DIAMOND and b.edge:GetTexture() ~= PK.TEX_DIAMOND,
-    "neither layer uses the diamond texture")
+ok(b.fill and b.fill:GetTexture() == PK.TEX_CIRCLE, "fill uses the crisp circle")
+ok(b.edge and b.edge:GetTexture() == PK.TEX_CIRCLE, "ring uses the crisp circle")
+ok(b.fill:GetTexture() ~= PK.TEX_RING and b.edge:GetTexture() ~= PK.TEX_RING,
+    "neither layer uses the thick path-dot ring")
+ok(b.fill:GetTexture() ~= PK.TEX_DOT and b.fill:GetTexture() ~= PK.TEX_DIAMOND,
+    "fill does not use the soft path-dot or the diamond")
+ok(type(b.fill._sub) == "number" and type(b.edge._sub) == "number" and b.fill._sub > b.edge._sub,
+    "the black fill sits above the white disc, so the ring is only the rim")
 local fr, fg, fb, fa = b.fill:GetVertexColor()
 ok(fr == 0 and fg == 0 and fb == 0 and fa == 1, "fill is black")
 local er, eg, eb, ea = b.edge:GetVertexColor()
@@ -196,7 +208,11 @@ local rw, rh = b.edge:GetSize()
 ok(fw == PK.PIN_FILL and fh == PK.PIN_FILL, "unpicked fill size is " .. tostring(PK.PIN_FILL))
 ok(rw == PK.PIN_RING and rh == PK.PIN_RING, "unpicked ring size is " .. tostring(PK.PIN_RING))
 local unpickedThick = rw - fw
-ok(unpickedThick > 0, "the white ring extends past the black fill")
+ok(unpickedThick == 4, "the white ring is 2 px around the black fill")
+ok(fw >= 16 and fw <= 20 and rw >= 20 and rw <= 24, "unpicked pin is about 16 to 20 px")
+ok(rw <= 24, "the pin is not a huge disc")
+ok(type(b.num._fontSize) == "number" and b.num._fontSize < fw,
+    "the number fits inside the black circle")
 ok(b.num and b.num:GetText() == "1", "the number is drawn on the pin")
 local nr, ng, nb = b.num:GetTextColor()
 ok(nr == PK.PIN_RED[1] and ng == PK.PIN_RED[2] and nb == PK.PIN_RED[3],
@@ -204,8 +220,8 @@ ok(nr == PK.PIN_RED[1] and ng == PK.PIN_RED[2] and nb == PK.PIN_RED[3],
 local p1, p2, p3, p4, p5 = b.num:GetPoint(1)
 ok(p1 == "CENTER" and p2 == b and p3 == "CENTER" and p4 == 0 and p5 == 0,
     "the number is centered on the circle")
-ok(type(b.num._fontSize) == "number" and b.num._fontSize >= 11,
-    "font size can hold a two-digit number")
+ok(type(b.num._fontSize) == "number" and b.num._fontSize >= 9 and b.num._fontSize <= 11,
+    "font size can hold a two-digit number inside the circle")
 ok(b._clicks and b._clicks[1] == "LeftButtonUp", "the pin still takes a left click")
 ok(type(b:GetScript("OnClick")) == "function", "OnClick is set")
 ok(type(b:GetScript("OnEnter")) == "function", "OnEnter is set")
@@ -245,8 +261,9 @@ local pfw, pfh = b.fill:GetSize()
 local prw, prh = b.edge:GetSize()
 ok(pfw == PK.PIN_FILL_PICKED and pfh == PK.PIN_FILL_PICKED, "picked fill is larger")
 ok(prw == PK.PIN_RING_PICKED and prh == PK.PIN_RING_PICKED, "picked ring is larger")
-ok(prw - pfw > unpickedThick, "the picked ring is thicker")
+ok(prw - pfw == 4, "the picked pin keeps a 2 px white ring")
 ok(pfw > fw and prw > rw, "the picked pin is larger than an unpicked pin")
+ok(prw <= 24, "the picked pin stays small, about 20 px")
 local pfr, pfg, pfb = b.fill:GetVertexColor()
 local per, peg, peb = b.edge:GetVertexColor()
 local pnr, png, pnb = b.num:GetTextColor()
@@ -275,11 +292,14 @@ local body = table.concat(parts, "\n")
 ok(type(body) == "string" and #body > 0, "PK.pin body is readable")
 if type(body) == "string" then
     ok(body:match("TEX_DIAMOND") == nil, "PK.pin does not use the diamond texture")
+    ok(body:match("TEX_RING") == nil and body:match("TEX_DOT") == nil,
+        "PK.pin does not use the path-dot textures")
     ok(body:match("b%.tag") == nil and body:match("CreateLine") == nil,
         "PK.pin does not build a tag box or lead line")
-    ok(body:match("TEX_DOT") ~= nil and body:match("TEX_RING") ~= nil,
-        "PK.pin uses qm-dot and qm-ring")
+    ok(body:match("TEX_CIRCLE") ~= nil, "PK.pin uses the crisp circle")
     ok(body:match("OnUpdate") == nil, "PK.pin does not use OnUpdate")
+    ok(body:match("SetWidth") ~= nil and body:match("SetHeight") ~= nil,
+        "PK.pin sets width and height after the texture")
 end
 ok(src:match("PK%.DOT_STEP") ~= nil and src:match("function PK%.bead") ~= nil,
     "path dot code is still present")
@@ -289,7 +309,15 @@ local bar = readAll(REPO .. "/Questmeister/NavBar.lua")
 ok(bar:match("qm%-diamond") ~= nil, "the route-bar badge diamond was left alone")
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
-ok(toc:match("Version:%s*0%.2%.6%.3") ~= nil, "toc Version is 0.2.6.3")
+local media = io.open(REPO .. "/Questmeister/media/qm-circle.tga", "rb")
+ok(media ~= nil, "media/qm-circle.tga is present")
+if media then
+    local hdr = media:read(18)
+    media:close()
+    ok(hdr and hdr:byte(3) == 2 and hdr:byte(17) == 32, "qm-circle is an uncompressed 32-bit TGA")
+end
+ok(src:match("function PK%.placePin") ~= nil, "a failed pin cannot stop the rest")
+ok(toc:match("Version:%s*0%.2%.6%.4") ~= nil, "toc Version is 0.2.6.4")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))

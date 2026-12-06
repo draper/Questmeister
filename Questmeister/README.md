@@ -196,6 +196,10 @@ The neon Q button just left of Lodestar and the Questmeister key-assignment entr
 
 Route pins on the world map (pickup, turn-in and objective-group stops) are now a filled black circle with a white outer ring and a red number at the center. The diamond, the offset tag box and the lead line are gone. The picked pin is a little larger and has a thicker ring, but uses the same colors. Hover tooltips and click-to-pick are unchanged. The pins reuse `media/qm-dot` and `media/qm-ring`; no new media files were added, so a /reload is enough. Path dots, the minimap diamond and the route-bar badge were left alone. Test: `tools/test_route_pins.lua`.
 
+## Work in 0.2.6.4 (Dec 6 2026)
+
+0.2.6.3 drew pins, but they looked wrong: a huge soft white disc with a tiny black dot and a large red number. The cause was `media/qm-ring`, which is a thick hollow path-dot texture with a small hole, drawn on top of the black fill. At map zoom that white disc covered a large part of the map, so the pin seemed to be missing. Pins now use a new crisp circle, `media/qm-circle.tga`: a white disc under a black disc, leaving a 2 px ring, at 16 px (20 px when picked), the same canvas units the old diamonds used. The number is red, size 10, and sits in the black circle. One failed pin no longer stops the others. Because `qm-circle.tga` is a new file, a full client restart is needed, not just /reload. Test: `tools/test_route_pins.lua`.
+
 ## Interfaces
 
 Neither addon needs the other.

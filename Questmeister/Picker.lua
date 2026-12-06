@@ -19,10 +19,10 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- Shortest Path Forever's public API returns one path per request and is never asked for
 -- alternatives here; the map lines are straight-line previews from the player. After the
 -- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
--- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line), numbered
--- pins as a black circle with a white ring and a red number, our own textures in media/.
--- Drawn on the world map canvas; no libraries. The minimap is not drawn on. The active
--- route also shows in NavBar.lua.
+-- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line). Numbered
+-- pins are a small crisp black circle with a thin white ring and a red number,
+-- using media/qm-circle. Drawn on the world map canvas; no libraries. The minimap
+-- is not drawn on. The active route also shows in NavBar.lua.
 
 local PK = { dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
@@ -53,6 +53,7 @@ PK.COLORS = {
 PK.TEX_DOT = "Interface\\AddOns\\Questmeister\\media\\qm-dot"
 PK.TEX_RING = "Interface\\AddOns\\Questmeister\\media\\qm-ring"
 PK.TEX_DIAMOND = "Interface\\AddOns\\Questmeister\\media\\qm-diamond"
+PK.TEX_CIRCLE = "Interface\\AddOns\\Questmeister\\media\\qm-circle"
 PK.FONT = "Fonts\\ARIALN.TTF"
 PK.INK = { 0.05, 0.07, 0.10 }
 PK.RING_COL = { 11 / 255, 15 / 255, 20 / 255 } -- #0B0F14
@@ -71,10 +72,12 @@ PK.PREVIEW_STEP, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA = 20, 3, 0.5
 PK.PREVIEW_CASE = 0.40     -- faint dark casing on preview rings
 PK.PREVIEW_MAX = 80
 PK.PULSE_TICK = 0.14       -- optional pulse; uses a timer, off by default (same rules as the live arrow)
--- Numbered pin sizes, in px. The picked pin is larger and has a thicker ring.
-PK.PIN_FILL, PK.PIN_FILL_PICKED = 18, 22
-PK.PIN_RING, PK.PIN_RING_PICKED = 22, 28
+-- Numbered pin sizes, in px, in the same space as the old diamonds (the map canvas).
+-- Unpicked 16 with a 2 px white ring (20). Picked 20 with a 2 px ring (24).
+PK.PIN_FILL, PK.PIN_FILL_PICKED = 16, 20
+PK.PIN_RING, PK.PIN_RING_PICKED = 20, 24
 PK.PIN_RED = { 1, 0.15, 0.15 }
+PK.PIN_FONT_SIZE = 10
 PK.GLYPH_SIZES = { 4, 5.5, 7 }
 PK.GLYPH_ALPHA = { 0.70, 0.88, 1 }
 
@@ -1203,9 +1206,20 @@ function PK.setPulse(on)
     end
 end
 
--- Numbered stop pin: a filled black circle, a white outer ring, and a red number
--- at the center. No diamond, no offset tag box, and no lead line. Uses qm-dot and
--- qm-ring only, tinted with vertex color. The picked pin is larger and has a thicker ring.
+-- Draw one pin. A failure on one pin is logged and the rest still draw.
+function PK.placePin(i, x, y, c, cand)
+    local ok, err = pcall(PK.pin, i, x, y, c, cand)
+    if not ok then
+        log("picker: pin " .. tostring(i) .. " failed: " .. tostring(err))
+        return false
+    end
+    return true
+end
+
+-- Numbered stop pin: a small crisp black circle, a thin white ring, and a red
+-- number at the center. One hard-edged circle texture is used twice: a larger
+-- white disc under a smaller black disc, which leaves a 2 px ring. Path-dot
+-- textures are not used; qm-ring is a thick hollow disc and would hide the fill.
 function PK.pin(i, x, y, c, cand)
     local f = PK.frame
     local picked = PK.chosen == i
@@ -1213,16 +1227,18 @@ function PK.pin(i, x, y, c, cand)
     if not b then
         b = CreateFrame("Button", nil, f)
         b:SetSize(PK.PIN_RING_PICKED, PK.PIN_RING_PICKED)
-        b.fill = b:CreateTexture(nil, "ARTWORK", nil, 1)
-        b.fill:SetTexture(PK.TEX_DOT)
-        b.fill:SetPoint("CENTER")
-        b.edge = b:CreateTexture(nil, "ARTWORK", nil, 2)
-        b.edge:SetTexture(PK.TEX_RING)
+        -- White disc first, under the black fill, so the ring is only the rim.
+        b.edge = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.edge:SetTexture(PK.TEX_CIRCLE)
         b.edge:SetPoint("CENTER")
+        b.fill = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        b.fill:SetTexture(PK.TEX_CIRCLE)
+        b.fill:SetPoint("CENTER")
         b.num = b:CreateFontString(nil, "OVERLAY")
         b.num:SetPoint("CENTER", b, "CENTER", 0, 0)
-        if not pcall(b.num.SetFont, b.num, PK.FONT, 12, "OUTLINE") then
-            b.num:SetFontObject(GameFontNormalSmall)
+        local fontOk, fontSet = pcall(b.num.SetFont, b.num, PK.FONT, PK.PIN_FONT_SIZE, "OUTLINE")
+        if not fontOk or fontSet == false then
+            pcall(b.num.SetFontObject, b.num, GameFontNormalSmall)
         end
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
@@ -1250,10 +1266,18 @@ function PK.pin(i, x, y, c, cand)
     b.tip = tostring(i) .. ". " .. (label ~= "" and label or tostring(PK.target and PK.target.title or "")) .. (PK.chosen and "" or "\nClick to pick this route.")
     local fill = picked and PK.PIN_FILL_PICKED or PK.PIN_FILL
     local ring = picked and PK.PIN_RING_PICKED or PK.PIN_RING
-    b.fill:SetSize(fill, fill)
-    b.fill:SetVertexColor(0, 0, 0, 1)
+    -- SetWidth/SetHeight as well as SetSize, and set them after the texture, so
+    -- a client that resets size on SetTexture still ends up at 16-20 px.
+    b.edge:SetTexture(PK.TEX_CIRCLE)
+    b.edge:SetWidth(ring)
+    b.edge:SetHeight(ring)
     b.edge:SetSize(ring, ring)
     b.edge:SetVertexColor(1, 1, 1, 1)
+    b.fill:SetTexture(PK.TEX_CIRCLE)
+    b.fill:SetWidth(fill)
+    b.fill:SetHeight(fill)
+    b.fill:SetSize(fill, fill)
+    b.fill:SetVertexColor(0, 0, 0, 1)
     b.num:SetText(tostring(i))
     b.num:SetTextColor(PK.PIN_RED[1], PK.PIN_RED[2], PK.PIN_RED[3])
     b:ClearAllPoints()
@@ -1376,11 +1400,13 @@ function PK.Draw()
             end
             local dx, dy = PK.toShown(cand.stops[1])
             if dx then
-                PK.pin(i, dx, dy, c, cand)
-                PK.stat.pins = PK.stat.pins + 1
+                if PK.placePin(i, dx, dy, c, cand) then
+                    PK.stat.pins = PK.stat.pins + 1
+                end
             elseif lastX then
-                PK.pin(i, lastX, lastY, c, cand)
-                PK.stat.pins = PK.stat.pins + 1
+                if PK.placePin(i, lastX, lastY, c, cand) then
+                    PK.stat.pins = PK.stat.pins + 1
+                end
             else
                 PK.stat.off = PK.stat.off + 1
                 PK.offName = PK.offName or ZF.mapName(cand.stops[1].map)
