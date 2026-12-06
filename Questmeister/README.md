@@ -200,6 +200,10 @@ Route pins on the world map (pickup, turn-in and objective-group stops) are now 
 
 0.2.6.3 drew pins, but they looked wrong: a huge soft white disc with a tiny black dot and a large red number. The cause was `media/qm-ring`, which is a thick hollow path-dot texture with a small hole, drawn on top of the black fill. At map zoom that white disc covered a large part of the map, so the pin seemed to be missing. Pins now use a new crisp circle, `media/qm-circle.tga`: a white disc under a black disc, leaving a 2 px ring, at 16 px (20 px when picked), the same canvas units the old diamonds used. The number is red, size 10, and sits in the black circle. One failed pin no longer stops the others. Because `qm-circle.tga` is a new file, a full client restart is needed, not just /reload. Test: `tools/test_route_pins.lua`.
 
+## Work in 0.2.6.5 (Dec 6 2026)
+
+A guided route from Menethil Harbor to Whelgar's Excavation Site ran round the south side of the central marsh, along the foot of the southern hills, and only then turned north. The cause was in `RoadData.lua`: the Menethil road nodes `wl_w2` (25.0, 66.5) and `wl_w3` (36.0, 64.5) sit on the south side of the marsh (they serve the Dun Algaz road), and the only link to Whelgar's (`wl_whel`, 39.0, 52.0) left from `wl_w3`. The dots are Questmeister's own road plan (`Guide.lua`, drawn by `Picker.lua`); Shortest Path Forever is not involved. Fix: one new edge, `wl_w1 wl_whel`, joining two nodes that were already in the file. No node was added, moved or removed, and no data came from Shortest Path Forever. The edge is a straight line over the open ground, so the Wetlands graph stays "approximate, low" until it is walked and recorded (`/questmeister navrec`, `tools/navgraph.py`). The Dun Algaz and Dun Modr roads are unchanged. Road data stamp unchanged (data version 2, client build 71309). Existing files only, so /reload is enough. Test: `tools/test_wetlands_route.lua`.
+
 ## Interfaces
 
 Neither addon needs the other.

@@ -254,5 +254,11 @@ QM.NAV_ROADS = {
         "wl_s2 wl_s3", "wl_s3 wl_algaz", "wl_algaz wl_algaz_s", "wl_mid wl_n1", "wl_n1 wl_n2",
         "wl_n2 wl_modr", "wl_modr wl_span", "wl_w3 wl_whel", "wl_whel wl_n1",
         "wl_algaz_s lm_ntun",
+        -- 0.2.6.5: Menethil to Whelgar's. The road nodes w2 and w3 sit on the south side of the central
+        -- marsh (they serve the Dun Algaz road), so the only way to Whelgar's was a loop round the south of
+        -- the marsh. This edge joins two existing nodes, the road out of Menethil and the Whelgar spawns
+        -- (Questie: Prospector Whelgar 38.8, 52.4), straight across the open ground to the east-northeast.
+        -- No new point; a straight edge, so the zone stays "approximate, low" until a walked recording.
+        "wl_w1 wl_whel",
     },
 }

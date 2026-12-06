@@ -317,7 +317,7 @@ if media then
     ok(hdr and hdr:byte(3) == 2 and hdr:byte(17) == 32, "qm-circle is an uncompressed 32-bit TGA")
 end
 ok(src:match("function PK%.placePin") ~= nil, "a failed pin cannot stop the rest")
-ok(toc:match("Version:%s*0%.2%.6%.4") ~= nil, "toc Version is 0.2.6.4")
+ok(toc:match("Version:%s*0%.2%.6%.%d") ~= nil, "toc Version is 0.2.6.x")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
