@@ -99,7 +99,7 @@ Questmeister does not create macros. An old `GBC Quests` macro (text `/grokbotco
 
 ## Key assignment
 
-The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS` ("Toggle Quests (Three Lanes)") in its own "Questmeister" category, same pattern as Grokbot Connect 0.6.10, calling `Questmeister.ShowQuestLog()`. No key is pre-set. Grokbot Connect 0.7.0-dev has no key-assignment file any more; a key assigned to the old Grokbot Connect entry does not carry over.
+The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS` ("Toggle Quests (Three Lanes)") in its own "Questmeister" category, same pattern as Grokbot Connect 0.6.10, calling `Questmeister.ToggleMain()` — the same function the neon Q button uses. No key is pre-set. Grokbot Connect 0.7.0-dev has no key-assignment file any more; a key assigned to the old Grokbot Connect entry does not carry over.
 
 ## Route picker
 
@@ -187,6 +187,10 @@ Three Lanes can be left-dragged by its header band, and Lodestar can be left-dra
 Right-click a quest row in Pick Up, Questing, Lodestar or the pick list for a small menu: **Suppress** (also Remove from trip when the quest is on the trip, and Cancel). A suppressed quest leaves Pick Up, Questing and Lodestar at once and stays gone across sessions. It is kept per character in `QUESTMEISTER_DB.suppressed["Name-Realm"][questID]` (the value is the quest title, for readable saved variables), because "too hard" depends on level and gear. The lists filter in the data layer before any row is laid out, so the pooled rows are reused as before. The menu is the stock dropdown and does not open in combat. A ready turn-in is never suppressed, so a finished quest is not lost.
 
 The **Rescan** button beside the Three Lanes title is the only way back: it clears this character's whole suppressed set and repaints every list, so quests can be reconsidered (for example when a party makes a tough elite doable). There is no slash command for it. Test: `tools/test_suppress.lua`.
+
+## Work in 0.2.6.2 (Dec 6 2026)
+
+The neon Q button just left of Lodestar and the Questmeister key-assignment entry now call the same function, `Questmeister.ToggleMain`, so a key shows or hides the quest lists exactly as a click on Q does. The Q glyph also updates when the key is used. No key is pre-set. In game options, open the keys list and look under the Questmeister category for "Toggle Quests (Three Lanes)". The key-assignment file was already in the addon folder, so a /reload is enough. Test: `tools/test_q_toggle.lua`.
 
 ## Interfaces
 

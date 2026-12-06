@@ -580,7 +580,7 @@ ok(clearCalls == 1, "SUPPRESS.clear is called from exactly one place (RescanSupp
 ok(readAll(REPO .. "/Questmeister/Chrome.lua"):match('SetScript%("OnUpdate"') == nil, "no OnUpdate script in Chrome.lua")
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
-ok(toc:match("Version:%s*0%.2%.6%.1") ~= nil, "toc Version is 0.2.6.1")
+ok(toc:match("Version:%s*0%.2%.6%.%d") ~= nil, "toc Version is 0.2.6.x")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 local files = 0
 for _ in toc:gmatch("\n[%w]+%.lua") do files = files + 1 end

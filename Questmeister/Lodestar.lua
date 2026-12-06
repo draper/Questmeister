@@ -1066,12 +1066,13 @@ function LS.ensureToggle(f)
     tog.t:SetText("Q")
     tog.t:SetTextColor(0.84, 0.90, 0.96)
     tog:SetScript("OnClick", function()
+        -- Same function as the Questmeister key-assignment entry.
         if Questmeister and Questmeister.ToggleMain then
             Questmeister.ToggleMain()
         elseif NAV.TL and NAV.TL.toggle then
             NAV.TL.toggle()
+            LS.syncToggle()
         end
-        LS.syncToggle()
     end)
     tog:SetScript("OnEnter", function(self)
         if GameTooltip then

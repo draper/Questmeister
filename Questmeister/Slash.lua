@@ -122,6 +122,10 @@ end
 function Questmeister.ToggleMain(show)
     if NAV.TL and NAV.TL.toggle then
         NAV.TL.toggle(show)
+        -- Keep the Q glyph in step when a key or slash uses this function.
+        if NAV.LS and NAV.LS.syncToggle then
+            NAV.LS.syncToggle()
+        end
         return NAV.TL.shown and NAV.TL.shown() or false
     end
     return false
