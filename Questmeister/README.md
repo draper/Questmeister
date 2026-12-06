@@ -192,6 +192,10 @@ The **Rescan** button beside the Three Lanes title is the only way back: it clea
 
 The neon Q button just left of Lodestar and the Questmeister key-assignment entry now call the same function, `Questmeister.ToggleMain`, so a key shows or hides the quest lists exactly as a click on Q does. The Q glyph also updates when the key is used. No key is pre-set. In game options, open the keys list and look under the Questmeister category for "Toggle Quests (Three Lanes)". The key-assignment file was already in the addon folder, so a /reload is enough. Test: `tools/test_q_toggle.lua`.
 
+## Work in 0.2.6.3 (Dec 6 2026)
+
+Route pins on the world map (pickup, turn-in and objective-group stops) are now a filled black circle with a white outer ring and a red number at the center. The diamond, the offset tag box and the lead line are gone. The picked pin is a little larger and has a thicker ring, but uses the same colors. Hover tooltips and click-to-pick are unchanged. The pins reuse `media/qm-dot` and `media/qm-ring`; no new media files were added, so a /reload is enough. Path dots, the minimap diamond and the route-bar badge were left alone. Test: `tools/test_route_pins.lua`.
+
 ## Interfaces
 
 Neither addon needs the other.

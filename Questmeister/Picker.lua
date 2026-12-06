@@ -19,9 +19,10 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- Shortest Path Forever's public API returns one path per request and is never asked for
 -- alternatives here; the map lines are straight-line previews from the player. After the
 -- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
--- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line), numbered diamond
--- pins with an offset tag, our own textures in media/. Drawn on the world map canvas; no
--- libraries. The minimap is not drawn on. The active route also shows in NavBar.lua.
+-- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line), numbered
+-- pins as a black circle with a white ring and a red number, our own textures in media/.
+-- Drawn on the world map canvas; no libraries. The minimap is not drawn on. The active
+-- route also shows in NavBar.lua.
 
 local PK = { dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
@@ -70,7 +71,10 @@ PK.PREVIEW_STEP, PK.PREVIEW_DOT, PK.PREVIEW_ALPHA = 20, 3, 0.5
 PK.PREVIEW_CASE = 0.40     -- faint dark casing on preview rings
 PK.PREVIEW_MAX = 80
 PK.PULSE_TICK = 0.14       -- optional pulse; uses a timer, off by default (same rules as the live arrow)
-PK.TAG_DX, PK.TAG_DY = 7, 9 -- number tag offset from the diamond
+-- Numbered pin sizes, in px. The picked pin is larger and has a thicker ring.
+PK.PIN_FILL, PK.PIN_FILL_PICKED = 18, 22
+PK.PIN_RING, PK.PIN_RING_PICKED = 22, 28
+PK.PIN_RED = { 1, 0.15, 0.15 }
 PK.GLYPH_SIZES = { 4, 5.5, 7 }
 PK.GLYPH_ALPHA = { 0.70, 0.88, 1 }
 
@@ -1199,55 +1203,26 @@ function PK.setPulse(on)
     end
 end
 
--- Direction B pin: a tiny diamond on the exact spot and the number in a tag offset up and
--- to the right on a short leader. Opaque backing under the number; above Questie's icons.
+-- Numbered stop pin: a filled black circle, a white outer ring, and a red number
+-- at the center. No diamond, no offset tag box, and no lead line. Uses qm-dot and
+-- qm-ring only, tinted with vertex color. The picked pin is larger and has a thicker ring.
 function PK.pin(i, x, y, c, cand)
     local f = PK.frame
     local picked = PK.chosen == i
     local b = PK.pins[i]
     if not b then
         b = CreateFrame("Button", nil, f)
-        b:SetSize(16, 16)
-        b.edge = b:CreateTexture(nil, "ARTWORK", nil, 1)
-        b.edge:SetTexture(PK.TEX_DIAMOND)
-        b.edge:SetPoint("CENTER")
-        b.fill = b:CreateTexture(nil, "ARTWORK", nil, 2)
-        b.fill:SetTexture(PK.TEX_DIAMOND)
+        b:SetSize(PK.PIN_RING_PICKED, PK.PIN_RING_PICKED)
+        b.fill = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.fill:SetTexture(PK.TEX_DOT)
         b.fill:SetPoint("CENTER")
-        b.hole = b:CreateTexture(nil, "ARTWORK", nil, 3)
-        b.hole:SetTexture(PK.TEX_DIAMOND)
-        b.hole:SetPoint("CENTER")
-        b.hole:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.9)
-        b.edge:SetVertexColor(PK.INK[1], PK.INK[2], PK.INK[3], 0.8)
-        local tag = CreateFrame("Frame", nil, b)
-        tag:SetSize(18, 16)
-        tag:SetPoint("BOTTOMLEFT", b, "CENTER", PK.TAG_DX, PK.TAG_DY)
-        tag.back = tag:CreateTexture(nil, "BACKGROUND")
-        tag.back:SetAllPoints(tag)
-        tag.back:SetColorTexture(PK.INK[1], PK.INK[2], PK.INK[3], 0.96)
-        tag.lines = {}
-        for k, spec in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 }, { "TOPLEFT", "BOTTOMLEFT", 1, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 1, nil } }) do
-            local e = tag:CreateTexture(nil, "BORDER")
-            e:SetPoint(spec[1], tag, spec[1])
-            e:SetPoint(spec[2], tag, spec[2])
-            if spec[3] then
-                e:SetWidth(spec[3])
-            else
-                e:SetHeight(spec[4])
-            end
-            tag.lines[k] = e
-        end
-        tag.num = tag:CreateFontString(nil, "OVERLAY")
-        tag.num:SetPoint("CENTER", tag, "CENTER", 0, 0)
-        if not pcall(tag.num.SetFont, tag.num, PK.FONT, 12, "OUTLINE") then
-            tag.num:SetFontObject(GameFontNormalSmall)
-        end
-        b.tag = tag
-        if b.CreateLine then
-            b.leader = b:CreateLine(nil, "ARTWORK")
-            b.leader:SetThickness(1.2)
-            b.leader:SetStartPoint("CENTER", b, 3, 3)
-            b.leader:SetEndPoint("BOTTOMLEFT", tag, 0, 0)
+        b.edge = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        b.edge:SetTexture(PK.TEX_RING)
+        b.edge:SetPoint("CENTER")
+        b.num = b:CreateFontString(nil, "OVERLAY")
+        b.num:SetPoint("CENTER", b, "CENTER", 0, 0)
+        if not pcall(b.num.SetFont, b.num, PK.FONT, 12, "OUTLINE") then
+            b.num:SetFontObject(GameFontNormalSmall)
         end
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
@@ -1273,23 +1248,14 @@ function PK.pin(i, x, y, c, cand)
     b.candNum = i
     local label = PK.candText(cand)
     b.tip = tostring(i) .. ". " .. (label ~= "" and label or tostring(PK.target and PK.target.title or "")) .. (PK.chosen and "" or "\nClick to pick this route.")
-    local big = picked and 16 or 12
-    b.edge:SetSize(big + 4, big + 4)
-    b.fill:SetSize(big, big)
-    b.fill:SetVertexColor(c[1], c[2], c[3], 1)
-    b.hole:SetSize(picked and 5 or big - 5, picked and 5 or big - 5)
-    for _, e in ipairs(b.tag.lines) do
-        e:SetColorTexture(c[1], c[2], c[3], 1)
-    end
-    b.tag.num:SetText(tostring(i))
-    if picked then
-        b.tag.num:SetTextColor(1, 1, 1)
-    else
-        b.tag.num:SetTextColor(c[1], c[2], c[3])
-    end
-    if b.leader then
-        b.leader:SetColorTexture(c[1], c[2], c[3], 0.9)
-    end
+    local fill = picked and PK.PIN_FILL_PICKED or PK.PIN_FILL
+    local ring = picked and PK.PIN_RING_PICKED or PK.PIN_RING
+    b.fill:SetSize(fill, fill)
+    b.fill:SetVertexColor(0, 0, 0, 1)
+    b.edge:SetSize(ring, ring)
+    b.edge:SetVertexColor(1, 1, 1, 1)
+    b.num:SetText(tostring(i))
+    b.num:SetTextColor(PK.PIN_RED[1], PK.PIN_RED[2], PK.PIN_RED[3])
     b:ClearAllPoints()
     b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
     b:SetFrameLevel(math.min(math.max(f:GetFrameLevel() + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
@@ -1961,7 +1927,7 @@ Questmeister.Picker = {
         return PK.cands
     end,
     -- /run Questmeister.Picker.Lines() says what Questmeister has drawn on the map. Questmeister
-    -- draws dots and numbered diamonds only, never a solid line: a line on the map is another addon's.
+    -- draws dots and numbered pins only, never a solid line: a line on the map is another addon's.
     Lines = function()
         local dots, pins = 0, 0
         for _, d in ipairs(PK.dots) do
