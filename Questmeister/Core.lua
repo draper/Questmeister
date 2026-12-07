@@ -4,7 +4,7 @@
 -- shows them in the Three Lanes panel (Pick Up, Questing, Turn In), and lets the player
 -- pick a route. Questie is read-only. Shortest Path Forever does all routing and is optional.
 -- Grokbot Connect is optional: when it is loaded, Questmeister reads two values from its
--- read-only GrokbotConnect.Telemetry table (see README). Nothing here writes to EDDRAPER_DB.
+-- read-only GrokbotConnect.Telemetry table (see README).
 
 local ADDON_NAME, QM = ...
 if type(QM) ~= "table" then
@@ -76,18 +76,18 @@ local NAV = {
         navClusterYards = 15,       -- T-6: turn-ins within this radius are one stop
         minimapHide = false,
         minimapAngle = 225,
-        pickerMode = true,          -- Ed's picker model (Dec 4 2026): a click draws candidate routes, the player picks one
-        pickerRoutes = 3,           -- most candidates drawn at once (open decision for Ed; 1 to 5)
+        pickerMode = true,          -- Picker model (Dec 4 2026): a click draws candidate routes, the player picks one
+        pickerRoutes = 3,           -- most candidates drawn at once (open decision; 1 to 5)
         pickerAutoBest = true,      -- Dec 5 2026: with several routes, route 1 (the best) starts at once; click another to switch
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
         navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
-        navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Ed, Dec 5: on by default)
+        navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Dec 5: on by default)
         navBarAt = "panel",         -- Dec 5 2026: where the route bar sits: panel | minimap | top (NavBar.lua)
         navRoads = true,            -- 0.2.2: follow the road graph (RoadData.lua) where a zone has one
         navFlights = true,          -- Dec 5 2026: another zone: go to the nearest flight master and fly (Flight.lua)
         navPopup = true,            -- Dec 5 2026: next-step popup beside the clicked row, strip row or pin (Popup.lua)
         navMinimap = true,          -- route dots, diamond and edge marker on the minimap; same ticker, on by default
-        navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until Ed rules on timers
+        navDotPulse = false,        -- dots-only pulse along the picked route; needs a 0.14 s timer, off until a ruling on timers
         lanesGlass = false,         -- 0.2.4: optional 73% fill on Three Lanes; solid is the default
         lodestar = true,            -- 0.2.5: minimized three-lane flow under the minimap
         lodestarRows = 3,           -- 0.2.5: tracked rows shown (1 to 4)
@@ -109,7 +109,7 @@ local function db()
         QUESTMEISTER_DB.settings = {}
     end
     local s = QUESTMEISTER_DB.settings
-    -- One time (Dec 5 2026): the live arrow was saved as off before Ed allowed the timer. Turn it on
+    -- One time (Dec 5 2026): the live arrow was saved as off before the timer was allowed. Turn it on
     -- once; after this his own choice stands.
     if s.navLiveMigrated == nil then
         s.navLiveMigrated = true
@@ -246,60 +246,6 @@ local function telemetryLastCapturedAt()
     return nil
 end
 
--- One-time, non-destructive copy of optimizer settings out of Grokbot Connect's
--- EDDRAPER_DB (0.6.10 and earlier kept them there). EDDRAPER_DB is only read.
--- zoneFeed is not copied: the Zone Feed is the mandatory baseline and starts on.
-local MIGRATE_SETTINGS = {
-    "shortestPathIntegration", "includeDungeonQuests", "showEliteQuests",
-    "navMergedTrip", "navAutoAfterAccept", "navNewPickupFirst", "navAutoComplete",
-    "navReadout", "navAutoPick", "navTwoLevels", "navPollSeconds", "navClusterYards",
-    "minimapHide", "minimapAngle", "minimapLDB", "zoneFeedGoal", "zoneFeedGoalFaction",
-}
-local MIGRATE_TOP = { "questPickList", "questTimes" }
-
-local function deepCopy(v, seen)
-    if type(v) ~= "table" then
-        return v
-    end
-    seen = seen or {}
-    if seen[v] then
-        return seen[v]
-    end
-    local t = {}
-    seen[v] = t
-    for k, x in pairs(v) do
-        t[deepCopy(k, seen)] = deepCopy(x, seen)
-    end
-    return t
-end
-
-local function migrateFromGrokbotConnect()
-    local d = db()
-    if d.migratedFromGrokbotConnect then
-        return false
-    end
-    local src = rawget(_G, "EDDRAPER_DB")
-    if type(src) ~= "table" then
-        return false -- Grokbot Connect not installed (or not loaded yet); try again next login
-    end
-    local copied = 0
-    local ss = type(src.settings) == "table" and src.settings or {}
-    for _, key in ipairs(MIGRATE_SETTINGS) do
-        if ss[key] ~= nil then
-            d.settings[key] = deepCopy(ss[key])
-            copied = copied + 1
-        end
-    end
-    for _, key in ipairs(MIGRATE_TOP) do
-        if src[key] ~= nil and d[key] == nil then
-            d[key] = deepCopy(src[key])
-            copied = copied + 1
-        end
-    end
-    d.migratedFromGrokbotConnect = { at = time and time() or 0, copied = copied, from = "EDDRAPER_DB" }
-    return true, copied
-end
-
 -- Suppressed quests (0.2.6.1). Per character, keyed by questID, kept in
 -- QUESTMEISTER_DB.suppressed[Name-Realm][questID] = title. One character's
 -- "too hard" is not another's. The only way back is the Rescan button on Three Lanes,
@@ -412,7 +358,6 @@ QM.characterKey = characterKey
 QM.currentZoneName = currentZoneName
 QM.db = db
 QM.log = log
-QM.migrateFromGrokbotConnect = migrateFromGrokbotConnect
 QM.pcallVal = pcallVal
 QM.public = public
 QM.settingOn = settingOn

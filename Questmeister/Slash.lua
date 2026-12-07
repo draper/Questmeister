@@ -1,7 +1,7 @@
 -- Questmeister Slash.lua (new in the split).
 local _, QM = ...
 local ADDON_NAME, INTEGRATION_DEFAULTS, INTEGRATION_LABELS, NAV, QuestieFeedAdapter, ZF = QM.ADDON_NAME, QM.INTEGRATION_DEFAULTS, QM.INTEGRATION_LABELS, QM.NAV, QM.QuestieFeedAdapter, QM.ZF
-local db, eliteQuestsShown, log, migrateFromGrokbotConnect, printQuestZoneLog, selectQuestPick = QM.db, QM.eliteQuestsShown, QM.log, QM.migrateFromGrokbotConnect, QM.printQuestZoneLog, QM.selectQuestPick
+local db, eliteQuestsShown, log, printQuestZoneLog, selectQuestPick = QM.db, QM.eliteQuestsShown, QM.log, QM.printQuestZoneLog, QM.selectQuestPick
 local setEliteQuestsShown, settingOn, toggleQuestLogFrame, toggleQuestPickFrame = QM.setEliteQuestsShown, QM.settingOn, QM.toggleQuestLogFrame, QM.toggleQuestPickFrame
 
 -- Questmeister options page, slash commands and start-up.
@@ -173,7 +173,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "feed" or msg == "zonefeed" or msg == "feed print" then
         ZF.printZoneFeed()
     elseif msg == "feed on" or msg == "feed off" then
-        -- Kept from Grokbot Connect 0.6.10 unchanged. Open decision for Ed: the mandatory
+        -- Kept from Grokbot Connect 0.6.10 unchanged. Open decision: the mandatory
         -- baseline says the feed has no off switch; this command predates that rule.
         store.settings.zoneFeed = (msg == "feed on")
         ZF.zoneFeedCache.signature = nil
@@ -406,12 +406,6 @@ end
 
 boot:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" and name == ADDON_NAME then
-        local ok, migrated, copied = pcall(migrateFromGrokbotConnect)
-        if ok and migrated then
-            log("copied " .. tostring(copied) .. " settings from Grokbot Connect (EDDRAPER_DB left as is)")
-        elseif not ok then
-            log("settings copy failed: " .. tostring(migrated))
-        end
         db()
         registerOptionsPanel()
         -- Always start with the main list hidden. mainShown is stored on toggle

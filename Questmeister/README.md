@@ -10,8 +10,8 @@ Not tested in game yet. Syntax check and stubbed load test (including an A* and 
 
 - **Own navigation, phase 1** (`RoadData.lua`, `Guide.lua`, see SPEC "Questmeister's own navigation"): a pick starts Questmeister's guide. It plans each leg with A* over our own road graph for the capital, Elwynn, Westfall, Redridge and Duskwood (seeded from public Questie spawn coordinates; Redridge and Duskwood rough), draws the path as dots, and guides stop by stop in the docked bar (distance left, compass, Roads or Direct, progress). It updates when you start or stop moving, change zone, open the map, on quest events, when you click the bar, or with `/questmeister nav refresh`. No OnUpdate and no timer. It steps on at each road point, arrives at each stop, re-plans when you stray, and ends on arrival, pickup, objectives done (or moves on to the turn-in), turn-in, Clear or a new click. Off the graph it guides straight and says so. No flight paths, boats, zeppelins or minimap yet.
 - `/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | reload]`, `/questmeister navrec [on | off | clear]`, `/questmeister navmark [label]` (record road points for `tools/navgraph.py`).
-- Settings (options page, Route picker): `navOwn` (default on: Questmeister guides picks; off: picks go to SPF when its integration is on) and `navLiveArrow` / `navDotPulse` (both default off: the live arrow under the bar, and a pulse along the picked dots; each uses a timer while a route is guided, waiting on Ed's ruling).
-- **Dots-only look** (Ed approved Robin's Dec 5 mockup): routes are spaced dots only, no line, re-sampled in screen pixels on every redraw. Picked dots start 16 px ahead of the player and end 10 px before the diamond; target spacing 14 px (min 10), capped at about 60 with wider spacing on long routes; a dot sits on every path corner with 0.75x gaps on either side, merged if closer than 6 px. Picked dots grow from 4 to 7 px; fill opacity fades from 35% to 100% over the first quarter, with a 1 px dark ring (#0B0F14 at 85%) and the slot color fill. Previews are 3 px hollow rings with a faint 40% dark casing, 20 px spacing, 50% opacity, no growth or fade; on a pick the others are hidden (no fade timer). A three-dot glyph (small, medium, large, in the route color) sits to the left of the route number on the docked bar and on chooser rows. Each stop gets a tiny diamond pin with its number in an offset tag on a short leader, on an opaque backing, above Questie's icons (frame level 2100 or more). Route colors by slot: cyan, white, green, violet, pink. A flat route bar (`NavBar.lua`) docks top center 32 px down; its X hides it without stopping the route. `/run Questmeister.Picker.Lines()` counts Questmeister's dots and pins (it never draws a solid line). An optional pulse (one brighter, slightly larger dot that steps every 0.14 s) is off by default and uses a timer, same rules as the live arrow; `/questmeister nav pulse on` turns it on.
+- Settings (options page, Route picker): `navOwn` (default on: Questmeister guides picks; off: picks go to SPF when its integration is on) and `navLiveArrow` / `navDotPulse` (both default off: the live arrow under the bar, and a pulse along the picked dots; each uses a timer while a route is guided, waiting on a ruling about timers).
+- **Dots-only look** (Robin's Dec 5 mockup, approved): routes are spaced dots only, no line, re-sampled in screen pixels on every redraw. Picked dots start 16 px ahead of the player and end 10 px before the diamond; target spacing 14 px (min 10), capped at about 60 with wider spacing on long routes; a dot sits on every path corner with 0.75x gaps on either side, merged if closer than 6 px. Picked dots grow from 4 to 7 px; fill opacity fades from 35% to 100% over the first quarter, with a 1 px dark ring (#0B0F14 at 85%) and the slot color fill. Previews are 3 px hollow rings with a faint 40% dark casing, 20 px spacing, 50% opacity, no growth or fade; on a pick the others are hidden (no fade timer). A three-dot glyph (small, medium, large, in the route color) sits to the left of the route number on the docked bar and on chooser rows. Each stop gets a tiny diamond pin with its number in an offset tag on a short leader, on an opaque backing, above Questie's icons (frame level 2100 or more). Route colors by slot: cyan, white, green, violet, pink. A flat route bar (`NavBar.lua`) docks top center 32 px down; its X hides it without stopping the route. `/run Questmeister.Picker.Lines()` counts Questmeister's dots and pins (it never draws a solid line). An optional pulse (one brighter, slightly larger dot that steps every 0.14 s) is off by default and uses a timer, same rules as the live arrow; `/questmeister nav pulse on` turns it on.
 - Strip text trimmed: a single route has no filler label ("1 ~1.2 min straight-line, N"); the note line only speaks when something is missing.
 - Pick Up "Same area" bars are segmented: one 19 px segment per 21 px row, 2 px apart, same colors, grouping and titles.
 
@@ -19,7 +19,7 @@ Not tested in game yet. Syntax check and stubbed load test (including an A* and 
 
 Not tested in game yet. Syntax check and stubbed logic tests only on the box.
 
-- The yellow route chooser box is gone for good (Ed, about 8:58 PM). A quest click lists its numbered routes in a compact strip at the bottom of the main Questmeister panel, under Pick Up and Questing (those lanes shrink while it shows): a route-colored number badge, the label, straight-line minutes and bearing. Clicking a row picks that route; the numbered map pins still work too. The strip's small X clears the routes and cancels Questmeister's Shortest Path route. All strip text is one line cut short inside the strip, with the full note in its tooltip. Hiding never wipes the routes, nothing is in UISpecialFrames, and opening the world map redraws the previews.
+- The yellow route chooser box is gone for good (about 8:58 PM). A quest click lists its numbered routes in a compact strip at the bottom of the main Questmeister panel, under Pick Up and Questing (those lanes shrink while it shows): a route-colored number badge, the label, straight-line minutes and bearing. Clicking a row picks that route; the numbered map pins still work too. The strip's small X clears the routes and cancels Questmeister's Shortest Path route. All strip text is one line cut short inside the strip, with the full note in its tooltip. Hiding never wipes the routes, nothing is in UISpecialFrames, and opening the world map redraws the previews.
 - Shortest Path routes are cancelled only on purpose: a new quest click, a pick right before its send, the Clear buttons, `/questmeister trip clear`, or the merged trip that sent the route emptying. Map events and the box hiding never cancel. A route sent by the picker is never cancelled by the trip logic.
 - Every click on a numbered row or map pin prints exactly one chat line (sent, refused, not sent, or ignored with the reason). The pick is only recorded after Shortest Path Forever accepts it, and a Lua error inside a pick is printed instead of failing silently. `/run Questmeister.Picker.Pick(1)` picks route 1 for testing.
 - The preview layer sits above OpenMap's stitched art (OpenMapAPI.ArtTopLevel, checked on every draw). On the stitched map, preview points up to one zone width past the shown map are placed with OpenMapAPI.CanvasFromWorldPos instead of being dropped.
@@ -39,8 +39,8 @@ Not tested in game yet. Syntax and stubbed load test only on the box.
 Not tested in game yet. Built and checked on the box only (syntax, TOC files, cross-addon globals, stubbed load test).
 
 - Everything that moved behaves as it did in Grokbot Connect 0.6.10, except the renames below and the route picker, which is on by default.
-- Route picker (Ed's picker model): see "Route picker" below.
-- Includes the Grokbot Connect 0.6.11 layout (Ed, Dec 4 2026) in `Lanes.lua`: Questing cards 26 px (step 28), Turn In rows 24 px (step 26). Ranking code is unchanged. SPEC.md carries known bug 4 (Pick Up ranking ignores travel distance), documented only.
+- Route picker (the picker model): see "Route picker" below.
+- Includes the Grokbot Connect 0.6.11 layout (Dec 4 2026) in `Lanes.lua`: Questing cards 26 px (step 28), Turn In rows 24 px (step 26). Ranking code is unchanged. SPEC.md carries known bug 4 (Pick Up ranking ignores travel distance), documented only.
 
 ## Install
 
@@ -77,7 +77,7 @@ Each moved file starts with a comment naming its 0.6.10 line range. Files share 
 
 `QUESTMEISTER_DB` (file `SavedVariables\Questmeister.lua`): `settings`, `questPickList` (custom pick list, if any), `questTimes` (learned quest times), `migratedFromGrokbotConnect`. Trips, picker state and the Zone Feed cache are session-only.
 
-On the first load where Grokbot Connect's `EDDRAPER_DB` is present, Questmeister copies these settings once: `shortestPathIntegration`, `includeDungeonQuests`, `showEliteQuests`, all `nav*` settings, `minimapHide`, `minimapAngle`, `minimapLDB`, `zoneFeedGoal`, `zoneFeedGoalFaction`, plus `questPickList` and `questTimes`. It copies (deep copy) and never deletes or edits `EDDRAPER_DB`. `zoneFeed` is not copied: the Zone Feed is the mandatory baseline and starts on for every install. `/questmeister status` shows whether the copy ran.
+The one-time copy of optimizer settings from Grokbot Connect's older saved data was removed in 0.2.6.8. Settings already copied into `QUESTMEISTER_DB` stay there. `/questmeister status` still reports that earlier copy if the saved marker is present.
 
 ## Commands
 
@@ -103,7 +103,7 @@ The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS
 
 ## Route picker
 
-Ed's picker model (Dec 4 2026). With the picker on (default), a left click on a quest in Pick Up, Questing or Turn In:
+Picker model (Dec 4 2026). With the picker on (default), a left click on a quest in Pick Up, Questing or Turn In:
 
 1. Builds the candidate routes, up to `pickerRoutes` (default 3; 1 to 5 on the options page or `/questmeister picker routes N`).
 2. Opens the world map on the first candidate's map (out of combat only) and draws every candidate at once: a colored line from you to each destination, and a numbered marker on it. A small chooser lists them with a label, a straight-line time estimate and a compass direction.
@@ -147,7 +147,7 @@ To export for Thomas: after `/reload`, copy the `["navRecord"]` table from `WTF/
 
 ### What a live 16001 run can and cannot capture
 
-A live run (after an install Ed has not asked for) will capture 2D map position (`C_Map.GetBestMapForUnit` + `GetPlayerMapPosition`), uiMapID, `GetZoneText` / `GetSubZoneText`, ADT tile numbers derived from `C_Map.GetWorldPosFromMapPos` world yards, and `IsSwimming` / `IsFlying` / `IsMounted` / closed-space when those globals exist. Height is captured only if `UnitPosition("player")` returns a third number (classic-style order is y, x, z, instance); if z is missing, it is not stored, and if z is 0 it is stored but may be unused by the client. Walkability, collision traces, and real ADT surface flags are not available to addons on Interface 16001.
+A live run (after an install that has not been requested) will capture 2D map position (`C_Map.GetBestMapForUnit` + `GetPlayerMapPosition`), uiMapID, `GetZoneText` / `GetSubZoneText`, ADT tile numbers derived from `C_Map.GetWorldPosFromMapPos` world yards, and `IsSwimming` / `IsFlying` / `IsMounted` / closed-space when those globals exist. Height is captured only if `UnitPosition("player")` returns a third number (classic-style order is y, x, z, instance); if z is missing, it is not stored, and if z is 0 it is stored but may be unused by the client. Walkability, collision traces, and real ADT surface flags are not available to addons on Interface 16001.
 
 Run the stub tests with `lua5.1 tools/test_road_stamp.lua .` from the repo root (or pass the repo path). That file labels its capture as a stub run, not live data.
 
@@ -213,20 +213,20 @@ Neither addon needs the other.
 
 ## What changed in the move (everything else is byte-for-byte the 0.6.10 code)
 
-- Renames in moved code: `GrokbotConnect` to `Questmeister` (global table, frame names such as `QuestmeisterLanesFrame`, `QuestmeisterMinimapButton`, `QuestmeisterMapButton`, `QuestmeisterOptionsPanel`, the LibDBIcon name), "Grokbot Connect" to "Questmeister" (chat prefix, tooltips, SPF route owner), `/grokbotconnect` to `/questmeister`, `EDDRAPER_DB` to `QUESTMEISTER_DB`, `NAV.GBC_MAP_ICON` to `NAV.QM_MAP_ICON` and the icon path.
-- `PickList.lua`: the item-level fallback reads `GrokbotConnect.Telemetry.Snapshot` instead of `EDDRAPER_DB.characters`.
-- `Lanes.lua`: "Data saved" reads `GrokbotConnect.Telemetry.LastCapturedAt` instead of `EDDRAPER_DB.lastCapturedAt`.
+- Renames in moved code: `GrokbotConnect` to `Questmeister` (global table, frame names such as `QuestmeisterLanesFrame`, `QuestmeisterMinimapButton`, `QuestmeisterMapButton`, `QuestmeisterOptionsPanel`, the LibDBIcon name), "Grokbot Connect" to "Questmeister" (chat prefix, tooltips, SPF route owner), `/grokbotconnect` to `/questmeister`, the older Grokbot Connect saved-data name to `QUESTMEISTER_DB`, `NAV.GBC_MAP_ICON` to `NAV.QM_MAP_ICON` and the icon path.
+- `PickList.lua`: the item-level fallback reads `GrokbotConnect.Telemetry.Snapshot` instead of Grokbot Connect's saved character snapshots.
+- `Lanes.lua`: "Data saved" reads `GrokbotConnect.Telemetry.LastCapturedAt` instead of Grokbot Connect's saved capture time.
 - `Panel.lua`: owns `questLogFrame`, `questLogSelectedID` and `questLogRefreshQueued` (declared in the quest log helpers before) and the repaint-on-quest-events frame (was after Three Lanes); `Navigation.lua` sets the highlighted quest through `setQuestLogSelectedID`.
 - Options: Questmeister has its own options page (Integrations, the 0.6.10 navigation column, Route picker). Grokbot Connect's page lost those.
 
 ## Known issues carried over (not fixed in the split)
 
 - `pickNeedsGroup` and the pick-list rank helper in `PickList.lua` call the dungeon-type helper (declared further down, around 0.6.10 line 6075) before it is declared, so they read a nil global (same in 0.6.10). Left as is: no behavior change in the split.
-- `feed off` turns the Zone Feed off, which conflicts with the mandatory baseline. Kept for now; Ed to decide.
+- `feed off` turns the Zone Feed off, which conflicts with the mandatory baseline. Kept for now; still open.
 
 ## Not tested in game
 
-Everything above. Checked on the box: `luac5.1 -p`, TOC file lists, cross-addon globals, key-assignment XML and labels, icon TGA, and `tools/precheck_split.py`'s stubbed load test (both addons alone and together, settings copy, snapshot shape against 0.6.10, picker candidate labels). Real map drawing, `CreateLine` on Forever's map canvas, marker clicks and SPF hand-off need Ed's in-game test.
+Everything above. Checked on the box: `luac5.1 -p`, TOC file lists, cross-addon globals, key-assignment XML and labels, icon TGA, and `tools/precheck_split.py`'s stubbed load test (both addons alone and together, settings copy, snapshot shape against 0.6.10, picker candidate labels). Real map drawing, `CreateLine` on Forever's map canvas, marker clicks and SPF hand-off need an in-game test.
 
 ## About screen (Dec 7 2026, toc stays at 0.2.6.5)
 
@@ -234,7 +234,7 @@ New `About.lua`: an About frame with the name and version (read from the toc wit
 
 ## Work in 0.2.6.6 (Dec 7 2026): the Wetlands roads, and where a route starts
 
-Ed's screenshot showed a route from just north-east of Menethil Harbor to a pin south of Whelgar's. The dots first ran south to the town, then in one straight line over the hills to the pin. Two causes. (1) The Wetlands road nodes were hand-placed and most of them were not on the road: `wl_w1` sits in the bay, `wl_w2`, `wl_w3` and `wl_mid` in the Whelgar hills, and my 0.2.6.5 edge `wl_w1 wl_whel` was a straight line over open hills, not a road. (2) A route joined the graph at nodes only, and an off-road yard costs 1.6 road yards, so standing on a road a little past a node it was cheaper to go back to that node first.
+A screenshot showed a route from just north-east of Menethil Harbor to a pin south of Whelgar's. The dots first ran south to the town, then in one straight line over the hills to the pin. Two causes. (1) The Wetlands road nodes were hand-placed and most of them were not on the road: `wl_w1` sits in the bay, `wl_w2`, `wl_w3` and `wl_mid` in the Whelgar hills, and my 0.2.6.5 edge `wl_w1 wl_whel` was a straight line over open hills, not a road. (2) A route joined the graph at nodes only, and an off-road yard costs 1.6 road yards, so standing on a road a little past a node it was cheaper to go back to that node first.
 
 Fix, data: the Wetlands roads are now traced from the game's own Wetlands map art (the tan road), mapped to zone coordinates with the Menethil Harbor flight point (9.5, 59.7), Dun Modr (49.9, 18.3) and Whelgar's (38.8, 52.4) as anchors and checked against Dun Algaz (55.7, 75.1). Gone: `wl_w1`, `wl_w2`, `wl_w3`, `wl_mid`, the old `wl_s1` to `wl_s3`, `wl_n1`, `wl_n2` and every old Wetlands edge. New: the east road `wl_e1` (10.0, 54.8) to `wl_e15` (47.5, 40.6) out of Menethil and along the south edge of the marsh, the junction `wl_j` (51.8, 41.7), the north road `wl_n1` to `wl_n10` (to Dun Modr and the Span) and the Dun Algaz road `wl_s1` to `wl_s12`. Whelgar's hangs off the east road by one spur, `wl_e13` (39.6, 38.9) to `wl_whel`, over open ground (360 yd); Dun Modr and the Span hang off the north road by short spurs. `wl_men`, `wl_whel`, `wl_algaz`, `wl_algaz_s`, `wl_modr` and `wl_span` did not move. The zone stays "approximate, low" until it is walked and recorded (`/questmeister navrec`). Road data stamp unchanged.
 

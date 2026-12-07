@@ -5,7 +5,7 @@ local log, pcallVal, public, qfSeenGiverStop, qfSeenStop, questGiverStop = QM.lo
 local questLogButtons, questMapPoiStop, questReadyForTurnIn, readLiveQuestLog, setQuestLogSelectedID, settingOn = QM.questLogButtons, QM.questMapPoiStop, QM.questReadyForTurnIn, QM.readLiveQuestLog, QM.setQuestLogSelectedID, QM.settingOn
 local spfApi, turnInStopFor = QM.spfApi, QM.turnInStopFor
 
--- Navigation, turn-ins, level strip, minimap (0.5.0). Ed's go-ahead Dec 3 2026.
+-- Navigation, turn-ins, level strip, minimap (0.5.0). Go-ahead Dec 3 2026.
 -- Spec: gbc-nav-legs-requirements.md (SEL, NAV-Q, NAV-T, D-1, D-2) and the
 -- consolidated assessment (strip, Options, minimap, Pick Up zones).
 -- One merged dynamic trip: every selected quest is one stop. A quest in the log

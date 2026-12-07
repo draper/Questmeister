@@ -7,7 +7,7 @@ local settingOn, spfApi, turnInStopFor = QM.settingOn, QM.spfApi, QM.turnInStopF
 
 local ZF = {} -- Zone Feed namespace (one local: the main chunk is near the 200-local limit)
 
--- Zone Feed (0.4.0). Essential per Ed (Dec 2 2026). The zone list now also shows
+-- Zone Feed (0.4.0). Essential (Dec 2 2026). The zone list now also shows
 -- quests the character can pick up but has not accepted, ranked by the optimizer,
 -- for the current zone first and then the best other zones. Questie is read-only:
 -- every Questie read for the feed goes through QuestieFeedAdapter below, so a later
@@ -497,7 +497,7 @@ do
 end
 
 -- Hunting goal for the optimizer: "xp" (default) or "rep" with a faction ID.
--- Stored in settings (Ed's preference, not Questie data).
+-- Stored in settings (a preference, not Questie data).
 function ZF.zoneFeedGoal()
     local s = db().settings
     local goal = s.zoneFeedGoal
@@ -995,7 +995,7 @@ function ZF.zoneFeedScore(entry, ctx)
         return nil, "dungeon or raid quest (Include dungeon and raid quests is off)"
     end
     local objectives = ZF.zoneFeedObjectiveCount(QuestieFeedAdapter.Field(qid, "objectives"))
-    -- 0.6.3: the formula time is blended with what Ed's characters really took
+    -- 0.6.3: the formula time is blended with what the player's characters really took
     -- (NAV.QT), or scaled by the account-wide speed factor when this quest has no samples.
     local formulaMin = (objectives == 0) and 2 or (3 + objectives * 3)
     local minutes, timeSrc, timeRuns, timeFactor = formulaMin, "estimate", 0, nil
@@ -1518,7 +1518,7 @@ function ZF.routeZoneFeedRow(rec)
 end
 
 -- Adds the ranked Zone Feed list to each zone group from rankQuestZones: ready
--- turn-ins first (Ed's rule), then the best pickups. Elites follow the Show elite
+-- turn-ins first, then the best pickups. Elites follow the Show elite
 -- quests box. Ranks are the position on the list as shown, so hidden elites leave
 -- no gaps. A turn-in moved into the list is taken out of that group's plain log
 -- rows. Returns pickups shown, elite pickups hidden, the result, turn-ins shown.

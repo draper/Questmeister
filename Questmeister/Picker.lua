@@ -4,7 +4,7 @@ local NAV, QuestieFeedAdapter, ZF, asNumber, db, log = QM.NAV, QM.QuestieFeedAda
 local normalizePoint, pcallVal, public, qfSeenStop, questMapPoiStop, questReadyForTurnIn = QM.normalizePoint, QM.pcallVal, QM.public, QM.qfSeenStop, QM.questMapPoiStop, QM.questReadyForTurnIn
 local settingOn, spfApi = QM.settingOn, QM.spfApi
 
--- Route picker (Questmeister 0.1.0). Ed's picker model, Dec 4 2026: clicking a Pick Up,
+-- Route picker (Questmeister 0.1.0). Picker model, Dec 4 2026: clicking a Pick Up,
 -- Questing or Turn In quest draws every candidate route on the world map at once and the
 -- player chooses one. Nothing is auto-selected and nothing goes to Shortest Path Forever
 -- until the player picks. Only the picked route is sent (Questmeister.RouteTo).
@@ -19,7 +19,7 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 -- Shortest Path Forever's public API returns one path per request and is never asked for
 -- alternatives here; the map lines are straight-line previews from the player. After the
 -- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
--- Direction B (Ed, Dec 5 2026): routes are spaced dots only (no line). Numbered
+-- Direction B (Dec 5 2026): routes are spaced dots only (no line). Numbered
 -- pins are a small crisp black circle with a thin white ring and a red number,
 -- using media/qm-circle. Drawn on the world map canvas; no libraries. The minimap
 -- is not drawn on. The active route also shows in NavBar.lua.
@@ -40,7 +40,7 @@ PK.CLUSTER_YARDS = 120
 -- Map pins stay over Questie's map icons (Questie fixes those at frame level 2016 to 2024;
 -- QuestieMapUtils.lua SetDrawOrder).
 PK.PIN_LEVEL_MIN = 2100
--- Direction B route slots (Ed, Dec 5 2026): cyan, white, green, violet, pink. No gold or
+-- Direction B route slots (Dec 5 2026): cyan, white, green, violet, pink. No gold or
 -- orange in routes (gold is Questie's and the star's). The Same area bands keep their own.
 PK.COLORS = {
     { 0.53, 0.80, 1.00 }, -- cyan
@@ -49,7 +49,7 @@ PK.COLORS = {
     { 0.80, 0.55, 1.00 }, -- violet
     { 1.00, 0.49, 0.71 }, -- pink #FF7EB6
 }
--- Robin's dots-only look (Ed approved Dec 5 2026). Our own textures (media/).
+-- Robin's dots-only look (approved Dec 5 2026). Our own textures (media/).
 PK.TEX_DOT = "Interface\\AddOns\\Questmeister\\media\\qm-dot"
 PK.TEX_RING = "Interface\\AddOns\\Questmeister\\media\\qm-ring"
 PK.TEX_DIAMOND = "Interface\\AddOns\\Questmeister\\media\\qm-diamond"
@@ -1054,7 +1054,7 @@ end
 
 -- Optional pulse: one brighter, slightly larger dot that steps along the picked
 -- route every 0.14 s. Uses a repeating timer, so it is off by default, same
--- rules as the live arrow (Ed has not ruled on timers yet).
+-- rules as the live arrow (no ruling on timers yet).
 function PK.hidePulse()
     local p = PK.pulse
     if not p then
@@ -1418,7 +1418,7 @@ function PK.Draw()
 end
 
 -- ---------------------------------------------------------------- route labels
--- Dec 5 2026 (Ed and Robin): the route pane at the bottom of the main panel is gone. Route 1
+-- Dec 5 2026 (Robin): the route pane at the bottom of the main panel is gone. Route 1
 -- is picked at once; map pins switch to another route. Row text (PK.rowText) is still built
 -- here for the next-step popup and the tests.
 
@@ -1527,9 +1527,9 @@ function PK.Open(row, lane)
     return true
 end
 
--- One route means nothing to choose between: start it now (Ed, Dec 5: a click on a turn-in
--- row should route him there). Several routes still wait for a pick. Off with pickerAutoOne.
--- Ed (Dec 5 2026): a click always gives a next step. One route starts at once; with several,
+-- One route means nothing to choose between: start it now (Dec 5: a click on a turn-in
+-- row should route there). Several routes still wait for a pick. Off with pickerAutoOne.
+-- Dec 5 2026: a click always gives a next step. One route starts at once; with several,
 -- route 1 (the best) starts and the others stay listed to switch to (pickerAutoBest).
 function PK.autoPick()
     if not (PK.cands and #PK.cands >= 1 and not PK.chosen) then
@@ -1881,7 +1881,7 @@ PK.events:SetScript("OnEvent", function(_, event, arg1)
 end)
 pcall(PK.hookMap)
 
--- /questmeister navdebug: one or two chat lines Ed can quote when a route does not show.
+-- /questmeister navdebug: one or two chat lines to quote when a route does not show.
 function PK.Debug()
     local G = NAV.G
     local here = NAV.playerPos()

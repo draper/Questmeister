@@ -1,4 +1,4 @@
-# Questmeister 0.2.6.7
+# Questmeister 0.2.6.8
 
 Questmeister helps you choose what to do next in WoW Forever (Interface 16001) and shows you the way there. It adds a Three Lanes panel with Pick Up, Questing and Turn In, ranks quests by how well they pay for the time they take, and draws a dotted route to the quest you pick.
 

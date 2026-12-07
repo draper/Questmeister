@@ -1,5 +1,5 @@
 -- Questmeister Flight.lua (Dec 5 2026): flight masters in the route.
--- Ed: "You should route me to flight master if in other zone." When the next stop is in another
+-- Request: "You should route me to flight master if in other zone." When the next stop is in another
 -- zone on the player's continent, the guide goes to the nearest flight master the player can use,
 -- says "Fly to <flight point>", then continues from the flight point to the stop.
 -- Data: FlightData.lua (our own table, built from QuestieDB_Forever by tools/flightgen.py) for

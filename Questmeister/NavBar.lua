@@ -3,7 +3,7 @@ local _, QM = ...
 local NAV = QM.NAV
 
 -- A flat bar, direction B (#0B0F14, a 1 px border, a teal accent edge). Where it sits is the
--- setting navBarAt (Dec 5 2026, Ed: "closer to the plugin - not at the top of the screen"):
+-- setting navBarAt (Dec 5 2026, "closer to the plugin - not at the top of the screen"):
 --   panel   (default) flush under the Questmeister panel when it is shown, same width, a 4 px
 --           gap; directly above it when below would leave the screen; under the Minimap cluster
 --           (right-aligned) when the panel is hidden.

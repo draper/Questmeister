@@ -404,7 +404,7 @@ local function tagOf(path)
     return table.concat(keys, " ")
 end
 
--- Ed stood on the road just north-east of Menethil Harbor.
+-- The start is on the road just north-east of Menethil Harbor.
 local starts = { { 11.0, 53.6 }, { 12.4, 50.9 }, { 10.4, 55.3 } }
 -- Pins just south and east of the Whelgar's Excavation Site label.
 local goals = { { 39.5, 53.5 }, { 38.5, 54.0 }, { 40.5, 52.5 }, { 41.0, 50.0 } }

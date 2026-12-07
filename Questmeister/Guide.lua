@@ -10,7 +10,7 @@ local asNumber, db, pcallVal, public = QM.asNumber, QM.db, QM.pcallVal, QM.publi
 -- Not phase 1: walls inside towns that the graph does not know, flight paths, boats,
 -- zeppelins, the tram, the minimap, and zones without road data (straight guidance there).
 -- Updates are event driven (start and stop moving, zone changes, quest events, the map
--- opening, a click on the bar, /questmeister nav). No OnUpdate. Ed ruled on timers (Dec 5
+-- opening, a click on the bar, /questmeister nav). No OnUpdate. Timers were ruled on (Dec 5
 -- 2026, "Immediacy is key"): one C_Timer ticker runs while a route is guided and feeds the live
 -- arrow and the minimap dots (Minimap.lua), on by default (navLiveArrow, navMinimap) and
 -- cancelled whenever guiding stops. The route pulse (navDotPulse, Picker.lua) stays off.
@@ -374,7 +374,7 @@ function G.where(stop)
 end
 
 -- ------------------------------------------------------------------ next step
--- The one line the bar shows (Ed, Dec 5 2026: every click gives a clear next step):
+-- The one line the bar shows (Dec 5 2026: every click gives a clear next step):
 --   pick up:  Talk to <giver> at <subzone>, <zone>
 --   questing: Kill 10 Defias Trapper (3/10) near <subzone>, <zone>
 --             Collect <item> (2/6) from <mob or object> at <subzone>, <zone>

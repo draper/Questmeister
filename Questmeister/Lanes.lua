@@ -4,7 +4,7 @@ local NAV, QUESTLOG_UNKNOWN_ZONE, QuestieFeedAdapter, ZF, asNumber, clickQuestLo
 local currentZoneCandidates, eliteQuestsShown, log, pcallVal, playerLevelNow, prepareQuestLogGroups = QM.currentZoneCandidates, QM.eliteQuestsShown, QM.log, QM.pcallVal, QM.playerLevelNow, QM.prepareQuestLogGroups
 local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuestsShown, telemetryLastCapturedAt = QM.public, QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.setEliteQuestsShown, QM.telemetryLastCapturedAt
 
--- Three Lanes (0.6.0, Robin's rev 11 mockup, Ed's go-ahead Dec 3 2026 1:16 PM CST).
+-- Three Lanes (0.6.0, Robin's rev 11 mockup, go-ahead Dec 3 2026 1:16 PM CST).
 -- Replaces the single quest list as the main panel: Pick Up (Zone Feed pickups in a
 -- zone tree), Questing (log quests with objective bars) and Turn In (ready quests,
 -- level strip checks, Best set). Same data as 0.5.0: prepareQuestLogGroups, the
@@ -1285,7 +1285,7 @@ function NAV.TL.nearestQuestTitle(groups, here)
 end
 
 -- ---------------------------------------------------------------- Pick Up area bands
--- 0.2.1, Robin's Option A (decided by Ed): Pick Up quests whose givers stand relatively
+-- 0.2.1, Robin's Option A: Pick Up quests whose givers stand relatively
 -- close together are listed together under a dim "Same area" sub-header with one thin
 -- colored bar down the far left of the group's rows. No fixed yard threshold: within one
 -- zone map, givers join when the gap between them is at most AREA_GAP times the median
@@ -1472,7 +1472,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         bar:Hide()
     end
     local barsUsed = 0
-    -- Ed, Dec 5 2026: the band bar is segmented, one segment per row: the row's slot
+    -- Dec 5 2026: the band bar is segmented, one segment per row: the row's slot
     -- (T.BAND_PITCH) less T.BAND_GAP, so segments sit T.BAND_GAP pixels apart.
     local function areaBar(top, col)
         barsUsed = barsUsed + 1
