@@ -28,4 +28,5 @@ Flight.lua
 Minimap.lua
 Popup.lua
 Lodestar.lua
+About.lua
 Slash.lua

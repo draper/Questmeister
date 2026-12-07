@@ -876,6 +876,37 @@ function NAV.TL.ensure()
     title:SetTextColor(0.84, 0.90, 0.96)
     title:SetText("Questmeister")
     f.title = title
+    -- 0.2.6.5: the title opens the About frame. A transparent button sits over the title
+    -- text. Hover brightens the title and shows a tooltip. It takes the same session drag
+    -- as the header band, so the panel still moves when grabbed by its title; a click that
+    -- is not a drag opens About. Rescan sits beside it and is not covered.
+    local titleBtn = CreateFrame("Button", "QuestmeisterTitleButton", f)
+    titleBtn:SetPoint("TOPLEFT", title, "TOPLEFT", -2, 2)
+    titleBtn:SetPoint("BOTTOMRIGHT", title, "BOTTOMRIGHT", 2, -2)
+    titleBtn:RegisterForClicks("LeftButtonUp")
+    titleBtn:SetScript("OnClick", function()
+        if QM.About and QM.About.toggle then
+            QM.About.toggle()
+        end
+    end)
+    titleBtn:SetScript("OnEnter", function()
+        title:SetTextColor(T.CYAN[1], T.CYAN[2], T.CYAN[3])
+        if GameTooltip then
+            GameTooltip:SetOwner(titleBtn, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("About Questmeister", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    titleBtn:SetScript("OnLeave", function()
+        title:SetTextColor(0.84, 0.90, 0.96)
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    if QM.allowSessionDrag then
+        QM.allowSessionDrag(titleBtn, f)
+    end
+    f.titleButton = titleBtn
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
@@ -1004,7 +1035,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.titleButton, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
