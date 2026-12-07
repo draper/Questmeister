@@ -18,12 +18,13 @@ local G = { gen = 0 }
 NAV.G = G
 G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the graph
 G.ENTRY_K = 3
+G.SNAP_YARDS = 120      -- within this of the line between the first two road nodes = already on that road
 G.DIRECT_YARDS = 60      -- closer than this: walk straight
 G.ENTRY_MAX = 1500       -- in a zone with a road graph, the nearest node joins even when farther than ENTRY_YARDS
 G.GRAPH_MIN = 4          -- a zone with at least this many road nodes has a graph: routes stay on the roads
 G.NOGRAPH_RATIO = 1.3    -- no graph in the zone: walk straight when that is shorter than 1.3x the road route
 G.OFFROAD = 1.6          -- a yard off the roads costs this many road yards
-G.OFFROAD_MAP = { [1453] = 3 } -- in the capital walls make straight lines worse
+G.OFFROAD_MAP = { [1453] = 3, [1437] = 3 } -- capital walls, and the Wetlands marsh and hills, make straight lines worse
 G.ARRIVE_NODE = 18
 G.ARRIVE_STOP = 12
 G.STRAY_YARDS = 60
@@ -118,7 +119,7 @@ local function segYards(p, a, b)
         t = math.max(0, math.min(1, ((p.wx - a.wx) * vx + (p.wy - a.wy) * vy) / len2))
     end
     local cx, cy = a.wx + vx * t - p.wx, a.wy + vy * t - p.wy
-    return math.sqrt(cx * cx + cy * cy)
+    return math.sqrt(cx * cx + cy * cy), t
 end
 
 -- ------------------------------------------------------------------ road graph
@@ -175,33 +176,41 @@ local function offroadCost(p, d)
     return d * (G.OFFROAD_MAP[p.map] or G.OFFROAD)
 end
 
--- Up to ENTRY_K nodes within ENTRY_YARDS of p, nearest first.
-function G.near(p)
+-- Up to ENTRY_K nodes within ENTRY_YARDS of p. With `other` (where the walk is going, or where
+-- it came from) the nodes are ranked by the whole detour, yards to the node plus yards from the
+-- node to `other` (the walk off the road costs OFFROAD per yard, as in the plan), so a node to the rear
+-- the walker loses to one that is on the way. Without `other` the nearest comes first.
+function G.near(p, other)
+    local function cost(n, d)
+        local h = other and yards(n, other)
+        return offroadCost(p, d) + (h or 0)
+    end
     local out = {}
     for _, n in ipairs(G.graph().list) do
         local d = yards(p, n)
         if d and d <= G.ENTRY_YARDS then
-            out[#out + 1] = { node = n, d = d }
+            out[#out + 1] = { node = n, d = d, c = cost(n, d) }
         end
     end
     if #out == 0 and G.hasGraph(p) then
-        -- Far from every road in a zone that has roads: join at the nearest node of that zone.
+        -- Far from every road in a zone that has roads: join at the best node of that zone.
         local z = G.zoneOf(p.map) or p.map
-        local best, bd
+        local best, bd, bc
         for _, n in ipairs(G.graph().list) do
             if (G.zoneOf(n.map) or n.map) == z then
                 local d = yards(p, n)
-                if d and d <= G.ENTRY_MAX and (not bd or d < bd) then
-                    best, bd = n, d
+                local c = d and cost(n, d)
+                if d and d <= G.ENTRY_MAX and (not bc or c < bc) then
+                    best, bd, bc = n, d, c
                 end
             end
         end
         if best then
-            out[1] = { node = best, d = bd }
+            out[1] = { node = best, d = bd, c = bc }
         end
     end
     table.sort(out, function(a, b)
-        return a.d < b.d
+        return a.c < b.c
     end)
     while #out > G.ENTRY_K do
         out[#out] = nil
@@ -223,7 +232,7 @@ function G.plan(from, to)
     if not NAV.on("navRoads") then
         return { goal }, "straight line", d
     end
-    local starts, ends = G.near(from), G.near(goal)
+    local starts, ends = G.near(from, goal), G.near(goal, from)
     if #starts == 0 or #ends == 0 then
         return { goal }, "direct: no road data here", d
     end
@@ -285,6 +294,16 @@ function G.plan(from, to)
     for i = #rev, 1, -1 do
         local p = rev[i]
         path[#path + 1] = { map = p.map, x = p.x, y = p.y, wx = p.wx, wy = p.wy, wi = p.wi, label = p.label }
+    end
+    -- Already on the road between the first two nodes? Then the first node is to the rear of the walker:
+    -- start at the second. (The nearest node can sit just to your rear, on the way back to town.)
+    while #path >= 2 and path[1].wi and path[1].wi == path[2].wi do
+        local sd, t = segYards(from, path[1], path[2])
+        if sd and t and t > 0 and sd <= G.SNAP_YARDS then
+            table.remove(path, 1)
+        else
+            break
+        end
     end
     path[#path + 1] = goal
     for _, p in ipairs(path) do

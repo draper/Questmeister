@@ -195,21 +195,51 @@ QM.NAV_ROADS = {
         dm_e3 = { 1426, 78.0, 47.0, "East road" },
         dm_ng = { 1426, 83.9, 39.2, "North Gate Pass" },
         dm_sg = { 1426, 86.3, 48.8, "South Gate Outpost" },
-        -- Wetlands (1437), approximate, low confidence: Menethil Harbor, the Ironforge guards posted
-        -- on the road north of Dun Algaz (Questie: 49-50, 68-80), the Dun Algaz mountaineers
-        -- (53-56, 80-85), Whelgar's Excavation; the rest is hand-placed.
+        -- Wetlands (1437), approximate, low confidence. Menethil Harbor, Dun Algaz and its tunnel, Dun Modr, the
+        -- Thandol Span and Whelgar's keep the places Questie and the guides give (Dun Algaz mountaineers 53-56,
+        -- 80-85, Prospector Whelgar 38.8, 52.4). The road nodes wl_e*, wl_j, wl_n* and wl_s* (0.2.6.6) are traced
+        -- from the Wetlands map art, see the comment above the Wetlands edges.
         wl_men = { 1437, 10.5, 59.5, "Menethil Harbor" },
-        wl_w1 = { 1437, 15.0, 62.0, "Menethil road" },
-        wl_w2 = { 1437, 25.0, 66.5, "East road" },
-        wl_w3 = { 1437, 36.0, 64.5, "East road" },
-        wl_mid = { 1437, 45.0, 62.0, "East road" },
-        wl_s1 = { 1437, 49.3, 68.5, "Road to Dun Algaz" },
-        wl_s2 = { 1437, 49.8, 74.0, "Road to Dun Algaz" },
-        wl_s3 = { 1437, 50.0, 79.0, "Road to Dun Algaz" },
+        wl_e1 = { 1437, 10.0, 54.8, "East road" },
+        wl_e2 = { 1437, 11.0, 53.1, "East road" },
+        wl_e3 = { 1437, 12.4, 50.6, "East road" },
+        wl_e4 = { 1437, 14.0, 48.5, "East road" },
+        wl_e5 = { 1437, 16.1, 46.9, "East road" },
+        wl_e6 = { 1437, 18.8, 46.0, "East road" },
+        wl_e7 = { 1437, 22.0, 45.2, "East road" },
+        wl_e8 = { 1437, 25.2, 44.3, "East road" },
+        wl_e9 = { 1437, 27.8, 43.1, "East road" },
+        wl_e10 = { 1437, 30.5, 42.2, "East road" },
+        wl_e11 = { 1437, 33.7, 41.2, "East road" },
+        wl_e12 = { 1437, 36.6, 39.7, "East road" },
+        wl_e13 = { 1437, 39.6, 38.9, "East road" },
+        wl_e14 = { 1437, 43.8, 39.6, "East road" },
+        wl_e15 = { 1437, 47.5, 40.6, "East road" },
+        wl_j = { 1437, 51.8, 41.7, "East road" },
+        wl_n1 = { 1437, 51.6, 37.5, "North road" },
+        wl_n2 = { 1437, 51.4, 34.5, "North road" },
+        wl_n3 = { 1437, 51.0, 31.4, "North road" },
+        wl_n4 = { 1437, 51.1, 29.1, "North road" },
+        wl_n5 = { 1437, 52.3, 26.8, "North road" },
+        wl_n6 = { 1437, 53.3, 24.2, "North road" },
+        wl_n7 = { 1437, 53.3, 21.4, "North road" },
+        wl_n8 = { 1437, 53.0, 18.6, "North road" },
+        wl_n9 = { 1437, 53.6, 13.7, "North road" },
+        wl_n10 = { 1437, 53.8, 10.3, "North road" },
+        wl_s1 = { 1437, 53.4, 43.2, "Road to Dun Algaz" },
+        wl_s2 = { 1437, 55.0, 45.7, "Road to Dun Algaz" },
+        wl_s3 = { 1437, 56.3, 48.2, "Road to Dun Algaz" },
+        wl_s4 = { 1437, 57.1, 51.4, "Road to Dun Algaz" },
+        wl_s5 = { 1437, 59.0, 54.5, "Road to Dun Algaz" },
+        wl_s6 = { 1437, 59.8, 58.0, "Road to Dun Algaz" },
+        wl_s7 = { 1437, 61.0, 61.4, "Road to Dun Algaz" },
+        wl_s8 = { 1437, 61.5, 64.8, "Road to Dun Algaz" },
+        wl_s9 = { 1437, 61.7, 68.5, "Road to Dun Algaz" },
+        wl_s10 = { 1437, 60.9, 72.2, "Road to Dun Algaz" },
+        wl_s11 = { 1437, 59.0, 73.7, "Road to Dun Algaz" },
+        wl_s12 = { 1437, 57.2, 75.3, "Road to Dun Algaz" },
         wl_algaz = { 1437, 53.0, 80.5, "Dun Algaz" },
         wl_algaz_s = { 1437, 56.0, 85.0, "Tunnel to Loch Modan" },
-        wl_n1 = { 1437, 47.0, 50.0, "North road" },
-        wl_n2 = { 1437, 48.5, 32.0, "North road" },
         wl_modr = { 1437, 49.0, 19.0, "Dun Modr" },
         wl_span = { 1437, 51.0, 9.0, "Thandol Span" },
         wl_whel = { 1437, 39.0, 52.0, "Whelgar's Excavation" },
@@ -250,15 +280,21 @@ QM.NAV_ROADS = {
         "dm_brew dm_gnome", "dm_depot dm_e1", "dm_e1 dm_amber", "dm_amber dm_e2", "dm_e2 dm_e3",
         "dm_e3 dm_ng", "dm_e3 dm_sg",
         "dm_ng lm_ngw", "dm_sg lm_sg",
-        "wl_men wl_w1", "wl_w1 wl_w2", "wl_w2 wl_w3", "wl_w3 wl_mid", "wl_mid wl_s1", "wl_s1 wl_s2",
-        "wl_s2 wl_s3", "wl_s3 wl_algaz", "wl_algaz wl_algaz_s", "wl_mid wl_n1", "wl_n1 wl_n2",
-        "wl_n2 wl_modr", "wl_modr wl_span", "wl_w3 wl_whel", "wl_whel wl_n1",
-        "wl_algaz_s lm_ntun",
-        -- 0.2.6.5: Menethil to Whelgar's. The road nodes w2 and w3 sit on the south side of the central
-        -- marsh (they serve the Dun Algaz road), so the only way to Whelgar's was a loop round the south of
-        -- the marsh. This edge joins two existing nodes, the road out of Menethil and the Whelgar spawns
-        -- (Questie: Prospector Whelgar 38.8, 52.4), straight across the open ground to the east-northeast.
-        -- No new point; a straight edge, so the zone stays "approximate, low" until a walked recording.
-        "wl_w1 wl_whel",
+        -- 0.2.6.6: the Wetlands roads, traced from the game's own Wetlands map art (the tan road), not hand-placed.
+        -- The art was mapped to zone coordinates with Menethil Harbor flight point (9.5, 59.7), Dun Modr (49.9, 18.3)
+        -- and Whelgar's (38.8, 52.4) as anchors, then checked against Dun Algaz (55.7, 75.1) and the Thandol Span.
+        -- East road: out of Menethil north to the marsh edge, then east along the south edge of the marsh (north of
+        -- the Whelgar hills) to the junction wl_j. From wl_j the north road runs to Dun Modr and the Span and the
+        -- south road runs down the river valley to Dun Algaz. Whelgar's sits in the hills, off the road: wl_e13
+        -- to wl_whel is the one short spur over open ground. The old south-side nodes and the straight Menethil to
+        -- Whelgar's edge are gone. Still approximate, low confidence, until walked and recorded (/questmeister navrec).
+        "wl_men wl_e1", "wl_e1 wl_e2", "wl_e2 wl_e3", "wl_e3 wl_e4", "wl_e4 wl_e5", "wl_e5 wl_e6",
+        "wl_e6 wl_e7", "wl_e7 wl_e8", "wl_e8 wl_e9", "wl_e9 wl_e10", "wl_e10 wl_e11", "wl_e11 wl_e12",
+        "wl_e12 wl_e13", "wl_e13 wl_e14", "wl_e14 wl_e15", "wl_e15 wl_j", "wl_e13 wl_whel", "wl_j wl_n1",
+        "wl_n1 wl_n2", "wl_n2 wl_n3", "wl_n3 wl_n4", "wl_n4 wl_n5", "wl_n5 wl_n6", "wl_n6 wl_n7",
+        "wl_n7 wl_n8", "wl_n8 wl_n9", "wl_n9 wl_n10", "wl_n8 wl_modr", "wl_n10 wl_span", "wl_j wl_s1",
+        "wl_s1 wl_s2", "wl_s2 wl_s3", "wl_s3 wl_s4", "wl_s4 wl_s5", "wl_s5 wl_s6", "wl_s6 wl_s7",
+        "wl_s7 wl_s8", "wl_s8 wl_s9", "wl_s9 wl_s10", "wl_s10 wl_s11", "wl_s11 wl_s12", "wl_s12 wl_algaz",
+        "wl_algaz wl_algaz_s", "wl_algaz_s lm_ntun",
     },
 }
