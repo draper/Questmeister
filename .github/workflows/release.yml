@@ -1,0 +1,349 @@
+# Package Questmeister and open a GitHub Release for a version tag.
+# Tag pushes never call CurseForge.
+# A manual run uploads only when the curseforge switch is true and
+# secret CURSEFORGE_TOKEN is set.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag already on the repo, such as v0.2.7.0. This run does not create a tag."
+        required: true
+        type: string
+      curseforge:
+        description: "Upload the zip to CurseForge. Needs secret CURSEFORGE_TOKEN. Leave off to skip."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: questmeister-release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
+
+      - name: Check tag against toc version
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || '' }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import os, re, pathlib, sys
+          event = os.environ.get("EVENT_NAME", "")
+          if event == "workflow_dispatch":
+              raw = os.environ.get("INPUT_TAG", "")
+          else:
+              raw = os.environ.get("REF_NAME", "")
+          tag = raw.strip()
+          prefix = "refs/tags/"
+          if tag.startswith(prefix):
+              tag = tag[len(prefix):]
+          if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)+", tag):
+              sys.exit(
+                  "Tag %r is not a version tag. Use the form v0.2.7.0 (a v, then the toc version)."
+                  % (tag,)
+              )
+          ver = tag[1:]
+          toc_path = pathlib.Path("Questmeister/Questmeister.toc")
+          text = toc_path.read_text(encoding="utf-8")
+          match = re.search(r"^## Version:[ \t]*(\S+)", text, re.M)
+          if not match:
+              sys.exit("Questmeister/Questmeister.toc has no ## Version line.")
+          toc_ver = match.group(1)
+          if ver != toc_ver:
+              sys.exit(
+                  "Version mismatch.\n"
+                  "Tag %s means version %s.\n"
+                  "Questmeister/Questmeister.toc ## Version is %s.\n"
+                  "Set that line to %s, commit, and push the tag again."
+                  % (tag, ver, toc_ver, ver)
+              )
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as handle:
+              handle.write("version=%s\n" % ver)
+              handle.write("tag=%s\n" % tag)
+          print("Tag %s matches toc version %s." % (tag, toc_ver))
+          PY
+
+      - name: Install Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y lua5.1
+
+      - name: Run repo checks
+        run: |
+          set -euo pipefail
+          if [ -f tools/precheck.py ]; then
+            echo "Running tools/precheck.py"
+            python3 tools/precheck.py
+          else
+            echo "tools/precheck.py is absent. Skipping that check."
+          fi
+          shopt -s nullglob
+          tests=(tools/test_*.lua)
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "No Lua checks matched tools/test_*.lua."
+            exit 1
+          fi
+          for t in "${tests[@]}"; do
+            echo "===== ${t} ====="
+            lua5.1 "$t" .
+          done
+          echo "Lua checks passed (${#tests[@]} files)."
+
+      - name: Build addon zip
+        id: zip
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import os, pathlib, shutil, zipfile, sys
+          ver = os.environ["VER"]
+          workspace = pathlib.Path(os.environ.get("GITHUB_WORKSPACE", "."))
+          stage = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / ("questmeister-stage-" + ver)
+          if stage.exists():
+              shutil.rmtree(stage)
+          dest_root = stage / "Questmeister"
+          root = pathlib.Path("Questmeister")
+          packed = []
+          for src in sorted(root.rglob("*")):
+              if not src.is_file():
+                  continue
+              rel = src.relative_to(root)
+              rel_s = rel.as_posix()
+              low_parts = [part.lower() for part in rel.parts]
+              low = rel_s.lower()
+              if ".bak" in low or low.endswith(".zip"):
+                  print("skip %s" % rel_s)
+                  continue
+              if "cache" in low_parts or ".cache" in low_parts or "__pycache__" in low_parts:
+                  print("skip %s" % rel_s)
+                  continue
+              if "tools" in low_parts:
+                  print("skip %s" % rel_s)
+                  continue
+              if rel.name == "README.md" or rel.name.startswith("."):
+                  print("skip %s" % rel_s)
+                  continue
+              target = dest_root / rel
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(src, target)
+              packed.append("Questmeister/" + rel_s)
+          if not packed:
+              sys.exit("No addon files were packed.")
+          zip_path = workspace / ("Questmeister-%s.zip" % ver)
+          if zip_path.exists():
+              zip_path.unlink()
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted(dest_root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(stage).as_posix())
+          with zipfile.ZipFile(zip_path) as archive:
+              names = [info.filename for info in archive.infolist() if not info.is_dir()]
+          problems = []
+          xml_names = []
+          for name in names:
+              if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                  problems.append("bad path %s" % name)
+              if not name.startswith("Questmeister/"):
+                  problems.append("outside top folder %s" % name)
+              parts = [part.lower() for part in name.split("/")]
+              if ".bak" in name.lower() or name.lower().endswith(".zip"):
+                  problems.append("backup or nested zip %s" % name)
+              if "tools" in parts or "cache" in parts or ".cache" in parts:
+                  problems.append("dev path %s" % name)
+              if name == "Questmeister/README.md":
+                  problems.append("dev readme was packed")
+              if name.endswith(".xml"):
+                  xml_names.append(name)
+          if "Questmeister/Questmeister.toc" not in names:
+              problems.append("toc missing")
+          if "Questmeister/README-public.md" not in names:
+              problems.append("player readme missing")
+          if len(xml_names) != 1:
+              problems.append("expected one key-assignment xml, saw %d" % len(xml_names))
+          if problems:
+              print("Zip check failed:")
+              for item in problems:
+                  print("  %s" % item)
+              sys.exit(1)
+          print("Zip %s" % zip_path)
+          print("Files %d" % len(names))
+          for name in sorted(names):
+              print("  %s" % name)
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as handle:
+              handle.write("path=%s\n" % zip_path)
+          PY
+
+      - name: Open GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+          ZIP: ${{ steps.zip.outputs.path }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/${TAG}^{}" >/dev/null; then
+            echo "Tag ${TAG} is not in this checkout. Push the tag first. No tag was created."
+            exit 1
+          fi
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" << EOF
+          Questmeister ${VER}
+
+          Client: WoW Forever, interface 16001.
+          Attached zip: Questmeister-${VER}.zip
+          Top folder in the zip: Questmeister/
+          Unpack into World of Warcraft/_forever_/Interface/AddOns so the toc sits at AddOns/Questmeister/Questmeister.toc.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --title "Questmeister ${VER}" --notes-file "$NOTES_FILE"
+          else
+            # --verify-tag aborts when the remote tag is absent, so this cannot create a tag.
+            gh release create "$TAG" "$ZIP" --verify-tag --title "Questmeister ${VER}" --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Upload to CurseForge
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.curseforge == 'true' }}
+        env:
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          VER: ${{ steps.ver.outputs.version }}
+          ZIP: ${{ steps.zip.outputs.path }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CURSEFORGE_TOKEN:-}" ]; then
+            echo "CurseForge upload was requested, but repository secret CURSEFORGE_TOKEN is empty."
+            echo "Add the author API token (header X-Api-Token) as that secret. No request was sent."
+            exit 1
+          fi
+          python3 - << 'PY'
+          import json, os, re, pathlib, sys, urllib.error, urllib.request
+          toc = pathlib.Path("Questmeister/Questmeister.toc").read_text(encoding="utf-8")
+          match = re.search(r"^## Interface:[ \t]*(\d+)", toc, re.M)
+          if not match:
+              sys.exit("Questmeister/Questmeister.toc has no ## Interface line.")
+          iface = int(match.group(1))
+          gamever = "%d.%d.%d" % (iface // 10000, (iface // 100) % 100, iface % 100)
+          if gamever == "12.2.0":
+              sys.exit("Refusing Retail game version 12.2.0. No upload was sent.")
+          token = os.environ["CURSEFORGE_TOKEN"]
+          req = urllib.request.Request(
+              "https://wow.curseforge.com/api/game/versions",
+              headers={
+                  "X-Api-Token": token,
+                  "Accept": "application/json",
+                  "User-Agent": "Questmeister-release",
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  status = resp.status
+                  payload = resp.read().decode("utf-8")
+          except urllib.error.HTTPError as exc:
+              body = exc.read().decode("utf-8", "replace")[:500]
+              sys.exit("Game version list failed with HTTP %s. %s" % (exc.code, body))
+          except urllib.error.URLError as exc:
+              sys.exit("Game version list failed: %s" % exc)
+          if status != 200:
+              sys.exit("Game version list failed with HTTP %s." % status)
+          data = json.loads(payload)
+          if isinstance(data, dict):
+              rows = None
+              for key in ("data", "gameVersions", "versions"):
+                  if isinstance(data.get(key), list):
+                      rows = data[key]
+                      break
+              if rows is None:
+                  sys.exit("Game version payload was not a list.")
+          elif isinstance(data, list):
+              rows = data
+          else:
+              sys.exit("Game version payload was not a list.")
+
+          def as_int(value):
+              try:
+                  return int(value)
+              except (TypeError, ValueError):
+                  return None
+
+          forever_type = 88568
+          retail_type = 517
+          matches = []
+          for row in rows:
+              if str(row.get("name") or "") != gamever:
+                  continue
+              type_id = as_int(row.get("gameVersionTypeID", row.get("gameVersionTypeId")))
+              matches.append((as_int(row.get("id")), type_id, row.get("slug")))
+          print("Toc interface %s maps to game version %s." % (iface, gamever))
+          print("Rows with that name:")
+          if not matches:
+              print("  (none)")
+          for vid, type_id, slug in matches:
+              print("  id=%s type=%s slug=%s" % (vid, type_id, slug))
+          forever = [item for item in matches if item[1] == forever_type and item[0]]
+          retail = [item for item in matches if item[1] == retail_type]
+          if retail and not forever:
+              sys.exit("Only Retail rows matched %s. Refusing to upload." % gamever)
+          if len(forever) != 1:
+              sys.exit(
+                  "Need exactly one Forever row (type %s) named %s. No upload was sent."
+                  % (forever_type, gamever)
+              )
+          chosen = forever[0][0]
+          meta = {
+              "changelog": "Questmeister %s (%s) for WoW Forever, game version %s.\n" % (
+                  os.environ["VER"], os.environ["TAG"], gamever
+              ),
+              "changelogType": "markdown",
+              "displayName": "Questmeister %s" % os.environ["VER"],
+              "releaseType": "release",
+              "gameVersions": [chosen],
+          }
+          # Keep the token out of this file.
+          meta_path = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "cf-metadata.json"
+          meta_path.write_text(json.dumps(meta), encoding="utf-8")
+          print("CurseForge metadata path %s" % meta_path)
+          print("Selected game version id %s for %s (Forever type %s)." % (chosen, gamever, forever_type))
+          print(json.dumps(meta))
+          PY
+          META_PATH="${RUNNER_TEMP:-/tmp}/cf-metadata.json"
+          RESP="$(mktemp)"
+          HTTP=$(curl -sS -o "$RESP" -w "%{http_code}" \
+            -X POST "https://wow.curseforge.com/api/projects/1859668/upload-file" \
+            -H "X-Api-Token: ${CURSEFORGE_TOKEN}" \
+            -H "Accept: application/json" \
+            -H "User-Agent: Questmeister-release" \
+            -F "file=@${ZIP};type=application/zip" \
+            -F "metadata=<${META_PATH}")
+          echo "CurseForge HTTP ${HTTP}"
+          python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")[:800])' "$RESP"
+          case "$HTTP" in
+            200|201) ;;
+            *)
+              echo "CurseForge upload failed."
+              exit 1
+              ;;
+          esac
