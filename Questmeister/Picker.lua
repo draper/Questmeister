@@ -62,8 +62,9 @@ PK.DOT_STEP = 14           -- target px between picked dots (screen pixels)
 PK.DOT_STEP_MIN = 10
 PK.DOT_MAX = 60            -- cap; spacing grows on long routes
 PK.DOT_MIN, PK.DOT_BIG = 4, 7 -- picked size at the player end and at the goal
-PK.FADE_FROM = 0.35        -- picked fill alpha at the player end
-PK.FADE_OVER = 0.25        -- reaches full alpha over the first quarter of the path
+PK.FADE_FROM = 0.6         -- picked fill alpha at the player end (0.2.7.0: was 0.35, which read as dark dots)
+PK.FADE_OVER = 0.25        -- reaches full alpha over the first quarter of the path,
+PK.FADE_PX = 40            -- or over this many px, whichever is shorter (0.2.7.0)
 PK.DOT_START = 16          -- first dot this many px along the path from the player
 PK.DOT_END = 10            -- last dot this many px before the diamond
 PK.CORNER_TIGHT = 0.75     -- spacing just before and after a path corner
@@ -689,12 +690,18 @@ local function atPoint(tex, f, x, y, w, h)
     tex:SetPoint("CENTER", f, "TOPLEFT", x * w, -y * h)
 end
 
+-- Ring alpha for a picked dot: 85% at full fill, and fainter with the fill, so a dot that is still
+-- fading in is not a dark blob (0.2.7.0).
+function PK.ringAlpha(fill)
+    return 0.85 * math.max(0, math.min(1, fill or 1))
+end
+
 -- Picked dot: slot-color fill with a 1 px dark ring (#0B0F14 at 85%).
 function PK.bead(n, x, y, c, size, alpha)
     local d, f = takeDot(n)
     d.case:Hide()
     d.ring:SetTexture(PK.TEX_DOT)
-    d.ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], 0.85)
+    d.ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], PK.ringAlpha(alpha))
     d.ring:SetSize(size + PK.RING_W, size + PK.RING_W)
     atPoint(d.ring, f, x, y, n.w, n.h)
     d.ring:Show()
@@ -899,7 +906,7 @@ end
 -- Picked: 14 px target, min 10, cap about 60 (spacing grows), a dot on every
 -- path corner with 0.75x gaps on either side, merge under 6 px, first dot 16 px
 -- ahead of the player, last 10 px before the diamond. Size 4 to 7 px, fill alpha
--- 35% to 100% over the first quarter.
+-- 60% to 100% over the first quarter or the first 40 px, whichever is shorter.
 -- Preview: 20 px, 3 px hollow, 50% opacity, no growth or fade.
 function PK.placeDots(pts, w, h, picked)
     if #pts < 2 or not (w and h and w > 0 and h > 0) then
@@ -997,7 +1004,7 @@ function PK.placeDots(pts, w, h, picked)
         out[#out + 1] = {
             x = x, y = y,
             size = PK.DOT_MIN + (PK.DOT_BIG - PK.DOT_MIN) * t,
-            alpha = PK.FADE_FROM + (1 - PK.FADE_FROM) * math.min(1, t / PK.FADE_OVER),
+            alpha = PK.FADE_FROM + (1 - PK.FADE_FROM) * math.min(1, math.min(t / PK.FADE_OVER, (dist - d0) / PK.FADE_PX)),
             along = dist,
             corner = nearCorner(dist, corners),
         }

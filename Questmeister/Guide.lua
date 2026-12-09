@@ -19,6 +19,7 @@ NAV.G = G
 G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the graph
 G.ENTRY_K = 3
 G.SNAP_YARDS = 120      -- within this of the line between the first two road nodes = already on that road
+G.HAIRPIN_DEG = 90      -- a first road node that makes the route turn this much or more is to the rear: skip it
 G.DIRECT_YARDS = 60      -- closer than this: walk straight
 G.ENTRY_MAX = 1500       -- in a zone with a road graph, the nearest node joins even when farther than ENTRY_YARDS
 G.GRAPH_MIN = 4          -- a zone with at least this many road nodes has a graph: routes stay on the roads
@@ -218,6 +219,33 @@ function G.near(p, other)
     return out
 end
 
+-- Never start the route by walking back to a road node that is to the rear of the walker. The first
+-- road node is skipped when the route would reach it and then turn 90 degrees or more (HAIRPIN_DEG) toward the next point and the node lies
+-- within SNAP_YARDS of the straight line from the walker to that next point. Walking straight to the
+-- next point is always shorter than going by the node, and the cut is only that narrow strip. Works on
+-- the path list in place; the last point (the goal) is never removed.
+function G.straightenStart(from, path)
+    local cosMax = math.cos(math.rad(G.HAIRPIN_DEG))
+    while #path >= 2 and not path[1].stop do
+        local n1, q = path[1], path[2]
+        local d1 = yards(from, n1)
+        if not d1 then
+            break
+        end
+        local drop = false
+        local dq = yards(n1, q)
+        local sd = segYards(n1, from, q)
+        if d1 > 1 and dq and dq > 0 and sd and sd <= G.SNAP_YARDS then
+            local cosT = ((n1.wx - from.wx) * (q.wx - n1.wx) + (n1.wy - from.wy) * (q.wy - n1.wy)) / (d1 * dq)
+            drop = cosT <= cosMax
+        end
+        if not drop then
+            break
+        end
+        table.remove(path, 1)
+    end
+end
+
 -- A* from `from` to `to`. Returns path points (road nodes, then `to`), how it was found
 -- ("roads", "direct", "direct: no road data here", "other continent"), and total yards.
 function G.plan(from, to)
@@ -306,6 +334,25 @@ function G.plan(from, to)
         end
     end
     path[#path + 1] = goal
+    G.straightenStart(from, path)
+    -- Elwynn, the open farmland south of Goldshire: south of the town, west of the east road and
+    -- east of Forest's Edge. The road graph has no road through this farmland, so a road route
+    -- there joins the graph at a road node off to the side (the Westbrook road west of town) and
+    -- the walker goes that way first, then back. When both ends of the leg are in the farmland and
+    -- the first leg heads 30 degrees or more away from the goal, walk straight instead.
+    if from.map == 1429 and goal.map == 1429 and #path >= 2 and not path[1].stop
+        and from.y >= 0.66 and goal.y >= 0.66 and from.x >= 0.28 and from.x <= 0.52 and goal.x >= 0.28 and goal.x <= 0.52 then
+        local vx1, vy1 = path[1].wx - from.wx, path[1].wy - from.wy
+        local vx2, vy2 = goal.wx - from.wx, goal.wy - from.wy
+        local l1 = math.sqrt(vx1 * vx1 + vy1 * vy1)
+        local l2 = math.sqrt(vx2 * vx2 + vy2 * vy2)
+        if l1 > 0 and l2 > 0 then
+            local cosA = (vx1 * vx2 + vy1 * vy2) / (l1 * l2)
+            if cosA < math.cos(math.rad(30)) then
+                return { goal }, "direct", d
+            end
+        end
+    end
     for _, p in ipairs(path) do
         total = total + (yards(last, p) or 0)
         last = p
@@ -592,11 +639,32 @@ function G.Check(reason)
             local off = segYards(here, st.path[st.pi - 1], target)
             if off and off > G.STRAY_YARDS then
                 G.planLeg()
-                P("off the route, new route from here.")
+                G.strayNotice()
             end
         end
     end
     G.refresh()
+end
+
+-- Chat notice after an off-route replan: one short line with the next step (which names the
+-- destination). Nothing else is printed for a replan. The same text is not printed again
+-- until it changes, so a player who keeps straying while walking gets it once, not on each
+-- reroute. Errors ("guide error", "live update stopped after an error") are not touched.
+function G.strayNotice()
+    local st = G.st
+    if not st then
+        return
+    end
+    local stop = st.stops[st.idx]
+    if not stop then
+        return
+    end
+    local msg = "Off route, new route from here. Next step: " .. G.stepLine(st, stop) .. "."
+    if st.straySaid == msg then
+        return
+    end
+    st.straySaid = msg
+    P(msg)
 end
 
 -- Flights (Flight.lua). When the stop at idx is in another zone on this continent and a flight
@@ -1490,7 +1558,7 @@ end
 function G.RecordCommand(arg)
     local r = G.rec()
     arg = tostring(arg or "")
-    if arg == "on" then
+    if arg == "" or arg == "on" then
         r.on = true
         r.session = (r.session or 0) + 1
         G.stampRec(r)
@@ -1517,8 +1585,10 @@ function G.RecordCommand(arg)
             G.stampRec(r)
         end
         P("recorded road points and compressed samples cleared.")
-    else
+    elseif arg == "status" then
         P("road recording " .. (r.on and "on" or "off") .. ", " .. #r.pts .. " points, " .. tostring(r.nPack or 0) .. " compressed samples, stamped for client build " .. tostring(r.clientBuild or "none") .. ". /questmeister navrec on | off | clear, /questmeister navmark [label]")
+    else
+        P("unknown navrec option: " .. arg .. ". Use /questmeister navrec, navrec status, navrec off, or navrec clear.")
     end
 end
 

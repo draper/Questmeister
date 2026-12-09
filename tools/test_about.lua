@@ -368,7 +368,7 @@ local function load(file, q)
 end
 
 -- ---------------------------------------------------------------- loading
-ok(tocVersion ~= nil and tocVersion:match("^0%.2%.6%.%d+$") ~= nil, "toc Version is 0.2.6.x (" .. tostring(tocVersion) .. ")")
+ok(tocVersion ~= nil and tocVersion:match("^0%.2%.[67]%.%d+$") ~= nil, "toc Version is 0.2.6.x (" .. tostring(tocVersion) .. ")")
 local okLoad, errLoad = pcall(load, "Chrome.lua")
 ok(okLoad, "Chrome.lua loads with stubs" .. (okLoad and "" or (": " .. tostring(errLoad))))
 okLoad, errLoad = pcall(load, "About.lua")
