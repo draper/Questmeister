@@ -255,3 +255,22 @@ Fix, planner (`Guide.lua`, every zone): new `G.straightenStart(from, path)` runs
 Fix, dots (`Picker.lua`): picked dots fade in from 60% fill instead of 35%, over the first quarter of the path or the first 40 px, whichever is shorter, and the dark ring fades with the fill (85% x fill) instead of staying at 85%.
 
 Test: `tools/test_route_start.lua` (both reported cases, sweeps of standing points along the east road and the Northshire road, the fade). Existing files only. Toc 0.2.7.0.
+
+## Work in 0.2.7.4 (Dec 9 2026): shift-click the world map to route there, shift-click a quest for its text
+
+Two feature requests from Ed (FR-1 and FR-2). Existing Lua files only and the toc Version, so /reload is enough. Not tested in game yet; stubbed tests on the box.
+
+- **FR-1, map spot routes** (`Picker.lua`, `Guide.lua`): with the world map open, Shift + left click (no Ctrl or Alt) on the map routes to that spot. It is started as a one-stop pick, so it is planned and shown like any other route: road graph, dots on the map, the stop's diamond pin, minimap dots and the route bar. The chat line reads "Next step: Go to 42.0, 70.0 in Westfall (...)". The route ends when you arrive. The shown map id and the normalized cursor spot are read on mouse down, through post-hooks on the map's canvas container (HookScript), so the stock map click code runs first and unchanged, and a shift drag (pan) does nothing. A spot on a continent map is moved onto the zone map under it. A spot in another zone or on another continent routes the same way a cross-zone pick does. Questmeister still never opens the map itself. `/questmeister nav mapclick on|off` (default on); `nav status` shows it.
+- **FR-2, quest text** (`Lanes.lua`, `Panel.lua`, `Lodestar.lua`, `Slash.lua`): Shift + left click on a quest row shows the quest's title, objectives and quest text in the existing quest text panel (centre of the screen, movable, X or Escape closes it). This now works in all three Three Lanes lanes (Pick Up was missing), the stack under the minimap, the zone-grouped quest log and the pick list. A plain click keeps its old behaviour. Text comes from the live quest log first, then Questie, then ForeverDB. A quest in the log whose log text is empty now falls through to Questie and ForeverDB instead of showing only its title.
+- Known limits: on the stitched OpenMap canvas, a spot outside the shown map's own square is not routed (a chat line says so). A continent spot with no zone under it (the sea) gets a chat line and no route. A quest with no text in the log, Questie or ForeverDB shows "No quest text is available."
+- Test: `tools/test_mapclick_text.lua` (map id and cursor spot to the route stop, shift only, drag, map switch during the click, toggle, continent map, arrival; quest text order log, Questie, ForeverDB, none; shift-click on every type of quest row).
+
+## Work in 0.2.7.5 (Dec 9 2026): the world map shift-click hooks are attached more surely, and say what they see
+
+Ed's report: after 0.2.7.4 a shift-click on the world map made no route. Nothing in the saved data or the logs showed an error, so this version attaches the click hooks in more ways and makes every outcome visible. Existing files only (`Picker.lua`, `Guide.lua`) and the toc Version, so /reload is enough.
+
+- The hooks are post-hooks only. They now go on the map's canvas container two ways: HookScript on its mouse scripts (as before) and hooksecurefunc on its OnMouseDown and OnMouseUp methods, which other map addons call directly for some presses. A press seen by both counts once.
+- If the world map or its container does not exist yet when Questmeister loads, the attach is tried again after 2 seconds (up to 6 times) and whenever the map is shown, instead of only on addon-loaded events.
+- Every ignored shift + left click now prints one short chat line: Shift pressed after the button went down, or the mouse moved too far (a drag). Before, these were silent.
+- `/questmeister nav mapclick` (no word after it) prints one line: on or off, which frame the hooks are attached to and how, how many shift + left presses and releases were seen, how many routes were started, and the last outcome. `/questmeister nav mapclick test` builds a route to the middle of the map the world map is on without any click, which shows whether the routing half works.
+- Test: `tools/test_mapclick_text.lua` (both hooks on one press route once, either hook alone works, late Shift gives the hint, a drag gives its line, the status and test commands, and a container that shows up late).

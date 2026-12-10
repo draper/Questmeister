@@ -462,7 +462,7 @@ do
     local toc = f:read("*a")
     f:close()
     ok(toc:match("## Interface: 16001") ~= nil, "toc Interface stays 16001")
-    ok(toc:match("## Version: 0%.2%.7%.0") ~= nil, "toc Version is 0.2.7.0")
+    ok(toc:match("## Version: 0%.2%.7%.5") ~= nil, "toc Version is 0.2.7.5")
 end
 
 io.write("RESULT passed=", passed, " failed=", failed, "\n")

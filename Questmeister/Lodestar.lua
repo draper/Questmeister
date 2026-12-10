@@ -521,6 +521,11 @@ local function makeRow(parent, i)
             end
             return
         end
+        -- 0.2.7.4 (FR-2): shift + left click shows the quest's full text, no route change.
+        local T = NAV.TL
+        if self.entry and T and T.shiftText and T.shiftText(mouseButton, self.entry.row) then
+            return
+        end
         if self.entry then
             LS.click(self.entry)
         end

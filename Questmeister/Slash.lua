@@ -148,6 +148,9 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "verbose logging off")
     elseif msg == "picks" or msg == "list" then
         toggleQuestPickFrame()
+        if NAV.TL and NAV.TL.wrapPickButtons then
+            NAV.TL.wrapPickButtons()   -- 0.2.7.4: shift + left click on a row shows the quest text
+        end
     elseif msg == "quests elites on" or msg == "quest elites on" or msg == "elites on" then
         setEliteQuestsShown(true)
         print(P .. "elite quests shown on the zone-grouped log (listed last in each zone)")
@@ -230,6 +233,8 @@ SlashCmdList.QUESTMEISTER = function(msg)
         NAV.G.Command(strtrim(msg:gsub("^nav", "", 1)))
     elseif msg == "navrec" or msg:match("^navrec ") then
         NAV.G.RecordCommand(strtrim(msg:gsub("^navrec", "", 1)))
+    elseif msg == "npcs" or msg:match("^npcs ") then
+        NAV.G.NpcCommand(strtrim(msg:gsub("^npcs", "", 1)))
     elseif msg == "navmark" or msg:match("^navmark ") then
         local label = strtrim(msg:gsub("^navmark", "", 1))
         local ok = NAV.G.record("mark", label ~= "" and label or nil)
@@ -239,6 +244,9 @@ SlashCmdList.QUESTMEISTER = function(msg)
         local n = tonumber(rest)
         if n then
             toggleQuestPickFrame(true)
+            if NAV.TL and NAV.TL.wrapPickButtons then
+                NAV.TL.wrapPickButtons()
+            end
             selectQuestPick(n)
         else
             print(P .. "/questmeister quests shows Three Lanes (quest is an alias). /questmeister quests elites shows or hides elite quests. /questmeister quest N selects a Lakeshire pick-list row and routes to its giver. /questmeister picks or list opens the pick list.")
@@ -320,7 +328,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
     end
 end
 

@@ -261,6 +261,16 @@ local function clickQuestLogButton(self, mouseButton)
     routeQuestLogRow(row)
 end
 
+-- 0.2.7.4 (FR-2): the quest log rows. Shift + left click shows the quest's full text (Lanes.lua,
+-- NAV.TL.shiftText); every other click is clickQuestLogButton, unchanged.
+local function panelRowClick(self, mouseButton)
+    local T = NAV.TL
+    if T and T.shiftText and T.shiftText(mouseButton, self.questRow) then
+        return
+    end
+    return clickQuestLogButton(self, mouseButton)
+end
+
 paintQuestLogFrame = function()
     if not questLogFrame then
         return
@@ -336,7 +346,7 @@ paintQuestLogFrame = function()
             btn = CreateFrame("Button", "QuestmeisterQuestLogBtn"..tostring(usedButtons), f, "UIPanelButtonTemplate")
             btn:SetHeight(28)
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            btn:SetScript("OnClick", clickQuestLogButton)
+            btn:SetScript("OnClick", panelRowClick)
             questLogButtons[usedButtons] = btn
         end
         if not btn.zfTitle then
@@ -428,7 +438,7 @@ paintQuestLogFrame = function()
                     btn = CreateFrame("Button", "QuestmeisterQuestLogBtn"..tostring(usedButtons), f, "UIPanelButtonTemplate")
                     btn:SetHeight(28)
                     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-                    btn:SetScript("OnClick", clickQuestLogButton)
+                    btn:SetScript("OnClick", panelRowClick)
                     questLogButtons[usedButtons] = btn
                 end
                 btn.questRow = row
@@ -599,6 +609,7 @@ end)
 
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
 QM.clickQuestLogButton = clickQuestLogButton
+QM.panelRowClick = panelRowClick
 QM.prepareQuestLogGroups = prepareQuestLogGroups
 QM.printQuestZoneLog = printQuestZoneLog
 QM.setEliteQuestsShown = setEliteQuestsShown

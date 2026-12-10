@@ -20,6 +20,9 @@ G.ENTRY_YARDS = 400      -- a road node this close can be the way on or off the 
 G.ENTRY_K = 3
 G.SNAP_YARDS = 120      -- within this of the line between the first two road nodes = already on that road
 G.HAIRPIN_DEG = 90      -- a first road node that makes the route turn this much or more is to the rear: skip it
+G.SIDE_DEG = 45         -- a lone first road node this many degrees or more off the line to the goal is a side trip
+G.SIDE_YARDS = 120      -- ...and only when that node is this close to the walker (a far node can be the way onto the roads)
+G.REAR_YARDS = 260      -- a first road node this close to the rear of the walker counts as on the line to the next point when it is within SNAP_YARDS sideways of that line
 G.DIRECT_YARDS = 60      -- closer than this: walk straight
 G.ENTRY_MAX = 1500       -- in a zone with a road graph, the nearest node joins even when farther than ENTRY_YARDS
 G.GRAPH_MIN = 4          -- a zone with at least this many road nodes has a graph: routes stay on the roads
@@ -234,7 +237,18 @@ function G.straightenStart(from, path)
         end
         local drop = false
         local dq = yards(n1, q)
-        local sd = segYards(n1, from, q)
+        local sd, st = segYards(n1, from, q)
+        -- A node straight to the rear of the walker, a little off the line to the next point: the clamped distance
+        -- above is the whole walk back to it, which hides that the node is lined up with the way on. Use how far
+        -- it sits to the side of the line instead (a short way back only), so the walker does not go back
+        -- along the road and then cut across the field to the same place.
+        if sd and st == 0 and d1 <= G.REAR_YARDS and dq and dq > 0 then
+            local vx, vy = q.wx - from.wx, q.wy - from.wy
+            local len = math.sqrt(vx * vx + vy * vy)
+            if len > 0 then
+                sd = math.abs((n1.wx - from.wx) * vy - (n1.wy - from.wy) * vx) / len
+            end
+        end
         if d1 > 1 and dq and dq > 0 and sd and sd <= G.SNAP_YARDS then
             local cosT = ((n1.wx - from.wx) * (q.wx - n1.wx) + (n1.wy - from.wy) * (q.wy - n1.wy)) / (d1 * dq)
             drop = cosT <= cosMax
@@ -349,6 +363,25 @@ function G.plan(from, to)
         if l1 > 0 and l2 > 0 then
             local cosA = (vx1 * vx2 + vy1 * vy2) / (l1 * l2)
             if cosA < math.cos(math.rad(30)) then
+                return { goal }, "direct", d
+            end
+        end
+    end
+    -- A route whose only road node is the first one, and that node lies well off to the side of the
+    -- straight line from the walker to the goal: the node is a side trip, the walker leaves the roads
+    -- right after it, and the road route is longer than the straight walk. Walk straight instead.
+    -- (Duskwood, south side of Twilight Grove: the first node "Road to Raven Hill" sat 49 to 75 degrees
+    -- off the line to a goal to the south, and the route went out to it and then across the field.)
+    if from.map == 1431 and goal.map == 1431 and #path == 2 and not path[1].stop and path[2] == goal then
+        local n1 = path[1]
+        local viaNode = (yards(from, n1) or 0) + (yards(n1, goal) or 0)
+        local v1x, v1y = n1.wx - from.wx, n1.wy - from.wy
+        local v2x, v2y = goal.wx - from.wx, goal.wy - from.wy
+        local l1 = math.sqrt(v1x * v1x + v1y * v1y)
+        local l2 = math.sqrt(v2x * v2x + v2y * v2y)
+        if l1 > 0 and l2 > 0 and l1 <= G.SIDE_YARDS and viaNode > d * 1.02 then
+            local cosA = (v1x * v2x + v1y * v2y) / (l1 * l2)
+            if cosA < math.cos(math.rad(G.SIDE_DEG)) then
                 return { goal }, "direct", d
             end
         end
@@ -491,6 +524,9 @@ function G.stepLine(st, stop)
             return string.format("Accept %s from %s", title, who or "the quest giver")
         end
         return string.format("Talk to %s at %s", who or "the quest giver", at)
+    elseif stop.verb == "spot" then
+        -- A world map shift-click (Picker.lua, FR-1): the spot itself, no quest step.
+        return string.format("Go to %.1f, %.1f in %s", (stop.x or 0) * 100, (stop.y or 0) * 100, at)
     elseif stop.verb == "turnin" then
         if st.reached then
             return string.format("Turn in %s to %s", title, who or "the quest ender")
@@ -737,6 +773,11 @@ function G.arrive()
         G.planLeg()
         P("Next step: " .. G.stepLine(st, st.stops[st.idx]) .. ".")
         return G.refresh()
+    end
+    if st.idx >= #st.stops and s.verb == "spot" then
+        -- A map spot has no quest event to wait for: the route is done on arrival.
+        P("arrived at " .. tostring(s.title or "the map spot") .. ".")
+        return G.Finish()
     end
     if st.idx >= #st.stops then
         -- The last stop. The step is now the action there (Accept, Kill, Turn in); the quest
@@ -1592,6 +1633,195 @@ function G.RecordCommand(arg)
     end
 end
 
+-- 0.2.7.2: pick the recording back up after logout or /reload. navRecord.on is saved, but
+-- the ticker and the movement and zone events only lived in memory. At PLAYER_LOGIN (fires
+-- on every login and /reload) the events are registered and the ticker started again when
+-- on is true. Same session, the saved points and samples are kept as they are. The pack
+-- state starts empty, so the first sample after login is written as an absolute row
+-- (";A,...") and the deltas after it are taken from that row: the QM1 format is unchanged.
+-- Recording that is off stays off.
+function G.resumeRec()
+    local okd, d = pcall(db)
+    if not okd or type(d) ~= "table" or type(d.navRecord) ~= "table" or d.navRecord.on ~= true then
+        return false
+    end
+    local r = G.rec()
+    G.stampRec(r)
+    G.packReset()
+    G.listen()
+    G.syncRecTicker()
+    G.recResumed = true
+    P("road recording picked up again after login (session " .. tostring(r.session or 0) .. ", " .. tostring(r.nPack or 0) .. " compressed samples so far).")
+    return true
+end
+
+-- ------------------------------------------------------------------ NPC spots
+-- 0.2.7.2: when a quest, gossip, vendor, trainer, bank or flight master dialog opens, the
+-- NPC's name and ID (from its GUID) and where the player stood are kept in
+-- QUESTMEISTER_DB.npcSpots[npcID] = { name, role, roles, map, x, y (0-100), zone, sub,
+-- time, n }. Latest spot per NPC, a visit count, at most G.NPC_MAX NPCs (the oldest are
+-- dropped). Events only. Dialogs opened from an object or with no NPC unit are skipped.
+G.NPC_MAX = 600
+G.NPC_VISIT_GAP = 60
+G.NPC_ROLE = {
+    QUEST_DETAIL = "quest giver", QUEST_GREETING = "quest giver", QUEST_PROGRESS = "quest giver",
+    QUEST_COMPLETE = "quest giver", GOSSIP_SHOW = "gossip", MERCHANT_SHOW = "vendor",
+    TRAINER_SHOW = "trainer", BANKFRAME_OPENED = "bank", TAXIMAP_OPENED = "flight master",
+}
+
+-- NPC ID from a classic GUID: Creature-0-[server]-[instance]-[zone]-[npcID]-[spawn].
+function G.npcIdFromGuid(guid)
+    guid = public(guid)
+    if type(guid) ~= "string" then
+        return nil
+    end
+    local utype, id = string.match(guid, "^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if utype ~= "Creature" and utype ~= "Vehicle" then
+        return nil
+    end
+    return tonumber(id)
+end
+
+local function unitNpc(unit)
+    if type(UnitGUID) ~= "function" then
+        return nil
+    end
+    local ok, guid = pcall(UnitGUID, unit)
+    if not ok then
+        return nil
+    end
+    local id = G.npcIdFromGuid(guid)
+    if not id then
+        return nil
+    end
+    local name
+    if type(UnitName) == "function" then
+        local okN, n = pcall(UnitName, unit)
+        n = okN and public(n) or nil
+        if type(n) == "string" and n ~= "" then
+            name = n
+        end
+    end
+    return id, name
+end
+
+function G.npcSpots()
+    local d = db()
+    if type(d.npcSpots) ~= "table" then
+        d.npcSpots = {}
+    end
+    return d.npcSpots
+end
+
+local function trimNpcSpots(list)
+    local n, oldestId, oldestT = 0, nil, nil
+    for id, v in pairs(list) do
+        n = n + 1
+        local t = type(v) == "table" and tonumber(v.time) or 0
+        if not oldestT or t < oldestT then
+            oldestId, oldestT = id, t
+        end
+    end
+    if n > G.NPC_MAX and oldestId ~= nil then
+        list[oldestId] = nil
+        return trimNpcSpots(list)
+    end
+    return n
+end
+
+function G.onNpcEvent(event)
+    local role = G.NPC_ROLE[event]
+    if not role then
+        return false
+    end
+    -- "npc" is the unit the dialog belongs to; target or mouseover only when it is not set.
+    local id, name = unitNpc("npc")
+    if not id then
+        id, name = unitNpc("target")
+    end
+    if not id then
+        id, name = unitNpc("mouseover")
+    end
+    if not id then
+        return false
+    end
+    if not name then
+        local A = QM.QuestieFeedAdapter
+        local n = A and A.NpcField and A.NpcField(id, "name")
+        if type(n) == "string" and n ~= "" then
+            name = n
+        end
+    end
+    local list = G.npcSpots()
+    local rec = list[id]
+    if type(rec) ~= "table" then
+        rec = { n = 0, roles = {} }
+        list[id] = rec
+    end
+    if type(rec.roles) ~= "table" then
+        rec.roles = {}
+    end
+    local stamp = (type(time) == "function" and time()) or math.floor(nowTime())
+    if not rec.time or stamp - rec.time >= G.NPC_VISIT_GAP then
+        rec.n = (tonumber(rec.n) or 0) + 1
+    end
+    rec.name = name or rec.name
+    -- Gossip often opens first and is followed by the vendor or trainer dialog: it never
+    -- replaces a more exact role.
+    if role ~= "gossip" or not rec.role or rec.role == "gossip" then
+        rec.role = role
+    end
+    rec.roles[role] = true
+    local cap = G.capture()
+    if cap then
+        rec.map, rec.x, rec.y, rec.zone, rec.sub = cap.map, cap.x, cap.y, cap.zone, cap.sub
+    end
+    rec.time = stamp
+    trimNpcSpots(list)
+    return true
+end
+
+G.npcEv = CreateFrame("Frame")
+for e in pairs(G.NPC_ROLE) do
+    pcall(G.npcEv.RegisterEvent, G.npcEv, e)
+end
+G.npcEv:SetScript("OnEvent", function(_, event)
+    local ok, err = pcall(G.onNpcEvent, event)
+    if not ok then
+        P("npc spot error: " .. tostring(err))
+    end
+end)
+
+-- /questmeister npcs [N | clear]: the NPC spots, newest first.
+function G.NpcCommand(arg)
+    arg = tostring(arg or "")
+    local list = G.npcSpots()
+    if arg == "clear" then
+        local d = db()
+        d.npcSpots = {}
+        P("NPC spots cleared.")
+        return
+    end
+    local rows = {}
+    for id, v in pairs(list) do
+        if type(v) == "table" then
+            rows[#rows + 1] = { id = id, v = v }
+        end
+    end
+    table.sort(rows, function(a, b)
+        return (tonumber(a.v.time) or 0) > (tonumber(b.v.time) or 0)
+    end)
+    local show = tonumber(arg) or 10
+    P(#rows .. " NPC spots saved (newest first, /questmeister npcs N for more, npcs clear to empty).")
+    for i = 1, math.min(show, #rows) do
+        local v = rows[i].v
+        P(string.format("%s (%d), %s: %s %s, %s, %s seen %d time%s", tostring(v.name or "?"), rows[i].id, tostring(v.role or "?"),
+            tostring(v.zone or "?"), v.sub and v.sub ~= "" and ("/ " .. v.sub) or "",
+            v.map and string.format("map %d at %.1f, %.1f", v.map, v.x or 0, v.y or 0) or "no position",
+            v.time and date and date("%b %d %H:%M", v.time) or "", tonumber(v.n) or 1, (tonumber(v.n) or 1) == 1 and "" or "s"))
+    end
+end
+
 -- Load-time stamp check. Compare GetBuildInfo with the RoadData / navRecord stamp.
 -- When they differ, rebuild the graph with G.graph(). Warn once per session in the
 -- chat frame if the builds do not match or if entries fail to resolve. Never uses
@@ -1715,9 +1945,9 @@ function G.Command(arg)
         local g = G.graph()
         local st = G.st
         local roads = QM.NAV_ROADS or {}
-        P(string.format("own navigation %s, live arrow %s, minimap route %s, route pulse %s, ticker %s, road graph: %d points, %d roads%s, stamped for client build %s (data version %s), this client %s.",
+        P(string.format("own navigation %s, live arrow %s, minimap route %s, map shift-click %s, route pulse %s, ticker %s, road graph: %d points, %d roads%s, stamped for client build %s (data version %s), this client %s.",
             NAV.on("navOwn") and "on" or "off (picks go to Shortest Path Forever)", NAV.on("navLiveArrow") and "on" or "off",
-            NAV.on("navMinimap") and "on" or "off",
+            NAV.on("navMinimap") and "on" or "off", NAV.on("navMapClick") and "on" or "off",
             NAV.on("navDotPulse") and "on" or "off", G.ticker and "running" or "stopped",
             #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or "",
             tostring(roads.clientBuild or "?"), tostring(roads.version or "?"), tostring(G.clientBuild() or "?")))
@@ -1788,8 +2018,24 @@ function G.Command(arg)
         P("minimap zoom radius: " .. (arg == "minimap inside auto" and "automatic" or (arg == "minimap inside on" and "inside" or "outside")) .. ".")
     elseif arg == "pulse on" or arg == "pulse off" then
         NAV.PK.setPulse(arg == "pulse on")
+    elseif arg == "mapclick" or arg == "mapclick on" or arg == "mapclick off" or arg == "mapclick test" then
+        -- FR-1 (0.2.7.4): shift + left click on the open world map routes to that spot.
+        -- 0.2.7.5: no argument prints what is hooked and what was seen; test routes to the middle of the shown map.
+        if arg == "mapclick on" or arg == "mapclick off" then
+            db().settings.navMapClick = (arg == "mapclick on")
+            if NAV.PK and NAV.PK.hookMapClick then
+                pcall(NAV.PK.hookMapClick)
+            end
+        end
+        if arg == "mapclick test" then
+            if NAV.PK and NAV.PK.ClickTest then
+                NAV.PK.ClickTest()
+            end
+        else
+            P(NAV.PK.ClickStatus())
+        end
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | mapclick on|off|test | pulse on | pulse off | reload]")
     end
 end
 
@@ -1803,6 +2049,7 @@ do
     pcall(boot.RegisterEvent, boot, "PLAYER_LOGIN")
     boot:SetScript("OnEvent", function(self, ev)
         pcall(self.UnregisterEvent, self, ev)
+        pcall(G.resumeRec)
         local go = function()
             pcall(G.CheckClient)
         end

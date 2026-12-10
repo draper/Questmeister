@@ -142,7 +142,7 @@ GameFontNormalSmall = { _font = "GameFontNormalSmall" }
 _G.GameFontNormalSmall = GameFontNormalSmall
 
 Questmeister = {}
-local NAV = { Pop = nil }
+local NAV = { Pop = nil, DEFAULTS = {} }   -- Core.lua sets NAV.DEFAULTS before Picker.lua loads
 NAV.num = function() return 3 end
 NAV.on = function() return false end
 NAV.P = function() end

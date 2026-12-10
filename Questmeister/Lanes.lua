@@ -391,12 +391,10 @@ function NAV.TL.row(key, i)
             return
         end
         if self.questRow then
-            if mouseButton == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown() then
-                local lk = self.laneKey
-                if lk == "quest" or lk == "turn" then
-                    NAV.TL.showQuestText(self.questRow)
-                    return
-                end
+            -- 0.2.7.4 (FR-2): shift + left click on any quest row, Pick Up included, shows the
+            -- quest's full text. A plain click keeps its route behaviour.
+            if NAV.TL.shiftText(mouseButton, self.questRow) then
+                return
             end
             clickQuestLogButton(self, mouseButton)
             if self.questRow and self.questRow.questID then
@@ -1753,6 +1751,82 @@ function NAV.TL.showZoneTag(r, name, fromTop)
     fs:Show()
 end
 
+-- Shift + left click (no Ctrl or Alt) on a quest row: show its full text. True when shown.
+-- Used by every quest row Questmeister draws: Three Lanes, the stack under the minimap
+-- (Lodestar.lua), the zone-grouped quest log (Panel.lua) and the pick list (PickList.lua rows,
+-- wrapped by NAV.TL.wrapPickButtons).
+function NAV.TL.shiftText(mouseButton, row)
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" then
+        return false
+    end
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then
+        return false
+    end
+    if (IsControlKeyDown and IsControlKeyDown()) or (IsAltKeyDown and IsAltKeyDown()) then
+        return false
+    end
+    local r = NAV.TL.textRow(row)
+    if not (r and asNumber(r.questID)) then
+        return false
+    end
+    NAV.TL.showQuestText(r)
+    return true
+end
+
+-- The row to read: a ready turn-in wraps its quest log row; a pick-list entry has name, not title.
+function NAV.TL.textRow(row)
+    if type(row) ~= "table" then
+        return nil
+    end
+    if row.turnin and type(row.row) == "table" and asNumber(row.row.questID) then
+        return row.row
+    end
+    if row.title == nil and row.name ~= nil then
+        return { questID = row.questID, title = row.name, level = row.level, isElite = row.isElite }
+    end
+    return row
+end
+
+-- PickList.lua rows (QuestmeisterQuestPick1, 2 ...) get a shift + left click for the quest text in
+-- front of their own click. Their own click (select and route) runs for every other click.
+NAV.TL.PICK_ROWS = 40
+function NAV.TL.wrapPickButtons()
+    for n = 1, NAV.TL.PICK_ROWS do
+        local b = rawget(_G, "QuestmeisterQuestPick" .. n)
+        if type(b) ~= "table" then
+            break
+        end
+        if not b.qmTextWrapped and b.GetScript and b.SetScript then
+            local own = b:GetScript("OnClick")
+            b.qmTextWrapped = true
+            b:SetScript("OnClick", function(self, mouseButton, ...)
+                if NAV.TL.shiftText(mouseButton, self.pickRec) then
+                    return
+                end
+                if own then
+                    return own(self, mouseButton, ...)
+                end
+            end)
+        end
+    end
+    local f = rawget(_G, "QuestmeisterQuestPickFrame")
+    if type(f) == "table" and f.HookScript and not f.qmTextHooked then
+        f.qmTextHooked = true
+        pcall(f.HookScript, f, "OnShow", function()
+            NAV.TL.wrapPickButtons()
+        end)
+    end
+end
+if hooksecurefunc and type(Questmeister) == "table" then
+    for _, fn in ipairs({ "ShowQuestPickList", "RefreshQuestPickList", "SelectQuestPick" }) do
+        if type(Questmeister[fn]) == "function" then
+            pcall(hooksecurefunc, Questmeister, fn, function()
+                NAV.TL.wrapPickButtons()
+            end)
+        end
+    end
+end
+
 function NAV.TL.logSlotOf(qid)
     qid = asNumber(qid)
     if not (qid and C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
@@ -1864,6 +1938,21 @@ function NAV.TL.fromLogText(slot, row)
     return desc, objPara
 end
 
+-- Objectives of a quest in the live log, in the shape formatQuestBody reads, or nil.
+function NAV.TL.liveObjectives(qid)
+    local list = qid and C_QuestLog and C_QuestLog.GetQuestObjectives and pcallVal(C_QuestLog.GetQuestObjectives, qid)
+    if type(list) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for _, o in ipairs(list) do
+        if type(o) == "table" and public(o.text) then
+            out[#out + 1] = { text = public(o.text), finished = public(o.finished), have = public(o.numFulfilled), need = public(o.numRequired) }
+        end
+    end
+    return #out > 0 and out or nil
+end
+
 function NAV.TL.formatQuestBody(title, objs, objPara, desc)
     local lines = {}
     if title and title ~= "" then
@@ -1906,14 +1995,21 @@ function NAV.TL.questTextBody(row)
         slot = NAV.TL.logSlotOf(qid)
     end
     local title = type(row) == "table" and tostring(row.title or "") or ""
+    if title == "" and qid then
+        title = NAV.TL.flattenText(QuestieFeedAdapter.Field(qid, "name")) or ""
+    end
     if slot then
+        -- 1. The live quest log. 0.2.7.4: only when it gives some text; else the data below.
         local desc, objPara = NAV.TL.fromLogText(slot, row)
         local objs = type(row) == "table" and row.objectives or nil
-        local body = NAV.TL.formatQuestBody(title, objs, objPara, desc)
-        if body and body ~= "" then
-            return body, "log"
+        if type(objs) ~= "table" or #objs == 0 then
+            objs = NAV.TL.liveObjectives(qid)
+        end
+        if desc or objPara or (type(objs) == "table" and #objs > 0) then
+            return NAV.TL.formatQuestBody(title, objs, objPara, desc), "log"
         end
     end
+    -- 2. Questie, then ForeverDB (NAV.TL.altQuestText).
     if qid then
         local desc, objPara, src = NAV.TL.altQuestText(qid)
         if desc or objPara then
@@ -2040,6 +2136,7 @@ function NAV.TL.showQuestText(row)
         end
         f.head:SetText(head)
         local body, src = T.questTextBody(row)
+        T.lastText = { qid = qid, src = src, body = body }
         f.body:SetText(body)
         if src == "log" then
             f.sub:SetText("From your quest log")

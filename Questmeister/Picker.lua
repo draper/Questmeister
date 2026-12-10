@@ -414,10 +414,13 @@ function PK.stopsFor(t, cand)
     local stops = {}
     for k, s in ipairs(cand.stops) do
         local label = (k == #cand.stops and cand.viaTurnIn) and (t.title .. " (turn in)") or (t.title .. " (" .. cand.label .. ")")
+        if t.stage == "spot" then
+            label = t.title
+        end
         local lastTurn = (k == #cand.stops and cand.viaTurnIn)
         stops[#stops + 1] = {
             map = s.map, x = s.x, y = s.y, title = label,
-            verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or "go",
+            verb = (t.stage == "turnin" or lastTurn) and "turnin" or (t.stage == "pickup") and "pickup" or (t.stage == "spot") and "spot" or "go",
             who = lastTurn and s.who or ((t.stage ~= "questing") and t.who or t.objFrom),
             area = s.area or (t.stage == "turnin" and t.whoArea or nil),
         }
@@ -635,6 +638,9 @@ end
 -- Redraw when the map opens or changes map. Installed once, as soon as the map exists.
 function PK.hookMap()
     local W = PK.map()
+    if W and PK.hookMapClick then
+        PK.hookMapClick()
+    end
     if PK.hooked or not W then
         return
     end
@@ -651,6 +657,283 @@ function PK.hookMap()
             PK.Draw()
         end)
     end
+end
+
+-- ---------------------------------------------------------------- shift-click on the world map (FR-1, 0.2.7.4)
+-- With the world map open (the player opens it; Questmeister never does), shift + left click on
+-- a spot routes there, built and guided like a pick: road graph, map dots, the stop's diamond
+-- pin, minimap dots and the route bar. Only post-hooks (HookScript) on the map's canvas
+-- container, so the stock click code runs first and unchanged (its own shift-click and its
+-- click to open the zone under the cursor still work). The shown map and the cursor spot are
+-- read on mouse down, before the stock mouse up can switch the map. Ctrl or Alt held with
+-- Shift, another mouse button, or a drag (pan) do nothing here. Setting navMapClick, default
+-- on: /questmeister nav mapclick on|off.
+if NAV.DEFAULTS.navMapClick == nil then
+    NAV.DEFAULTS.navMapClick = true
+end
+PK.CLICK_PX = 8        -- the cursor moved more than this many pixels between down and up: a drag
+
+function PK.mapClickOn()
+    return NAV.on("navMapClick")
+end
+
+-- Shift held, Ctrl and Alt not held.
+function PK.shiftOnly()
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    local ctrl = IsControlKeyDown and IsControlKeyDown()
+    local alt = IsAltKeyDown and IsAltKeyDown()
+    return (shift and not ctrl and not alt) and true or false
+end
+
+-- The frame that takes the map's canvas clicks (the scroll container), or nil.
+function PK.canvasHost(W)
+    if not W then
+        return nil
+    end
+    local c = W.GetCanvasContainer and pcallVal(W.GetCanvasContainer, W)
+    if type(c) ~= "table" then
+        c = W.ScrollContainer
+    end
+    return type(c) == "table" and c or nil
+end
+
+-- The cursor on the shown map in 0..1 fractions (zoom and pan included), or nil.
+function PK.cursorSpot(W)
+    local host = PK.canvasHost(W)
+    local x, y
+    if host and host.GetNormalizedCursorPosition then
+        x, y = pcallVal(host.GetNormalizedCursorPosition, host)
+    end
+    if type(x) ~= "number" and W and W.GetNormalizedCursorPosition then
+        x, y = pcallVal(W.GetNormalizedCursorPosition, W)
+    end
+    if type(x) ~= "number" and GetCursorPosition then
+        -- No helper on this client: the cursor against the canvas rectangle.
+        local canvas = W and W.GetCanvas and pcallVal(W.GetCanvas, W)
+        local cx, cy = GetCursorPosition()
+        if canvas and type(cx) == "number" and canvas.GetLeft then
+            local s = canvas.GetEffectiveScale and canvas:GetEffectiveScale() or 1
+            local l, t, w, h = canvas:GetLeft(), canvas:GetTop(), canvas:GetWidth(), canvas:GetHeight()
+            if type(l) == "number" and type(t) == "number" and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 and s > 0 then
+                x, y = (cx / s - l) / w, (t - cy / s) / h
+            end
+        end
+    end
+    x, y = public(x), public(y)
+    if type(x) == "number" and type(y) == "number" then
+        return x, y
+    end
+    return nil
+end
+
+-- A spot on a world or continent map becomes the same spot on the zone map under it.
+-- Returns map, x, y (zone or smaller map) or nil and a short reason.
+function PK.spotOnZone(map, x, y)
+    local info = C_Map and C_Map.GetMapInfo and pcallVal(C_Map.GetMapInfo, map)
+    local mt = type(info) == "table" and tonumber(info.mapType) or nil
+    if not mt or mt >= 3 then
+        return map, x, y
+    end
+    local under = C_Map.GetMapInfoAtPosition and pcallVal(C_Map.GetMapInfoAtPosition, map, x, y)
+    local zm = type(under) == "table" and tonumber(under.mapID) or nil
+    local zt = type(under) == "table" and tonumber(under.mapType) or nil
+    if not (zm and zm ~= map and zt and zt >= 3) then
+        return nil, "no zone under that spot. Open a zone map and shift-click there"
+    end
+    if not (C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
+        return nil, "this client cannot place that spot on the zone map"
+    end
+    local cont, wpos = pcallVal(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x, y))
+    local mpos
+    if cont and wpos then
+        local _
+        _, mpos = pcallVal(C_Map.GetMapPosFromWorldPos, cont, wpos, zm)
+    end
+    local zx, zy
+    if type(mpos) == "table" and type(mpos.GetXY) == "function" then
+        zx, zy = pcallVal(mpos.GetXY, mpos)
+        zx, zy = public(zx), public(zy)
+    end
+    if type(zx) ~= "number" or type(zy) ~= "number" or zx < 0 or zx > 1 or zy < 0 or zy > 1 then
+        return nil, "that spot could not be placed on the zone map. Open the zone map and shift-click there"
+    end
+    return zm, zx, zy
+end
+
+-- Route to a map spot, the same way a pick starts a route. Another zone or another continent
+-- works like a cross-zone pick (head to the zone, flight legs when on, the far-continent note).
+function PK.RouteToSpot(map, x, y)
+    map, x, y = asNumber(map), tonumber(x), tonumber(y)
+    if not (map and x and y) or x < 0 or x > 1 or y < 0 or y > 1 then
+        NAV.P("map click: no map spot under the cursor, no route built.")
+        return false
+    end
+    local zm, zx, zy = PK.spotOnZone(map, x, y)
+    if not zm then
+        NAV.P("map click: " .. tostring(zx) .. ".")
+        return false
+    end
+    local zone = ZF.mapName(zm) or ("map " .. tostring(zm))
+    local title = string.format("Map spot %.1f, %.1f (%s)", zx * 100, zy * 100, zone)
+    local stop = { map = zm, x = zx, y = zy, title = title }
+    PK.ClearAll()
+    PK.target = { title = title, stage = "spot", noun = "map spot", points = { stop }, source = "world map shift-click" }
+    PK.cands = { { label = "map spot", stops = { stop }, only = true, group = { dest = stop, count = 1 } } }
+    PK.chosen, PK.sentText = nil, nil
+    PK.lastSpot = { map = zm, x = zx, y = zy, from = map }
+    PK.Pick(1)
+    return PK.chosen == 1
+end
+
+-- What the click hooks have seen, for /questmeister nav mapclick (0.2.7.5).
+PK.clickStat = { down = 0, up = 0, routed = 0, tries = 0, note = "no shift + left click seen yet" }
+PK.DEDUPE_SECONDS = 0.05   -- the same press seen by both the script hook and the method hook counts once
+
+local function pressNow()
+    return type(GetTime) == "function" and GetTime() or 0
+end
+
+function PK.onCanvasDown(W, button)
+    if button ~= "LeftButton" then
+        return
+    end
+    local t = pressNow()
+    if PK.downSpot and PK.downSpot.t and math.abs(t - PK.downSpot.t) < PK.DEDUPE_SECONDS then
+        return      -- the second hook on the same press
+    end
+    PK.downSpot = nil
+    if not PK.mapClickOn() or not PK.shiftOnly() then
+        return
+    end
+    local map = W and W.GetMapID and public(pcallVal(W.GetMapID, W))
+    local x, y = PK.cursorSpot(W)
+    local cx, cy
+    if GetCursorPosition then
+        cx, cy = GetCursorPosition()
+    end
+    PK.downSpot = { map = map, x = x, y = y, cx = cx, cy = cy, t = t }
+    PK.clickStat.down = PK.clickStat.down + 1
+    PK.clickStat.note = string.format("shift + left press seen on map %s at %s, %s", tostring(map), x and string.format("%.3f", x) or "?", y and string.format("%.3f", y) or "?")
+end
+
+-- Returns true when a route was started.
+function PK.onCanvasUp(W, button)
+    if button ~= "LeftButton" then
+        return false
+    end
+    local stat = PK.clickStat
+    local d = PK.downSpot
+    PK.downSpot = nil
+    local t = pressNow()
+    if not PK.mapClickOn() or not PK.shiftOnly() then
+        return false
+    end
+    if not d then
+        -- Shift is held on a left release but no press was recorded: say so once per release
+        -- (the second hook on the same release stays quiet).
+        if not (PK.lastUpT and math.abs(t - PK.lastUpT) < PK.DEDUPE_SECONDS) then
+            stat.note = "shift + left release seen without a press (shift was not held when the button went down)"
+            NAV.P("map click: hold Shift before pressing the mouse button on the map; nothing routed.")
+        end
+        PK.lastUpT = t
+        return false
+    end
+    PK.lastUpT = t
+    stat.up = stat.up + 1
+    if GetCursorPosition and type(d.cx) == "number" then
+        local cx, cy = GetCursorPosition()
+        if type(cx) == "number" and math.abs(cx - d.cx) + math.abs(cy - d.cy) > PK.CLICK_PX then
+            stat.note = "shift + left drag ignored (the mouse moved while pressed)"
+            NAV.P("map click: the mouse moved while pressed, so it counts as a drag; nothing routed.")
+            return false
+        end
+    end
+    local started = PK.RouteToSpot(d.map, d.x, d.y)
+    if started then
+        stat.routed = stat.routed + 1
+        stat.note = string.format("route started to %s %.3f, %.3f", tostring(PK.lastSpot and PK.lastSpot.map), PK.lastSpot and PK.lastSpot.x or 0, PK.lastSpot and PK.lastSpot.y or 0)
+    else
+        stat.note = "shift + left click seen, no route started (see the chat line above)"
+    end
+    return started
+end
+
+-- Attach to the map's canvas container: HookScript on its mouse scripts and hooksecurefunc on its
+-- OnMouseDown / OnMouseUp methods (OpenMap and Blizzard call the methods directly for some presses),
+-- all post-hooks. Safe to call again: a container is hooked once, and a new container is hooked too.
+-- If the map or its container does not exist yet, tries again shortly (C_Timer.After, a few times).
+function PK.hookMapClick()
+    local W = PK.map()
+    local host = PK.canvasHost(W)
+    local stat = PK.clickStat
+    if not (host and host.HookScript) then
+        if C_Timer and C_Timer.After and stat.tries < 6 and not PK.clickRetry then
+            PK.clickRetry = true
+            stat.tries = stat.tries + 1
+            C_Timer.After(2, function()
+                PK.clickRetry = false
+                PK.hookMapClick()
+            end)
+        end
+        return false
+    end
+    if PK.clickHost == host then
+        return true
+    end
+    PK.clickHost = host
+    PK.clickHooked = true
+    local how = {}
+    local function guard(fn, button)
+        local ok, err = pcall(fn, PK.map() or W, button)
+        if not ok then
+            NAV.P("map click failed with a Lua error, no route built: " .. tostring(err))
+        end
+    end
+    local function down(_, button)
+        guard(PK.onCanvasDown, button)
+    end
+    local function up(_, button)
+        guard(PK.onCanvasUp, button)
+    end
+    if pcall(host.HookScript, host, "OnMouseDown", down) and pcall(host.HookScript, host, "OnMouseUp", up) then
+        how[#how + 1] = "scripts"
+    end
+    if hooksecurefunc and type(host.OnMouseDown) == "function" and type(host.OnMouseUp) == "function" then
+        if pcall(hooksecurefunc, host, "OnMouseDown", down) and pcall(hooksecurefunc, host, "OnMouseUp", up) then
+            how[#how + 1] = "methods"
+        end
+    end
+    stat.how = table.concat(how, " + ")
+    stat.hostName = (host.GetName and host:GetName()) or (W and W.ScrollContainer == host and "WorldMapFrame.ScrollContainer") or "unnamed"
+    -- A map that opens later: look again (the container can be replaced).
+    if W and W.HookScript and not PK.clickShowHooked then
+        PK.clickShowHooked = true
+        pcall(W.HookScript, W, "OnShow", function()
+            PK.hookMapClick()
+        end)
+    end
+    return true
+end
+
+-- One line for /questmeister nav mapclick: is it on, what is hooked, what has been seen.
+function PK.ClickStatus()
+    local st = PK.clickStat
+    local hooked = PK.clickHost and ("attached to " .. tostring(st.hostName) .. " by " .. tostring(st.how ~= "" and st.how or "nothing"))
+        or "not attached yet (the world map or its canvas container does not exist yet)"
+    return string.format("world map shift-click %s. Hooks: %s. Shift + left presses seen %d, releases %d, routes started %d. Last: %s.",
+        PK.mapClickOn() and "on: with the map open, shift + left click a spot to route there" or "off", hooked, st.down, st.up, st.routed, tostring(st.note))
+end
+
+-- /questmeister nav mapclick test: the routing half without a click. Routes to the middle of the map the
+-- world map frame is on (never opens or changes the map).
+function PK.ClickTest()
+    local W = PK.map()
+    local map = W and W.GetMapID and public(pcallVal(W.GetMapID, W))
+    if not map then
+        NAV.P("map click test: the world map has no map yet. Open the world map once, then try again.")
+        return false
+    end
+    return PK.RouteToSpot(map, 0.5, 0.5)
 end
 
 function PK.hideDrawn()
