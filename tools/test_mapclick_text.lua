@@ -214,7 +214,14 @@ C_Map = {
 
 function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(s) return s.x, s.y end } end
 function hooksecurefunc() end
-function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+function strtrim(s, chars)   -- WoW: strtrim(str, chars) trims the characters in chars (default whitespace)
+    s = tostring(s or "")
+    local set = "%s"
+    if chars ~= nil then
+        set = "[" .. (tostring(chars):gsub("[%^%]%-%%]", "%%%0")) .. "]"
+    end
+    return (s:match("^" .. set .. "*(.-)" .. set .. "*$"))
+end
 function GetBuildInfo() return "1.60.1", buildStr, "Dec 5 2026", 16001 end
 function UnitName() return "Knore" end
 function GetRealmName() return "Forever" end
@@ -755,6 +762,33 @@ WorldMapFrame.ScrollContainer = keepHost
 WorldMapFrame.GetCanvasContainer = function() return keepHost end
 advance(2.1)
 ok(PK3.clickHost == keepHost, "the container appears later: the retry timer attaches the hooks")
+
+-- Slash dispatch regression (0.2.7.5): strtrim(msg:gsub(...)) passed gsub's count as strtrim's
+-- chars argument, so the leading space was never trimmed and "nav mapclick test" reached
+-- G.Command as " mapclick test" and fell through to the usage list. The stub now trims like WoW.
+ok(strtrim("  a b  ") == "a b", "strtrim stub: no chars trims whitespace")
+ok(strtrim(" x ", 2) == " x ", "strtrim stub: a number is the chars to trim, as in WoW, so whitespace stays")
+ok(strtrim("xxhixx", "x") == "hi", "strtrim stub: chars given are trimmed")
+do
+    local Gx = qm.NAV.G
+    local seen = {}
+    local keep = { Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain }
+    Gx.Command = function(a) seen.nav = a end
+    Gx.NpcCommand = function(a) seen.npcs = a end
+    Gx.RecordCommand = function(a) seen.navrec = a end
+    qm.ZF.zoneFeedExplain = function(q) seen.why = q end
+    SlashCmdList.QUESTMEISTER("nav mapclick test")
+    ok(seen.nav == "mapclick test", "slash: 'nav mapclick test' reaches G.Command as 'mapclick test' (got " .. tostring(seen.nav) .. ")")
+    SlashCmdList.QUESTMEISTER("nav status")
+    ok(seen.nav == "status", "slash: 'nav status' reaches G.Command as 'status' (got " .. tostring(seen.nav) .. ")")
+    SlashCmdList.QUESTMEISTER("feed why 12")
+    ok(seen.why == 12, "slash: 'feed why 12' reaches zoneFeedExplain as 12 (got " .. tostring(seen.why) .. ")")
+    SlashCmdList.QUESTMEISTER("npcs clear")
+    ok(seen.npcs == "clear", "slash: 'npcs clear' reaches G.NpcCommand as 'clear' (got " .. tostring(seen.npcs) .. ")")
+    SlashCmdList.QUESTMEISTER("navrec on")
+    ok(seen.navrec == "on", "slash: 'navrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.navrec) .. ")")
+    Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain = keep[1], keep[2], keep[3], keep[4]
+end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then

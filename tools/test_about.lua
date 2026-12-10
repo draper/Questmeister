@@ -261,7 +261,14 @@ function UnitName() return "Cuddly" end
 function GetRealmName() return "Forever" end
 function GetAddOnMetadata() return "0.2.6.1" end
 function tinsert(t, v) t[#t + 1] = v end
-function strtrim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
+function strtrim(s, chars)   -- WoW: strtrim(str, chars) trims the characters in chars (default whitespace)
+    s = tostring(s or "")
+    local set = "%s"
+    if chars ~= nil then
+        set = "[" .. (tostring(chars):gsub("[%^%]%-%%]", "%%%0")) .. "]"
+    end
+    return (s:match("^" .. set .. "*(.-)" .. set .. "*$"))
+end
 BackdropTemplateMixin = nil
 
 -- Stock dropdown stubs: record what the menu would show.
@@ -319,7 +326,14 @@ end
 function UnitName() return "Cuddly" end
 function GetRealmName() return "Forever" end
 function tinsert(t, v) t[#t + 1] = v end
-function strtrim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
+function strtrim(s, chars)   -- WoW: strtrim(str, chars) trims the characters in chars (default whitespace)
+    s = tostring(s or "")
+    local set = "%s"
+    if chars ~= nil then
+        set = "[" .. (tostring(chars):gsub("[%^%]%-%%]", "%%%0")) .. "]"
+    end
+    return (s:match("^" .. set .. "*(.-)" .. set .. "*$"))
+end
 BackdropTemplateMixin = nil
 
 local function readAll(path)

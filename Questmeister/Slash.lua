@@ -185,7 +185,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg:match("^feed %d+$") then
         Questmeister.RouteZoneFeedPick(tonumber(msg:match("%d+")))
     elseif msg:match("^feed why") then
-        ZF.zoneFeedExplain(tonumber(strtrim(msg:gsub("^feed why", "", 1))))
+        ZF.zoneFeedExplain(tonumber(strtrim((msg:gsub("^feed why", "", 1)))))
     elseif msg == "feed status" then
         local st, why = QuestieFeedAdapter.Status()
         local c = ZF.zoneFeedCache
@@ -202,7 +202,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         local g, fid = ZF.zoneFeedGoal()
         print(P .. "Zone Feed hunting goal: " .. (g == "rep" and ("reputation with " .. tostring(ZF.zoneFeedFactionName(fid))) or "XP") .. ". Set with /questmeister goal xp or goal rep <faction name or ID>.")
     elseif msg:match("^goal rep") then
-        local want = strtrim(msg:gsub("^goal rep", "", 1))
+        local want = strtrim((msg:gsub("^goal rep", "", 1)))
         local fid, fname = ZF.zoneFeedFactionByName(want)
         if fid then
             store.settings.zoneFeedGoal = "rep"
@@ -222,7 +222,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         end
         print(P .. "route picker " .. ((msg == "picker on") and "on: a quest click draws routes to choose from" or "off: a quest click joins the merged trip (0.6.10 behavior)"))
     elseif msg:match("^picker routes") then
-        local v = NAV.setNum("pickerRoutes", strtrim(msg:gsub("^picker routes", "", 1)), 1, 5)
+        local v = NAV.setNum("pickerRoutes", strtrim((msg:gsub("^picker routes", "", 1))), 1, 5)
         print(P .. "route picker draws up to " .. tostring(v or NAV.num("pickerRoutes", 1, 5)) .. " routes")
     elseif msg == "picker clear" then
         NAV.PK.Clear()
@@ -230,17 +230,17 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "navdebug" then
         NAV.PK.Debug()
     elseif msg == "nav" or msg:match("^nav ") then
-        NAV.G.Command(strtrim(msg:gsub("^nav", "", 1)))
+        NAV.G.Command(strtrim((msg:gsub("^nav", "", 1))))
     elseif msg == "navrec" or msg:match("^navrec ") then
-        NAV.G.RecordCommand(strtrim(msg:gsub("^navrec", "", 1)))
+        NAV.G.RecordCommand(strtrim((msg:gsub("^navrec", "", 1))))
     elseif msg == "npcs" or msg:match("^npcs ") then
-        NAV.G.NpcCommand(strtrim(msg:gsub("^npcs", "", 1)))
+        NAV.G.NpcCommand(strtrim((msg:gsub("^npcs", "", 1))))
     elseif msg == "navmark" or msg:match("^navmark ") then
-        local label = strtrim(msg:gsub("^navmark", "", 1))
+        local label = strtrim((msg:gsub("^navmark", "", 1)))
         local ok = NAV.G.record("mark", label ~= "" and label or nil)
         print(P .. (ok and ("marked this spot" .. (label ~= "" and (": " .. label) or "") .. " (" .. #NAV.G.rec().pts .. " road points)") or "could not mark: position unknown"))
     elseif msg:match("^quest") then
-        local rest = strtrim(msg:gsub("^quest", "", 1))
+        local rest = strtrim((msg:gsub("^quest", "", 1)))
         local n = tonumber(rest)
         if n then
             toggleQuestPickFrame(true)

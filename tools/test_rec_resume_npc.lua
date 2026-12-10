@@ -225,7 +225,14 @@ C_Map = {
 
 function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(s) return s.x, s.y end } end
 function hooksecurefunc() end
-function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+function strtrim(s, chars)   -- WoW: strtrim(str, chars) trims the characters in chars (default whitespace)
+    s = tostring(s or "")
+    local set = "%s"
+    if chars ~= nil then
+        set = "[" .. (tostring(chars):gsub("[%^%]%-%%]", "%%%0")) .. "]"
+    end
+    return (s:match("^" .. set .. "*(.-)" .. set .. "*$"))
+end
 function GetBuildInfo() return "1.60.1", buildStr, "Dec 5 2026", 16001 end
 function UnitName() return "Knore" end
 function GetRealmName() return "Forever" end
