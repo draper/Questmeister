@@ -1,4 +1,4 @@
-# Questmeister 0.2.7.5
+# Questmeister 0.2.7.6
 
 Questmeister helps you choose what to do next in WoW Forever (Interface 16001) and shows you the way there. It adds a Three Lanes panel with Pick Up, Questing and Turn In, ranks quests by how well they pay for the time they take, and draws a dotted route to the quest you pick.
 
@@ -9,7 +9,7 @@ Questmeister helps you choose what to do next in WoW Forever (Interface 16001) a
 - **Three Lanes panel:** three columns, Pick Up, Questing and Turn In, grouped by zone. Click a zone header to open or close it. Click a quest to route there. Shift-click any quest, in any lane, to read its full text.
 - **Zone Feed:** a short list of the best quests to take, ranked by XP per minute, travel distance, zone proximity and how well quests cluster together.
 - **Lodestar:** a small panel under the minimap with the next few steps, each with a lane colour and the distance.
-- **Route guidance:** Questmeister plans and guides its own routes over its own road data, drawn as dots on the world map, with a route bar that counts down the yards.
+- **Route guidance:** Questmeister plans and guides its own routes over its own road data, drawn as dots on the world map, with a route bar that counts down the yards. In the north of Elwynn Forest and the east of the capital, where the terrain has been read, routes do not send you straight over a cliff face; elsewhere routes are as before.
 - **Shift-click the world map:** with the world map open, Shift + left click on any spot routes you there, the same way a quest route does. `/questmeister nav mapclick off` turns this off and `on` turns it back on.
 - **Quest text:** Shift + left click on a quest row anywhere in Questmeister (Three Lanes, the pick list, the quest log panel or Lodestar) shows its full quest text.
 - **Suppress and Rescan:** right-click a quest row to suppress it (take it out of Pick Up and Questing for this character). The Rescan button in the Three Lanes header brings every suppressed quest back.

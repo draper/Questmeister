@@ -591,7 +591,7 @@ ok(toc:match("Version:%s*0%.2%.[67]%.%d") ~= nil, "toc Version is 0.2.6.x")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 local files = 0
 for _ in toc:gmatch("\n[%w]+%.lua") do files = files + 1 end
-ok(files == 24, "toc lists 24 Lua files (the 23 from before plus About.lua)")
+ok(files == 26, "toc lists 26 Lua files (the 23 from before plus About.lua, TerrainGate.lua and Terrain.lua)")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then

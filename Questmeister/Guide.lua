@@ -144,12 +144,27 @@ function G.graph()
             g.bad = g.bad + 1
         end
     end
-    g.edges = 0
+    g.edges, g.cliffClosed, g.cliffKept, g.closed = 0, 0, 0, {}
     for _, e in ipairs(data.edges or {}) do
-        local a, b = tostring(e):match("^(%S+)%s+(%S+)$")
-        a, b = a and g.byKey[a], b and g.byKey[b]
+        local ka, kb = tostring(e):match("^(%S+)%s+(%S+)$")
+        local a, b = ka and g.byKey[ka], kb and g.byKey[kb]
         local d = a and b and yards(a, b)
-        if d then
+        local shut = false
+        -- Terrain gate (Terrain.lua): an approximate road edge over a cliff face is closed, unless a
+        -- structure the terrain files do not hold carries it. Walked zones and unknown terrain: as before.
+        if d and G.blocked and not G.edgeTrusted(a, b, data) and G.blocked(a, b) then
+            local over = G.TERRAIN_OVER and (G.TERRAIN_OVER[ka .. " " .. kb] or G.TERRAIN_OVER[kb .. " " .. ka])
+            if over then
+                g.cliffKept = g.cliffKept + 1
+            else
+                g.cliffClosed = g.cliffClosed + 1
+                g.closed[#g.closed + 1] = ka .. " " .. kb
+                shut = true
+            end
+        end
+        if shut then
+            -- closed by the terrain gate: not a road, not a bad entry
+        elseif d then
             g.adj[a][#g.adj[a] + 1] = { to = b, cost = d }
             g.adj[b][#g.adj[b] + 1] = { to = a, cost = d }
             g.edges = g.edges + 1
@@ -184,7 +199,26 @@ end
 -- it came from) the nodes are ranked by the whole detour, yards to the node plus yards from the
 -- node to `other` (the walk off the road costs OFFROAD per yard, as in the plan), so a node to the rear
 -- the walker loses to one that is on the way. Without `other` the nearest comes first.
-function G.near(p, other)
+-- With `gate`, a node whose straight walk from p crosses a cliff face (Terrain.lua) is left out; when
+-- that leaves none, the list is as it would be without the gate (unknown or odd terrain never strands a route).
+function G.near(p, other, gate)
+    if gate == true and G.blocked then
+        local out = G.near(p, other, false)
+        local all, open = G.near(p, other, "all"), {}
+        for _, c in ipairs(all) do
+            if not G.blocked(p, c.node) then
+                open[#open + 1] = c
+            end
+        end
+        if #open == 0 then
+            return out, true
+        end
+        while #open > G.ENTRY_K do
+            open[#open] = nil
+        end
+        return open, #open < #all and "gated" or nil
+    end
+    local keepAll = gate == "all"
     local function cost(n, d)
         local h = other and yards(n, other)
         return offroadCost(p, d) + (h or 0)
@@ -216,7 +250,7 @@ function G.near(p, other)
     table.sort(out, function(a, b)
         return a.c < b.c
     end)
-    while #out > G.ENTRY_K do
+    while not keepAll and #out > G.ENTRY_K do
         out[#out] = nil
     end
     return out
@@ -253,6 +287,10 @@ function G.straightenStart(from, path)
             local cosT = ((n1.wx - from.wx) * (q.wx - n1.wx) + (n1.wy - from.wy) * (q.wy - n1.wy)) / (d1 * dq)
             drop = cosT <= cosMax
         end
+        -- never cut the corner over a cliff face (Terrain.lua)
+        if drop and G.blocked and G.blocked(from, q) then
+            drop = false
+        end
         if not drop then
             break
         end
@@ -268,13 +306,15 @@ function G.plan(from, to)
     if not d then
         return { goal }, "other continent", nil
     end
-    if d <= G.DIRECT_YARDS then
+    -- Terrain gate: a straight walk over a cliff face is not offered (unknown terrain: as before).
+    local cliffLine = G.blocked and G.blocked(from, goal)
+    if d <= G.DIRECT_YARDS and not (cliffLine and NAV.on("navRoads")) then
         return { goal }, "direct", d
     end
     if not NAV.on("navRoads") then
         return { goal }, "straight line", d
     end
-    local starts, ends = G.near(from, goal), G.near(goal, from)
+    local starts, ends = G.near(from, goal, true), G.near(goal, from, true)
     if #starts == 0 or #ends == 0 then
         return { goal }, "direct: no road data here", d
     end
@@ -295,7 +335,7 @@ function G.plan(from, to)
         f[s.node] = g[s.node] + h(s.node)
         open[s.node] = true
     end
-    local best, bestCost = nil, onGraph and math.huge or d * G.NOGRAPH_RATIO
+    local best, bestCost = nil, (onGraph or cliffLine) and math.huge or d * G.NOGRAPH_RATIO
     local adj = G.graph().adj
     while true do
         local cur, cf
@@ -341,7 +381,7 @@ function G.plan(from, to)
     -- start at the second. (The nearest node can sit just to your rear, on the way back to town.)
     while #path >= 2 and path[1].wi and path[1].wi == path[2].wi do
         local sd, t = segYards(from, path[1], path[2])
-        if sd and t and t > 0 and sd <= G.SNAP_YARDS then
+        if sd and t and t > 0 and sd <= G.SNAP_YARDS and not (G.blocked and G.blocked(from, path[2])) then
             table.remove(path, 1)
         else
             break
@@ -362,7 +402,7 @@ function G.plan(from, to)
         local l2 = math.sqrt(vx2 * vx2 + vy2 * vy2)
         if l1 > 0 and l2 > 0 then
             local cosA = (vx1 * vx2 + vy1 * vy2) / (l1 * l2)
-            if cosA < math.cos(math.rad(30)) then
+            if cosA < math.cos(math.rad(30)) and not cliffLine then
                 return { goal }, "direct", d
             end
         end
@@ -381,7 +421,7 @@ function G.plan(from, to)
         local l2 = math.sqrt(v2x * v2x + v2y * v2y)
         if l1 > 0 and l2 > 0 and l1 <= G.SIDE_YARDS and viaNode > d * 1.02 then
             local cosA = (v1x * v2x + v1y * v2y) / (l1 * l2)
-            if cosA < math.cos(math.rad(G.SIDE_DEG)) then
+            if cosA < math.cos(math.rad(G.SIDE_DEG)) and not cliffLine then
                 return { goal }, "direct", d
             end
         end
@@ -1951,6 +1991,9 @@ function G.Command(arg)
             NAV.on("navDotPulse") and "on" or "off", G.ticker and "running" or "stopped",
             #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or "",
             tostring(roads.clientBuild or "?"), tostring(roads.version or "?"), tostring(G.clientBuild() or "?")))
+        if G.terrainStatus then
+            P(G.terrainStatus())
+        end
         if st then
             local info = G.BarInfo()
             P("guiding route " .. tostring(st.num) .. ": " .. tostring(info and info.title) .. ", " .. tostring(info and info.dist) .. ", " .. tostring(st.how) .. ", point " .. st.pi .. " of " .. #st.path .. ".")
@@ -1975,6 +2018,9 @@ function G.Command(arg)
             P("no route is being guided.")
         end
     elseif arg == "reload" then
+        if G.T then
+            G.T.ready = nil
+        end
         G.g = nil
         local g = G.graph()
         P("road graph rebuilt: " .. #g.list .. " points, " .. g.edges .. " roads.")
