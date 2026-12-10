@@ -28,3 +28,9 @@
 - Status: open (fix request). Source of the second copy is under investigation.
 - Problem: the player coordinates (43.8, 66.3 in the screenshot) are drawn twice, one line under the other, below the minimap.
 - Ask: show the coordinates only once.
+
+## FR-5: A saved panel scale for smaller, denser screens
+- Requested by: Ed, Dec 9 2026, voice call at 8:30 PM CT.
+- Status: done in 0.2.7.7 (Dec 9 2026). Committed locally; not pushed.
+- Problem: on the laptop (14 inch, 2560x1600, 200 percent display scaling) the next-step panel under the minimap is too big to use. The 27 inch desktop monitors are fine and must keep their size.
+- Built (0.2.7.7): `/questmeister scale <0.5 to 1.5, or 50 to 150 percent>` (`/qm scale` too), `scale` alone shows the value and usage, `scale reset` goes back to 1.0. Saved as `settings.uiScale` in that computer's SavedVariables, so each computer keeps its own value. Applied to Lodestar, Three Lanes, the quest log and pick list panels, the quest text panel, the route bar, the trip panel, the arrow and the About screen, now and at every login and reload. Code: `Core.lua`, `Slash.lua`. Test: `tools/test_scale.lua`.

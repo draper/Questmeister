@@ -836,6 +836,9 @@ function NAV.TL.ensure()
         return T.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLanesFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(T.W)
     f:SetHeight(T.H)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 30)
@@ -2029,6 +2032,9 @@ function NAV.TL.ensureReader()
         return T.reader
     end
     local f = CreateFrame("Frame", "QuestmeisterQuestTextFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(460)
     f:SetHeight(400)
     f:SetPoint("CENTER", UIParent, "CENTER", 200, 20)

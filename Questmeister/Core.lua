@@ -74,6 +74,7 @@ local NAV = {
         navTwoLevels = false,       -- strip: target two levels (next cap estimated)
         navPollSeconds = 30,        -- T-10: log re-check interval
         navClusterYards = 15,       -- T-6: turn-ins within this radius are one stop
+        uiScale = 1,                -- 0.2.7.7: size of Questmeister's own panels (0.5 to 1.5); /questmeister scale
         minimapHide = false,
         minimapAngle = 225,
         pickerMode = true,          -- Picker model (Dec 4 2026): a click draws candidate routes, the player picks one
@@ -133,6 +134,97 @@ local function db()
         end
     end
     return QUESTMEISTER_DB
+end
+
+-- ---------------------------------------------------------------- panel scale (0.2.7.7)
+-- /questmeister scale <n>: one saved number (settings.uiScale) applied with SetScale to
+-- Questmeister's own top-level frames. SavedVariables sit in each machine's own WTF folder,
+-- so a laptop and a desktop keep separate values. Not applied to the minimap route dots
+-- (children of Minimap), the world map layer, the pop-up beside a clicked row, or the
+-- secure target button.
+local SCALE_MIN, SCALE_MAX = 0.5, 1.5
+local SCALE_FRAMES = {
+    "QuestmeisterLodestar", "QuestmeisterLanesFrame", "QuestmeisterQuestLogFrame",
+    "QuestmeisterQuestPickFrame", "QuestmeisterNavBar", "QuestmeisterTripFrame",
+    "QuestmeisterQuestTextFrame", "QuestmeisterNavArrow", "QuestmeisterAboutFrame",
+}
+
+-- Text to a scale. Returns the scale, a clamped flag; or nil and a reason.
+-- Up to 3 is read as a factor (0.75), above 3 as a percent (75 or 75%). Both are held to 0.5 to 1.5.
+local function parseScale(text)
+    local raw = string.lower(tostring(text or ""))
+    raw = raw:gsub("%s+", "")
+    local pct = raw:match("^(.-)%%$")
+    local n = tonumber(pct or raw)
+    if not n or n ~= n or n <= 0 or n == math.huge then
+        return nil, "not a number"
+    end
+    if pct or n > 3 then
+        n = n / 100
+    end
+    local clamped = false
+    if n < SCALE_MIN then
+        n, clamped = SCALE_MIN, true
+    elseif n > SCALE_MAX then
+        n, clamped = SCALE_MAX, true
+    end
+    n = math.floor(n * 100 + 0.5) / 100
+    return n, clamped
+end
+
+local function getScale()
+    local v = db().settings.uiScale
+    if type(v) ~= "number" or v ~= v or v < SCALE_MIN or v > SCALE_MAX then
+        return 1
+    end
+    return v
+end
+
+-- Scale one frame. A frame the player dragged keeps its spot on the screen. At 1.0 nothing
+-- else changes, so the desktop behaves as before.
+local function scaleFrame(f, keepSpot)
+    if not (f and f.SetScale) then
+        return
+    end
+    local s = getScale()
+    local cur = f.GetScale and f:GetScale() or 1
+    if keepSpot and f._stayPut and cur ~= s and f.GetLeft and f.GetTop and f.GetEffectiveScale then
+        local l, t, es = f:GetLeft(), f:GetTop(), f:GetEffectiveScale()
+        f:SetScale(s)
+        local ns = f.GetEffectiveScale and f:GetEffectiveScale() or es
+        if type(l) == "number" and type(t) == "number" and type(es) == "number" and type(ns) == "number" and ns > 0 and UIParent then
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * es / ns, t * es / ns)
+        end
+    else
+        f:SetScale(s)
+    end
+    if s ~= 1 and f.SetClampedToScreen then
+        f:SetClampedToScreen(true)
+    end
+end
+
+local function applyScale()
+    for _, name in ipairs(SCALE_FRAMES) do
+        scaleFrame(rawget(_G, name), true)
+    end
+end
+
+-- Save and apply. Returns the stored scale, or nil and a reason.
+local function setScale(text)
+    local n, clamped = parseScale(text)
+    if not n then
+        return nil, clamped
+    end
+    db().settings.uiScale = n
+    applyScale()
+    return n, clamped
+end
+
+local function resetScale()
+    db().settings.uiScale = 1
+    applyScale()
+    return 1
 end
 
 local function log(msg)
@@ -357,6 +449,13 @@ QM.captureQuestLog = captureQuestLog
 QM.characterKey = characterKey
 QM.currentZoneName = currentZoneName
 QM.db = db
+QM.SCALE_MIN, QM.SCALE_MAX = SCALE_MIN, SCALE_MAX
+QM.parseScale = parseScale
+QM.getScale = getScale
+QM.scaleFrame = function(f) scaleFrame(f, false) end
+QM.applyScale = applyScale
+QM.setScale = setScale
+QM.resetScale = resetScale
 QM.log = log
 QM.pcallVal = pcallVal
 QM.public = public

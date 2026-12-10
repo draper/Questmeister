@@ -550,6 +550,9 @@ local function ensureQuestPickFrame()
         return questPickFrame
     end
     local f = CreateFrame("Frame", "QuestmeisterQuestPickFrame", UIParent)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(520)
     f:SetHeight(210)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)

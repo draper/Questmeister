@@ -319,6 +319,21 @@ SlashCmdList.QUESTMEISTER = function(msg)
             end
         end
         print(P .. "Lodestar panel " .. (on and "on (under the minimap)" or "off"))
+    elseif msg == "scale" or msg:match("^scale ") then
+        local arg = strtrim((msg:gsub("^scale", "", 1)))
+        if arg == "" then
+            print(P .. "panel scale is " .. tostring(QM.getScale()) .. " (saved on this computer). /questmeister scale <0.5 to 1.5, or 50 to 150 percent> | scale reset. Example: /questmeister scale 0.75")
+        elseif arg == "reset" or arg == "default" then
+            QM.resetScale()
+            print(P .. "panel scale back to 1.0")
+        else
+            local n, clamped = QM.setScale(arg)
+            if n then
+                print(P .. "panel scale set to " .. tostring(n) .. (clamped and " (held to the 0.5 to 1.5 range)" or "") .. ", saved on this computer")
+            else
+                print(P .. "scale needs a number from 0.5 to 1.5 (or 50 to 150 percent), or reset. Example: /questmeister scale 0.75")
+            end
+        end
     elseif msg == "about" then
         if Questmeister.OpenAbout then
             Questmeister.OpenAbout()
@@ -328,7 +343,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status | verbose | verbose off")
     end
 end
 
@@ -420,6 +435,9 @@ boot:SetScript("OnEvent", function(_, event, name)
         -- but is not restored at login. Lodestar is the always-on control; the
         -- thin route bar stays hidden unless routeBar is on and Lodestar is off.
         local function bootUI()
+            if QM.applyScale then
+                QM.applyScale()
+            end
             if NAV.TL and NAV.TL.toggle then
                 NAV.TL.toggle(false)
             end

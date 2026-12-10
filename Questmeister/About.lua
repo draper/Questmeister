@@ -160,6 +160,9 @@ function About.ensure()
         return About.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterAboutFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(About.W)
     f:SetHeight(About.H)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 30)

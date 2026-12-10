@@ -64,6 +64,9 @@ function B.ensure()
         return B.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterNavBar", UIParent)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetSize(B.W, B.H)
     f:SetPoint("TOP", UIParent, "TOP", 0, B.TOP)
     f:SetFrameStrata("DIALOG")

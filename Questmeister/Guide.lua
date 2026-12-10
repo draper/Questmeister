@@ -1164,6 +1164,9 @@ function G.arrowUpdate()
     local f = G.arrow
     if not f then
         f = CreateFrame("Frame", "QuestmeisterNavArrow", UIParent)
+        if QM.scaleFrame then
+            QM.scaleFrame(f)
+        end
         f:SetSize(44, 44)
         f.tex = f:CreateTexture(nil, "ARTWORK")
         f.tex:SetAllPoints(f)

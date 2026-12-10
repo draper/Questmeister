@@ -857,6 +857,9 @@ function LS.ensure()
         return LS.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLodestar", UIParent)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(LS.W)
     f:SetHeight(LS.TOP_H)
     f:SetFrameStrata("MEDIUM")

@@ -1079,6 +1079,9 @@ function NAV.ensureReadout()
         return NAV.readout
     end
     local f = CreateFrame("Frame", "QuestmeisterTripFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(330)
     f:SetHeight(60)
     f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -230, -210)

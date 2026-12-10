@@ -138,6 +138,9 @@ local function ensureQuestLogFrame()
         return questLogFrame
     end
     local f = CreateFrame("Frame", "QuestmeisterQuestLogFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    if QM.scaleFrame then
+        QM.scaleFrame(f)
+    end
     f:SetWidth(640)
     f:SetHeight(200)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)

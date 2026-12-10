@@ -1,8 +1,12 @@
-# Questmeister 0.2.7.6
+# Questmeister 0.2.7.7
 
 Questmeister helps you choose what to do next in WoW Forever (Interface 16001) and shows you the way there. It adds a Three Lanes panel with Pick Up, Questing and Turn In, ranks quests by how well they pay for the time they take, and draws a dotted route to the quest you pick.
 
 **You need Questie to use it.** Questmeister reads Questie's quest data; it does not ship its own.
+
+## New in 0.2.7.7
+
+- **Panel size:** `/questmeister scale 0.75` (or `/qm scale 75`) makes Lodestar, Three Lanes and the other Questmeister panels smaller, or larger with a number above 1. Any value from 0.5 to 1.5 works (50 to 150 also works, as a percent). `/questmeister scale` shows the current size and `/questmeister scale reset` goes back to 1.0. The number is saved on the computer you set it on, so a laptop and a desktop can each keep their own size.
 
 ## What it does
 
@@ -44,6 +48,7 @@ Questmeister lists Questie as an optional dependency on purpose. If it were a ha
 - `/questmeister quests` or `/qm quests`: open Three Lanes
 - `/questmeister about` or `/qm about`: open the About screen
 - `/questmeister toggle`: show or hide the quest lists
+- `/questmeister scale 0.75`: make the Questmeister panels smaller or larger (0.5 to 1.5, or 50 to 150 percent); `scale reset` goes back to 1.0
 - `/questmeister nav mapclick on|off`: turn shift-click routing on the world map on or off (on by default)
 - `/questmeister nav mapclick`: show whether map shift-click is hooked up; add `test` to route to the middle of the open map
 - `/questmeister` on its own (and `/qm` on its own): list every command in chat
