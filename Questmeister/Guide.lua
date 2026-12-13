@@ -184,7 +184,43 @@ end
 -- it came from) the nodes are ranked by the whole detour, yards to the node plus yards from the
 -- node to `other` (the walk off the road costs OFFROAD per yard, as in the plan), so a node to the rear
 -- the walker loses to one that is on the way. Without `other` the nearest comes first.
-function G.near(p, other)
+-- 0.2.7.13.1: with gate = true, a node whose straight walk from p crosses a cliff face (terrain gate
+-- below) is left out. When every node within ENTRY_YARDS is cut off, the zone's nodes out to ENTRY_MAX
+-- are tried. Only when none of those is open either is the ungated list returned (second value true),
+-- so unknown or odd terrain never strands a route.
+function G.near(p, other, gate)
+    if gate == true and G.blocked then
+        local plain = G.near(p, other, false)
+        local all, open = G.near(p, other, "all"), {}
+        for _, c in ipairs(all) do
+            if not G.blocked(p, c.node) then
+                open[#open + 1] = c
+            end
+        end
+        if #open == 0 and G.hasGraph(p) then
+            local z = G.zoneOf(p.map) or p.map
+            for _, n in ipairs(G.graph().list) do
+                if (G.zoneOf(n.map) or n.map) == z then
+                    local d = yards(p, n)
+                    if d and d <= G.ENTRY_MAX and not G.blocked(p, n) then
+                        local h = other and yards(n, other)
+                        open[#open + 1] = { node = n, d = d, c = offroadCost(p, d) + (h or 0) }
+                    end
+                end
+            end
+            table.sort(open, function(a, b)
+                return a.c < b.c
+            end)
+        end
+        if #open == 0 then
+            return plain, true
+        end
+        while #open > G.ENTRY_K do
+            open[#open] = nil
+        end
+        return open, nil
+    end
+    local keepAll = gate == "all"
     local function cost(n, d)
         local h = other and yards(n, other)
         return offroadCost(p, d) + (h or 0)
@@ -216,7 +252,7 @@ function G.near(p, other)
     table.sort(out, function(a, b)
         return a.c < b.c
     end)
-    while #out > G.ENTRY_K do
+    while not keepAll and #out > G.ENTRY_K do
         out[#out] = nil
     end
     return out
@@ -253,6 +289,10 @@ function G.straightenStart(from, path)
             local cosT = ((n1.wx - from.wx) * (q.wx - n1.wx) + (n1.wy - from.wy) * (q.wy - n1.wy)) / (d1 * dq)
             drop = cosT <= cosMax
         end
+        -- never cut the corner over a cliff face (terrain gate)
+        if drop and G.blocked and G.blocked(from, q) then
+            drop = false
+        end
         if not drop then
             break
         end
@@ -268,13 +308,17 @@ function G.plan(from, to)
     if not d then
         return { goal }, "other continent", nil
     end
-    if d <= G.DIRECT_YARDS then
+    -- Terrain gate: a straight walk over a cliff face is never offered while roads are on.
+    local cliffLine = G.blocked and G.blocked(from, goal)
+    if d <= G.DIRECT_YARDS and not (cliffLine and NAV.on("navRoads")) then
         return { goal }, "direct", d
     end
     if not NAV.on("navRoads") then
         return { goal }, "straight line", d
     end
-    local starts, ends = G.near(from, goal), G.near(goal, from)
+    -- The way onto the roads and, for the final approach, the way off them to the goal: only nodes
+    -- whose straight walk is clear of cliff faces.
+    local starts, ends = G.near(from, goal, true), G.near(goal, from, true)
     if #starts == 0 or #ends == 0 then
         return { goal }, "direct: no road data here", d
     end
@@ -295,7 +339,7 @@ function G.plan(from, to)
         f[s.node] = g[s.node] + h(s.node)
         open[s.node] = true
     end
-    local best, bestCost = nil, onGraph and math.huge or d * G.NOGRAPH_RATIO
+    local best, bestCost = nil, (onGraph or cliffLine) and math.huge or d * G.NOGRAPH_RATIO
     local adj = G.graph().adj
     while true do
         local cur, cf
@@ -341,7 +385,7 @@ function G.plan(from, to)
     -- start at the second. (The nearest node can sit just to your rear, on the way back to town.)
     while #path >= 2 and path[1].wi and path[1].wi == path[2].wi do
         local sd, t = segYards(from, path[1], path[2])
-        if sd and t and t > 0 and sd <= G.SNAP_YARDS then
+        if sd and t and t > 0 and sd <= G.SNAP_YARDS and not (G.blocked and G.blocked(from, path[2])) then
             table.remove(path, 1)
         else
             break
@@ -362,7 +406,7 @@ function G.plan(from, to)
         local l2 = math.sqrt(vx2 * vx2 + vy2 * vy2)
         if l1 > 0 and l2 > 0 then
             local cosA = (vx1 * vx2 + vy1 * vy2) / (l1 * l2)
-            if cosA < math.cos(math.rad(30)) then
+            if cosA < math.cos(math.rad(30)) and not cliffLine then
                 return { goal }, "direct", d
             end
         end
@@ -381,7 +425,7 @@ function G.plan(from, to)
         local l2 = math.sqrt(v2x * v2x + v2y * v2y)
         if l1 > 0 and l2 > 0 and l1 <= G.SIDE_YARDS and viaNode > d * 1.02 then
             local cosA = (v1x * v2x + v1y * v2y) / (l1 * l2)
-            if cosA < math.cos(math.rad(G.SIDE_DEG)) then
+            if cosA < math.cos(math.rad(G.SIDE_DEG)) and not cliffLine then
                 return { goal }, "direct", d
             end
         end
@@ -648,6 +692,11 @@ function G.Check(reason)
     local bestJ, bestD
     for j = st.pi, #st.path do
         local d = yards(here, st.path[j])
+        -- 0.2.7.13.1: never jump ahead to a point (the goal above all) whose straight walk from here
+        -- crosses a cliff face; the road nodes in between are the way around the ridge.
+        if d and j > st.pi and G.blocked and G.blocked(here, st.path[j]) then
+            d = nil
+        end
         if d and (not bestD or d < bestD) then
             bestJ, bestD = j, d
         end
@@ -1951,6 +2000,9 @@ function G.Command(arg)
             NAV.on("navDotPulse") and "on" or "off", G.ticker and "running" or "stopped",
             #g.list, g.edges, g.bad > 0 and (", " .. g.bad .. " entries skipped") or "",
             tostring(roads.clientBuild or "?"), tostring(roads.version or "?"), tostring(G.clientBuild() or "?")))
+        if G.terrainStatus then
+            P(G.terrainStatus())
+        end
         if st then
             local info = G.BarInfo()
             P("guiding route " .. tostring(st.num) .. ": " .. tostring(info and info.title) .. ", " .. tostring(info and info.dist) .. ", " .. tostring(st.how) .. ", point " .. st.pi .. " of " .. #st.path .. ".")
@@ -1975,6 +2027,9 @@ function G.Command(arg)
             P("no route is being guided.")
         end
     elseif arg == "reload" then
+        if G.T then
+            G.T.ready = nil
+        end
         G.g = nil
         local g = G.graph()
         P("road graph rebuilt: " .. #g.list .. " points, " .. g.edges .. " roads.")
@@ -2052,4 +2107,147 @@ do
             go()
         end
     end)
+end
+
+-- ------------------------------------------------------------------ terrain gate (0.2.7.13.1)
+-- Restored from 0.2.7.6 (the 0.2.7.7 to 0.2.7.13 builds shipped without it) and moved into this file
+-- so a /reload picks it up. Elevation is a pass or block check, nothing more. The cliff mask
+-- (QM.TERRAIN_GATE, end of RoadData.lua, from tools/terrain_gate.py over the client's own terrain
+-- files) marks cliff faces: terrain too steep to walk whose steep patch spans more than a small step.
+-- A straight walk (onto the roads, off them to the goal, or straight to the goal) that crosses a cliff
+-- face is not offered. The hand-joined road edges are the backbone and are not closed by it.
+-- Where no terrain was read, the answer is "unknown" and routes are as before.
+do
+local TILE = 1600 / 3
+local CHUNK = TILE / 16
+local QUAD = CHUNK / 8
+local EDGE = 32 * TILE
+G.TERRAIN_STEP = 2         -- yards between checks along a crossing
+G.TERRAIN_SLACK = 6        -- the first and last yards of a crossing are not checked (you are already there)
+G.TERRAIN_RUN = 8         -- a cliff face blocks a walk when it runs on this many yards along it
+G.TERRAIN_CHECK_YARDS = 25 -- the game's map to world conversion must match TerrainGate's known spots this well
+
+local T = { ready = nil }
+G.T = T
+
+local function pow2(c)
+    return 2 ^ c
+end
+
+-- Builds the tile set once and checks the world conversion against the known spots. Returns the data or nil.
+function G.terrain()
+    if T.ready ~= nil then
+        return T.ready or nil
+    end
+    local data = QM.TERRAIN_GATE
+    T.ready, T.why, T.tiles = false, nil, {}
+    if type(data) ~= "table" or type(data.tiles) ~= "table" or type(data.cliff) ~= "table" then
+        T.why = "no terrain data"
+        return nil
+    end
+    local n = 0
+    for inst, list in pairs(data.tiles) do
+        T.tiles[inst] = {}
+        for _, s in ipairs(list) do
+            T.tiles[inst][s] = true
+            n = n + 1
+        end
+    end
+    T.count = n
+    for _, c in ipairs(data.check or {}) do
+        local wx, wy = ZF.worldPos(c[1], c[2] / 100, c[3] / 100)
+        if not (wx and wy) then
+            T.why = "the game gave no world position for map " .. tostring(c[1])
+            return nil
+        end
+        local dx, dy = wx - c[4], wy - c[5]
+        if math.sqrt(dx * dx + dy * dy) > G.TERRAIN_CHECK_YARDS then
+            T.why = string.format("map %d %.1f,%.1f is %.0f,%.0f in the game but %.0f,%.0f in the terrain data",
+                c[1], c[2], c[3], wx, wy, c[4], c[5])
+            return nil
+        end
+    end
+    T.ready = data
+    return data
+end
+
+-- true: a cliff face; false: terrain read, no cliff; nil: no terrain read here.
+function G.cliffAt(wi, wx, wy)
+    local data = G.terrain()
+    if not data or not (wi and wx and wy) then
+        return nil
+    end
+    local tiles = T.tiles[wi]
+    if not tiles then
+        return nil
+    end
+    local u = math.floor((EDGE - wy) / QUAD)
+    local v = math.floor((EDGE - wx) / QUAD)
+    local cu, cv = math.floor(u / 8), math.floor(v / 8)
+    if not tiles[math.floor(cu / 16) .. " " .. math.floor(cv / 16)] then
+        return nil
+    end
+    local s = data.cliff[wi] and data.cliff[wi][cu * 1024 + cv]
+    if not s then
+        return false
+    end
+    local r, c = v % 8, u % 8
+    local b = tonumber(s:sub(r * 2 + 1, r * 2 + 2), 16) or 0
+    return math.floor(b / pow2(c)) % 2 == 1
+end
+
+-- A straight walk from a to b (points with wx, wy, wi): "cliff", "ok" (all on read terrain, no cliff)
+-- or "unknown" (some or all of it off the read terrain, no cliff where it was read).
+function G.crossing(a, b)
+    if not (G.world(a) and G.world(b)) or a.wi ~= b.wi or not G.terrain() or not T.tiles[a.wi] then
+        return "unknown"
+    end
+    -- An end on a cliff face is most likely under or over the terrain (a mine, a cave, a building,
+    -- a bridge): the terrain cannot speak for that walk.
+    if G.cliffAt(a.wi, a.wx, a.wy) or G.cliffAt(b.wi, b.wx, b.wy) then
+        return "unknown"
+    end
+    local dx, dy = b.wx - a.wx, b.wy - a.wy
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d <= 2 * G.TERRAIN_SLACK then
+        local here = G.cliffAt(a.wi, a.wx + dx / 2, a.wy + dy / 2)
+        return here == nil and "unknown" or "ok"
+    end
+    local n = math.max(1, math.ceil((d - 2 * G.TERRAIN_SLACK) / G.TERRAIN_STEP))
+    local known, run = true, 0
+    local stepLen = (d - 2 * G.TERRAIN_SLACK) / n
+    for i = 0, n do
+        local t = (G.TERRAIN_SLACK + (d - 2 * G.TERRAIN_SLACK) * i / n) / d
+        local c = G.cliffAt(a.wi, a.wx + dx * t, a.wy + dy * t)
+        if c then
+            -- 0.2.7.13.1: a thin steep band (an embankment the walker slides past) is not a wall; a cliff
+            -- face blocks when it runs on along the line for TERRAIN_RUN yards or more.
+            run = run + stepLen
+            if run >= G.TERRAIN_RUN then
+                return "cliff"
+            end
+        else
+            run = 0
+            if c == nil then
+                known = false
+            end
+        end
+    end
+    return known and "ok" or "unknown"
+end
+
+-- True when a straight walk from a to b crosses a cliff face. Unknown terrain is never blocked.
+function G.blocked(a, b)
+    return G.crossing(a, b) == "cliff"
+end
+
+-- For /questmeister nav: one line about the terrain gate.
+function G.terrainStatus()
+    local data = G.terrain()
+    if not data then
+        return "terrain gate off: " .. tostring(T.why or "no terrain data")
+    end
+    return string.format("terrain gate on: %d terrain tiles (build %s); walks onto and off the roads, and straight walks, never cross a cliff face. Elsewhere unknown, routes as before.",
+        T.count or 0, tostring(data.terrainBuild))
+end
 end
