@@ -65,9 +65,7 @@ Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\
 | `Picker.lua` | Route picker (new) |
 | `NavBar.lua` | Docked route bar (direction B) |
 | `RoadData.lua` | Our own road graph seed (public coordinates; see SPEC) |
-| `TerrainGate.lua` | Generated cliff mask (no heights) from the client's terrain files, `tools/terrain_gate.py` |
 | `Guide.lua` | Own navigation: A*, stop-by-stop guide, recorder, optional live arrow |
-| `Terrain.lua` | Terrain gate: a straight walk or approximate road edge over a cliff face is not allowed |
 | `Slash.lua` | Options page, `/questmeister`, start-up and settings copy |
 | `B*.xml` (key-assignment file) | Key-assignment entry, category tab "Questmeister" (auto-loaded, not in the TOC) |
 | `media/qm-dot.tga`, `media/qm-ring.tga`, `media/qm-diamond.tga` | Our own filled dot, hollow ring, and pin diamond (white with alpha, tinted per route) |
@@ -260,42 +258,9 @@ Test: `tools/test_route_start.lua` (both reported cases, sweeps of standing poin
 
 ## Work in 0.2.7.4 (Dec 9 2026): shift-click the world map to route there, shift-click a quest for its text
 
-Two feature requests from Ed (FR-1 and FR-2). Existing Lua files only and the toc Version, so /reload is enough. Not tested in game yet; stubbed tests on the box.
+Two feature requests from Ed (docs/FEATURE-REQUESTS.md, FR-1 and FR-2). Existing Lua files only and the toc Version, so /reload is enough. Not tested in game yet; stubbed tests on the box.
 
 - **FR-1, map spot routes** (`Picker.lua`, `Guide.lua`): with the world map open, Shift + left click (no Ctrl or Alt) on the map routes to that spot. It is started as a one-stop pick, so it is planned and shown like any other route: road graph, dots on the map, the stop's diamond pin, minimap dots and the route bar. The chat line reads "Next step: Go to 42.0, 70.0 in Westfall (...)". The route ends when you arrive. The shown map id and the normalized cursor spot are read on mouse down, through post-hooks on the map's canvas container (HookScript), so the stock map click code runs first and unchanged, and a shift drag (pan) does nothing. A spot on a continent map is moved onto the zone map under it. A spot in another zone or on another continent routes the same way a cross-zone pick does. Questmeister still never opens the map itself. `/questmeister nav mapclick on|off` (default on); `nav status` shows it.
 - **FR-2, quest text** (`Lanes.lua`, `Panel.lua`, `Lodestar.lua`, `Slash.lua`): Shift + left click on a quest row shows the quest's title, objectives and quest text in the existing quest text panel (centre of the screen, movable, X or Escape closes it). This now works in all three Three Lanes lanes (Pick Up was missing), the stack under the minimap, the zone-grouped quest log and the pick list. A plain click keeps its old behaviour. Text comes from the live quest log first, then Questie, then ForeverDB. A quest in the log whose log text is empty now falls through to Questie and ForeverDB instead of showing only its title.
 - Known limits: on the stitched OpenMap canvas, a spot outside the shown map's own square is not routed (a chat line says so). A continent spot with no zone under it (the sea) gets a chat line and no route. A quest with no text in the log, Questie or ForeverDB shows "No quest text is available."
 - Test: `tools/test_mapclick_text.lua` (map id and cursor spot to the route stop, shift only, drag, map switch during the click, toggle, continent map, arrival; quest text order log, Questie, ForeverDB, none; shift-click on every type of quest row).
-
-## Work in 0.2.7.5 (Dec 9 2026): the world map shift-click hooks are attached more surely, and say what they see
-
-Ed's report: after 0.2.7.4 a shift-click on the world map made no route. Nothing in the saved data or the logs showed an error, so this version attaches the click hooks in more ways and makes every outcome visible. Existing files only (`Picker.lua`, `Guide.lua`) and the toc Version, so /reload is enough.
-
-- The hooks are post-hooks only. They now go on the map's canvas container two ways: HookScript on its mouse scripts (as before) and hooksecurefunc on its OnMouseDown and OnMouseUp methods, which other map addons call directly for some presses. A press seen by both counts once.
-- If the world map or its container does not exist yet when Questmeister loads, the attach is tried again after 2 seconds (up to 6 times) and whenever the map is shown, instead of only on addon-loaded events.
-- Every ignored shift + left click now prints one short chat line: Shift pressed after the button went down, or the mouse moved too far (a drag). Before, these were silent.
-- `/questmeister nav mapclick` (no word after it) prints one line: on or off, which frame the hooks are attached to and how, how many shift + left presses and releases were seen, how many routes were started, and the last outcome. `/questmeister nav mapclick test` builds a route to the middle of the map the world map is on without any click, which shows whether the routing half works.
-- Test: `tools/test_mapclick_text.lua` (both hooks on one press route once, either hook alone works, late Shift gives the hint, a drag gives its line, the status and test commands, and a container that shows up late).
-
-## Work in 0.2.7.6 (Dec 9 2026): terrain gate, routes do not cross cliff faces
-
-Two new Lua files (`TerrainGate.lua`, `Terrain.lua`) are added to the toc, so a full client restart is needed the first time; /reload does not load new files.
-
-Elevation is a pass or block check for routes, nothing else. It is not a 3D map, heights never change a route's cost, and walked corridors stay the backbone.
-
-- **Data** (`TerrainGate.lua`, generated by `tools/terrain_gate.py` from the root ADT files read out of the client, build 1.60.1.71139): which terrain tiles were read, and per 33.3 yd chunk which 4.17 yd quads are cliff faces. A quad is a cliff face when it is too steep to walk up (grade over tan 50 degrees, about 1.19) and its steep patch spans more than 5 yd of height. A gentle slope, a small step, a gap through a ridge and a terrain hole (mine and cave mouths, building floors) are not cliff faces. No heights are stored. About 45 KB.
-- **Coverage**: 9 Eastern Kingdoms tiles (31-33 by 47-49): Northshire, Goldshire and the north of Elwynn, the city gate, the Valley of Heroes and the east of the capital (keep, Old Town, gryphon master). 23 of 287 road nodes. Ironforge, Dun Morogh, the Wetlands, Westfall, Redridge, Duskwood, the south and east of Elwynn, the west of the capital and every Kalimdor zone (Darkshore, Ashenvale, Stonetalon) have no terrain read: unknown, and routes there are exactly as before. Ironforge sits inside one large building model, so its terrain would not describe its streets even when read.
-- **Routing** (`Terrain.lua`, hooks in `Guide.lua`): the way onto and off the roads skips a road node whose straight walk crosses a cliff face (if that leaves none, the list is as before); a straight walk to the goal over a cliff face is not offered (short direct walks, the no-graph straight line, the Elwynn farmland rule); the start trims (`straightenStart`, the snap onto the first road) never cut a corner over a cliff. An approximate road edge with a cliff face on it is closed unless `G.TERRAIN_OVER` lists a structure the terrain files do not hold (the bridge over the moat at the city gate, `sw_gate sw_voh`, is the one case today). Edges in zones marked "recorded" are never checked. The first and last 6 yd of a crossing are not checked, and a crossing that starts or ends on a cliff face is unknown (that point is in a mine, a cave, a building or on a bridge).
-- **Safety**: at first use the gate compares the game's map to world conversion with three known spots (Northshire Abbey, Goldshire, the city gate) and stays off when any is over 25 yd out. `/questmeister nav status` shows one line about the gate; `/questmeister nav reload` checks again.
-- **More terrain**: read more root ADT tiles out of the client on the PC (read-only), copy the root ADTs into one folder, run `python3 tools/terrain_gate.py --adt DIR --uimap UiMapAssignment.csv --roads RoadData.lua --out TerrainGate.lua --report report.txt`. Kalimdor tiles are named `kalimdor_A_B.adt` (instance 1).
-- Test: `tools/test_terrain_gate.lua` (real map regions; the moat, Goldshire, unknown zones, closed and kept edges, the Northshire valley cliff, short walks, unchanged routes, a conversion mismatch). Road data stamps unchanged (data version 2, client build 71309).
-
-## Work in 0.2.7.7 (Dec 9 2026): saved panel scale, `/questmeister scale`
-
-Ed's report: on the laptop (14 inch, 2560x1600, 200 percent display scaling) the stack under the minimap (Lodestar) is too big to use, while the 27 inch monitors are right. Existing files only (`Core.lua`, `Slash.lua` and the nine panel files), so /reload is enough.
-
-- **Command**: `/questmeister scale` prints the current value and usage; `scale <n>` sets it and applies it at once; `scale reset` returns to 1.0. A value up to 3 is a factor (0.75), above 3 is a percent (75 or 75%). Both are held to 0.5 to 1.5 (the reply says when it was held) and rounded to two places. Anything else is refused with the usage line.
-- **Saved**: `QUESTMEISTER_DB.settings.uiScale` (default 1). SavedVariables live in each computer's own WTF folder, so the value is per computer without any extra work; the desktop stays at 1.0 until its own `scale` is run. A damaged or out-of-range saved value reads as 1.0.
-- **Code** (`Core.lua`): `QM.parseScale`, `QM.getScale`, `QM.scaleFrame(f)` (SetScale, and SetClampedToScreen when the scale is not 1), `QM.applyScale()`, `QM.setScale`, `QM.resetScale`. `QM.scaleFrame` is called right after each panel is created, so lazily built panels pick the scale up; `QM.applyScale()` also runs at login and reload (the start-up timer in `Slash.lua`) and after each `scale` command.
-- **Frames scaled**: `QuestmeisterLodestar`, `QuestmeisterLanesFrame`, `QuestmeisterQuestTextFrame`, `QuestmeisterQuestLogFrame`, `QuestmeisterQuestPickFrame`, `QuestmeisterNavBar`, `QuestmeisterTripFrame`, `QuestmeisterNavArrow`, `QuestmeisterAboutFrame`. Not scaled: the minimap route dots (children of Minimap), the world map layer, the pop-up beside a clicked row (it places itself from the cursor in screen units) and the secure target button. Anchors that hang from the minimap stay attached. A panel dragged this session keeps its spot on the screen when the scale changes (re-anchored to the screen corner).
-- Test: `tools/test_scale.lua` (parsing, percent, clamping, saving, applying, late frames, dragged frames, reset, damaged saved values, every panel's creation code, toc version).

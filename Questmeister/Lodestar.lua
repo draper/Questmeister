@@ -157,9 +157,73 @@ local function playerFacing()
     return public(pcallVal(GetPlayerFacing))
 end
 
+-- 0.2.7.12 (Robin): on a flight-master or flight leg, the leg line of the active
+-- row: "Flight master N yd \194\183 trip ~M min". The trip uses the route's own
+-- travel-time rate (NAV.minutes: yards at the run speed). When no time can be
+-- worked out, the trip yards are shown instead. nil when not on a flight leg.
+local function flightLegText(entry)
+    local G = NAV.G
+    if not (G and G.st and G.st.qid and asNumber(G.st.qid) == entry.qid and G.BarInfo) then
+        return nil
+    end
+    local st = G.st
+    local stop = st.stops and st.stops[st.idx]
+    if not (stop and stop.fly and not st.reached) then
+        return nil
+    end
+    local info = G.BarInfo()
+    local n = info and type(info.dist) == "string" and tonumber(info.dist:match("^(%d+) yd"))
+    local dot = " \194\183 "
+    local text = "Flight master"
+    if not n then
+        return text
+    end
+    text = text .. " " .. n .. " yd"
+    local land, goal
+    for k = st.idx, #st.stops do
+        local q = st.stops[k]
+        if q.verb == "fly" then
+            land = q
+        elseif land and not q.fly then
+            goal = q
+            break
+        end
+    end
+    local here = NAV.playerPos and NAV.playerPos()
+    local rest = land and goal and NAV.yards and NAV.yards(land, goal)
+    if type(rest) ~= "number" then
+        return text
+    end
+    local mins
+    if NAV.minutes and here and land then
+        local m1
+        if stop.verb == "fly" then
+            m1 = 0   -- aboard: the flight itself has no time estimate
+        else
+            m1 = NAV.minutes(here, stop)
+        end
+        local m2 = NAV.minutes(land, goal)
+        if type(m1) == "number" and type(m2) == "number" then
+            mins = m1 + m2
+        end
+    end
+    if mins then
+        text = text .. dot .. "trip ~" .. math.max(1, math.floor(mins + 0.5)) .. " min"
+    else
+        text = text .. dot .. "trip ~" .. math.floor(n + rest + 0.5) .. " yd"
+    end
+    return text
+end
+
 local function yardsText(entry, here)
     local G = NAV.G
     if G and G.st and G.st.qid and asNumber(G.st.qid) == entry.qid and G.BarInfo then
+        -- 0.2.7.12: on a flight leg the bar distance is the walk to the flight
+        -- master (or the flight itself), not the distance to the quest.
+        local leg = flightLegText(entry)
+        if leg then
+            return leg
+        end
         local info = G.BarInfo()
         if info and type(info.dist) == "string" and info.dist ~= "" then
             -- Keep the leading "N yd" when BarInfo also adds a compass word.
@@ -359,15 +423,42 @@ function LS.collect(here)
         end
     end
 
-    -- Sort: guided first, then nearest. Cap after the sort.
+    -- Sort: guided first, then steps in this zone, then other zones, then other
+    -- continents; nearest first within each group. Cap after the sort.
+    local G0 = NAV.G
     local function yardsOf(e)
         return type(e.yards) == "number" and e.yards or 1e9
+    end
+    -- 0.2.7.12: steps in another zone, then another continent, go below the
+    -- steps in the player's zone. The guided or chosen quest keeps the top slot.
+    local function awayRank(e)
+        local d = e.dest
+        if not (here and d and d.map and here.map) then
+            return 0
+        end
+        if NAV.fillWorld then
+            NAV.fillWorld(here)
+            NAV.fillWorld(d)
+        end
+        if here.wi and d.wi and here.wi ~= d.wi then
+            return 2
+        end
+        if G0 and G0.sameZone then
+            return G0.sameZone(here, d) and 0 or 1
+        end
+        return here.map == d.map and 0 or 1
+    end
+    for _, e in ipairs(list) do
+        e.away = awayRank(e)
     end
     table.sort(list, function(a, b)
         local ag = guidedQid and a.qid == guidedQid
         local bg = guidedQid and b.qid == guidedQid
         if ag ~= bg then
             return ag
+        end
+        if a.away ~= b.away then
+            return a.away < b.away
         end
         return yardsOf(a) < yardsOf(b)
     end)
@@ -489,7 +580,7 @@ local function makeRow(parent, i)
     r.star:SetJustifyH("CENTER")
     pcall(r.star.SetTextColor, r.star, LS.STAR_COL[1], LS.STAR_COL[2], LS.STAR_COL[3])
     setFont(r.star, LS.ARIAL, 11) -- font before text: SetText errors on a fontless string
-    r.star:SetText((NAV.STAR) or "\226\152\133") -- U+2605 when NAV.STAR is not yet set
+    r.star:SetText(NAV.STAR or "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:14:14|t") -- star texture when NAV.STAR is not yet set
     r.star:Hide()
 
     r:SetScript("OnEnter", function(self)
@@ -660,7 +751,23 @@ function LS.paintEntry(r, entry, guided, showDiv)
         end
         r.line1:SetText(head)
         pcall(r.line1.SetTextColor, r.line1, cr, cg, cb)
-        r.line2:SetText(entry.place or "")
+        -- 0.2.7.12 (Robin): on a flight leg line 1 is the destination
+        -- ("Turn in Malin's Request \194\183 Arathi Highlands") and line 2 is the
+        -- leg at 11 px dim. Other rows keep yards then place on line 2.
+        local leg = flightLegText(entry)
+        r.flightLeg = leg and true or nil
+        if leg then
+            local head1 = head
+            if entry.place and entry.place ~= "" then
+                head1 = head1 .. " \194\183 " .. entry.place
+            end
+            r.line1:SetText(head1)
+            r.line2:SetText("")
+            setFont(r.yards, LS.ARIAL, 11)
+        else
+            r.line2:SetText(entry.place or "")
+            setFont(r.yards, LS.ARIAL, 12)
+        end
         pcall(r.line2.SetTextColor, r.line2, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
         r.chip:SetText(L.word)
         pcall(r.chip.SetTextColor, r.chip, cr, cg, cb)
@@ -714,7 +821,14 @@ function LS.aimAll()
     local facing = playerFacing()
     for _, r in ipairs(LS.rows or {}) do
         if r:IsShown() and r.entry then
-            r.yards:SetText(yardsText(r.entry, here))
+            -- 0.2.7.12: entering or leaving a flight leg changes which lines
+            -- carry the place and the leg, so repaint that row.
+            local leg = r._guided and flightLegText(r.entry) ~= nil or false
+            if leg ~= (r.flightLeg and true or false) and r._guided then
+                LS.paintEntry(r, r.entry, true, r.div and r.div:IsShown())
+            else
+                r.yards:SetText(yardsText(r.entry, here))
+            end
             if here and r.entry.dest then
                 local L = LS.LANE[r.entry.lane] or LS.LANE.quest
                 LS.aimTexture(r.arrow, here, r.entry.dest, facing, L.rgb)
@@ -857,9 +971,6 @@ function LS.ensure()
         return LS.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLodestar", UIParent)
-    if QM.scaleFrame then
-        QM.scaleFrame(f)
-    end
     f:SetWidth(LS.W)
     f:SetHeight(LS.TOP_H)
     f:SetFrameStrata("MEDIUM")

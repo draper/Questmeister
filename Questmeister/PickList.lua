@@ -316,6 +316,30 @@ local function eliteGoesLast(questLevel)
     return math.abs(q - lvl) > SMALL_QUEST_LEVEL_GAP
 end
 
+local function questPickDungeonKind(entry)
+    if type(entry) ~= "table" then
+        return nil
+    end
+    if entry.dungeon then
+        return "Dungeon"
+    end
+    if entry.raid then
+        return "Raid"
+    end
+    local qtype = string.lower(tostring(entry.type or entry.qtype or ""))
+    if qtype == "dungeon" then
+        return "Dungeon"
+    end
+    if qtype == "raid" then
+        return "Raid"
+    end
+    local inst = tonumber(entry.instance_map or entry.instanceMap or entry.instance or 0)
+    if inst and inst > 0 then
+        return "Dungeon"
+    end
+    return nil
+end
+
 local function pickIsElite(entry)
     if type(entry) ~= "table" then
         return false
@@ -406,30 +430,6 @@ local function questPickEntry(index)
         return nil
     end
     return e
-end
-
-local function questPickDungeonKind(entry)
-    if type(entry) ~= "table" then
-        return nil
-    end
-    if entry.dungeon then
-        return "Dungeon"
-    end
-    if entry.raid then
-        return "Raid"
-    end
-    local qtype = string.lower(tostring(entry.type or entry.qtype or ""))
-    if qtype == "dungeon" then
-        return "Dungeon"
-    end
-    if qtype == "raid" then
-        return "Raid"
-    end
-    local inst = tonumber(entry.instance_map or entry.instanceMap or entry.instance or 0)
-    if inst and inst > 0 then
-        return "Dungeon"
-    end
-    return nil
 end
 
 local function dungeonQuestsIncluded()
@@ -550,9 +550,6 @@ local function ensureQuestPickFrame()
         return questPickFrame
     end
     local f = CreateFrame("Frame", "QuestmeisterQuestPickFrame", UIParent)
-    if QM.scaleFrame then
-        QM.scaleFrame(f)
-    end
     f:SetWidth(520)
     f:SetHeight(210)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)

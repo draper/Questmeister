@@ -2,7 +2,7 @@
 ## Title: Questmeister
 ## Notes: Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one; Shortest Path Forever walks it. Reads Questie read-only. /questmeister
 ## Author: Questmeister
-## Version: 0.2.7.7
+## Version: 0.2.7.13
 ## SavedVariables: QUESTMEISTER_DB
 ## OptionalDeps: Questie, QuestieDB, ShortestPathForever, GrokbotConnect
 
@@ -22,13 +22,19 @@ Buttons.lua
 Picker.lua
 NavBar.lua
 RoadData.lua
-TerrainGate.lua
 Guide.lua
-Terrain.lua
 FlightData.lua
 Flight.lua
 Minimap.lua
 Popup.lua
 Lodestar.lua
-About.lua
 Slash.lua
+Libs\AddonInspector\Core.lua
+Libs\AddonInspector\Style.lua
+Libs\AddonInspector\Probe.lua
+Libs\AddonInspector\Errors.lua
+Libs\AddonInspector\Report.lua
+Libs\AddonInspector\Reticle.lua
+Libs\AddonInspector\Views.lua
+Libs\AddonInspector\Panel.lua
+InspectHost.lua

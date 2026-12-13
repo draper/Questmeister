@@ -185,7 +185,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg:match("^feed %d+$") then
         Questmeister.RouteZoneFeedPick(tonumber(msg:match("%d+")))
     elseif msg:match("^feed why") then
-        ZF.zoneFeedExplain(tonumber(strtrim((msg:gsub("^feed why", "", 1)))))
+        ZF.zoneFeedExplain(tonumber(strtrim(msg:gsub("^feed why", "", 1))))
     elseif msg == "feed status" then
         local st, why = QuestieFeedAdapter.Status()
         local c = ZF.zoneFeedCache
@@ -202,7 +202,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         local g, fid = ZF.zoneFeedGoal()
         print(P .. "Zone Feed hunting goal: " .. (g == "rep" and ("reputation with " .. tostring(ZF.zoneFeedFactionName(fid))) or "XP") .. ". Set with /questmeister goal xp or goal rep <faction name or ID>.")
     elseif msg:match("^goal rep") then
-        local want = strtrim((msg:gsub("^goal rep", "", 1)))
+        local want = strtrim(msg:gsub("^goal rep", "", 1))
         local fid, fname = ZF.zoneFeedFactionByName(want)
         if fid then
             store.settings.zoneFeedGoal = "rep"
@@ -222,7 +222,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
         end
         print(P .. "route picker " .. ((msg == "picker on") and "on: a quest click draws routes to choose from" or "off: a quest click joins the merged trip (0.6.10 behavior)"))
     elseif msg:match("^picker routes") then
-        local v = NAV.setNum("pickerRoutes", strtrim((msg:gsub("^picker routes", "", 1))), 1, 5)
+        local v = NAV.setNum("pickerRoutes", strtrim(msg:gsub("^picker routes", "", 1)), 1, 5)
         print(P .. "route picker draws up to " .. tostring(v or NAV.num("pickerRoutes", 1, 5)) .. " routes")
     elseif msg == "picker clear" then
         NAV.PK.Clear()
@@ -230,17 +230,17 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "navdebug" then
         NAV.PK.Debug()
     elseif msg == "nav" or msg:match("^nav ") then
-        NAV.G.Command(strtrim((msg:gsub("^nav", "", 1))))
+        NAV.G.Command(strtrim(msg:gsub("^nav", "", 1)))
     elseif msg == "navrec" or msg:match("^navrec ") then
-        NAV.G.RecordCommand(strtrim((msg:gsub("^navrec", "", 1))))
+        NAV.G.RecordCommand(strtrim(msg:gsub("^navrec", "", 1)))
     elseif msg == "npcs" or msg:match("^npcs ") then
-        NAV.G.NpcCommand(strtrim((msg:gsub("^npcs", "", 1))))
+        NAV.G.NpcCommand(strtrim(msg:gsub("^npcs", "", 1)))
     elseif msg == "navmark" or msg:match("^navmark ") then
-        local label = strtrim((msg:gsub("^navmark", "", 1)))
+        local label = strtrim(msg:gsub("^navmark", "", 1))
         local ok = NAV.G.record("mark", label ~= "" and label or nil)
         print(P .. (ok and ("marked this spot" .. (label ~= "" and (": " .. label) or "") .. " (" .. #NAV.G.rec().pts .. " road points)") or "could not mark: position unknown"))
     elseif msg:match("^quest") then
-        local rest = strtrim((msg:gsub("^quest", "", 1)))
+        local rest = strtrim(msg:gsub("^quest", "", 1))
         local n = tonumber(rest)
         if n then
             toggleQuestPickFrame(true)
@@ -319,31 +319,20 @@ SlashCmdList.QUESTMEISTER = function(msg)
             end
         end
         print(P .. "Lodestar panel " .. (on and "on (under the minimap)" or "off"))
-    elseif msg == "scale" or msg:match("^scale ") then
-        local arg = strtrim((msg:gsub("^scale", "", 1)))
-        if arg == "" then
-            print(P .. "panel scale is " .. tostring(QM.getScale()) .. " (saved on this computer). /questmeister scale <0.5 to 1.5, or 50 to 150 percent> | scale reset. Example: /questmeister scale 0.75")
-        elseif arg == "reset" or arg == "default" then
-            QM.resetScale()
-            print(P .. "panel scale back to 1.0")
+    elseif msg == "inspect" or msg:match("^inspect ") then
+        -- 0.2.7.13: Addon Inspector (read-only debugger, bundled in Libs\AddonInspector)
+        if AddonInspectorLib then
+            local rest = strtrim((msg:gsub("^inspect", "", 1)))
+            AddonInspectorLib:Command(rest ~= "" and rest or "toggle", "Questmeister")
         else
-            local n, clamped = QM.setScale(arg)
-            if n then
-                print(P .. "panel scale set to " .. tostring(n) .. (clamped and " (held to the 0.5 to 1.5 range)" or "") .. ", saved on this computer")
-            else
-                print(P .. "scale needs a number from 0.5 to 1.5 (or 50 to 150 percent), or reset. Example: /questmeister scale 0.75")
-            end
-        end
-    elseif msg == "about" then
-        if Questmeister.OpenAbout then
-            Questmeister.OpenAbout()
+            print(P .. "Addon Inspector is not loaded")
         end
     elseif msg == "version" or msg == "status" then
         local m = store.migratedFromGrokbotConnect
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
             .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | inspect [pick|report|errors on|off] | status | verbose | verbose off")
     end
 end
 
@@ -431,13 +420,13 @@ boot:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" and name == ADDON_NAME then
         db()
         registerOptionsPanel()
+        if AddonInspectorLib and AddonInspectorLib.HostReady then
+            pcall(AddonInspectorLib.HostReady, AddonInspectorLib, "Questmeister")   -- starts only the error buffer, and only if its flag is on
+        end
         -- Always start with the main list hidden. mainShown is stored on toggle
         -- but is not restored at login. Lodestar is the always-on control; the
         -- thin route bar stays hidden unless routeBar is on and Lodestar is off.
         local function bootUI()
-            if QM.applyScale then
-                QM.applyScale()
-            end
             if NAV.TL and NAV.TL.toggle then
                 NAV.TL.toggle(false)
             end

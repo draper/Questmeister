@@ -429,10 +429,16 @@ function NAV.TL.place(r, y, h)
     r.tlHeader, r.tlCurrent, r.questRow, r.tlTip = nil, nil, nil, nil
     pcall(r.SetBackdrop, r, nil)
     r.lvl:Show()
+    -- 0.2.7.10: a reused two-line quest row still has its second line (info,
+    -- and the star when shown) anchored to its title. Clear those first, or
+    -- anchoring the title to the info makes a circular anchor (SetPoint error).
+    r.info:ClearAllPoints()
+    if r.star then
+        r.star:ClearAllPoints()
+    end
     r.title:ClearAllPoints()
     r.title:SetPoint("LEFT", r.lvl, "RIGHT", 5, 0)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
-    r.info:ClearAllPoints()
     r.info:SetPoint("RIGHT", r, "RIGHT", -2, 0)
     r.info:SetTextColor(0.62, 0.62, 0.62)
     r.title:SetTextColor(1, 1, 1)
@@ -457,7 +463,97 @@ function NAV.TL.place(r, y, h)
     if r.inset then
         r.inset:Hide()
     end
+    if r.qmTwoLine then
+        NAV.TL.oneLineStyle(r)
+    end
     r:Show()
+end
+
+-- 0.2.7.5 readable quest rows (Robin, Dec 13 2026). A quest row is 36 tall:
+-- the quest name on the first line at 14 px, near-white #F2F6FA, with a soft
+-- shadow, using the full row width; the XP, rate or progress on a dim second
+-- line at 11 px, #9FB3C8. Only the second line is ever cut short, never the
+-- name. The panel and the columns keep their size, so fewer rows show and the
+-- lists scroll. Headers and notes keep the old one-line style.
+NAV.TL.QUEST_ROW_H = 36
+NAV.TL.QUEST_ROW_PITCH = 38
+NAV.TL.NAME_COL = { 242 / 255, 246 / 255, 250 / 255 }
+NAV.TL.SUB_COL = { 159 / 255, 179 / 255, 200 / 255 }
+
+function NAV.TL.softShadow(fs, on)
+    if not (fs and fs.SetShadowColor) then
+        return
+    end
+    if on then
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 0.9)
+        pcall(fs.SetShadowOffset, fs, 1, -1)
+    else
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 0)
+    end
+end
+
+function NAV.TL.oneLineStyle(r)
+    r.qmTwoLine = nil
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 11, "")
+    NAV.TL.softShadow(r.title, false)
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 10, "")
+    r.info:SetJustifyH("RIGHT")
+    if r.info.SetWordWrap then
+        r.info:SetWordWrap(false)
+    end
+end
+
+function NAV.TL.twoLineRow(r)
+    local ck = r.gbcCheck
+    r.qmTwoLine = true
+    r:SetHeight(NAV.TL.QUEST_ROW_H)
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 14, "")
+    NAV.TL.softShadow(r.title, true)
+    r.title:SetTextColor(NAV.TL.NAME_COL[1], NAV.TL.NAME_COL[2], NAV.TL.NAME_COL[3])
+    if r.title.SetMaxLines then
+        r.title:SetMaxLines(1)
+    end
+    r.title:ClearAllPoints()
+    if ck and ck:IsShown() and r.lvl:IsShown() then
+        r.title:SetPoint("TOPLEFT", r.lvl, "TOPRIGHT", 4, 1)
+    elseif ck and ck:IsShown() then
+        r.title:SetPoint("TOPLEFT", ck, "TOPRIGHT", 4, -3)
+    elseif r.lvl:IsShown() then
+        r.title:SetPoint("TOPLEFT", r.lvl, "TOPRIGHT", 4, 1)
+    else
+        r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 6, -3)
+    end
+    r.title:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+    -- level badge and turn-in box sit on the name line
+    r.lvl:ClearAllPoints()
+    if ck and ck:IsShown() then
+        r.lvl:SetPoint("LEFT", ck, "RIGHT", 2, 6)
+    else
+        r.lvl:SetPoint("TOPLEFT", r, "TOPLEFT", r.qmBanded and 8 or 2, -3)
+    end
+    if ck and ck:IsShown() then
+        ck:ClearAllPoints()
+        ck:SetPoint("TOPLEFT", r, "TOPLEFT", 0, -1)
+    end
+    -- second line: star (if any) then the numbers, left aligned under the name
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 11, "")
+    r.info:SetTextColor(NAV.TL.SUB_COL[1], NAV.TL.SUB_COL[2], NAV.TL.SUB_COL[3])
+    r.info:SetJustifyH("LEFT")
+    local txt = tostring(r.info:GetText() or "")
+    txt = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    r.info:SetText(txt)
+    local starred = r.star and r.star.shownStar
+    if starred then
+        r.star:ClearAllPoints()
+        r.star:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -1)
+    end
+    r.info:ClearAllPoints()
+    if starred then
+        r.info:SetPoint("LEFT", r.star, "RIGHT", 1, -1)
+    else
+        r.info:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
+    end
+    r.info:SetPoint("RIGHT", r, "RIGHT", -4, 0)
 end
 
 -- Size the right-hand info to its text and park the gold star in its own slot
@@ -836,9 +932,6 @@ function NAV.TL.ensure()
         return T.frame
     end
     local f = CreateFrame("Frame", "QuestmeisterLanesFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    if QM.scaleFrame then
-        QM.scaleFrame(f)
-    end
     f:SetWidth(T.W)
     f:SetHeight(T.H)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 30)
@@ -877,37 +970,6 @@ function NAV.TL.ensure()
     title:SetTextColor(0.84, 0.90, 0.96)
     title:SetText("Questmeister")
     f.title = title
-    -- 0.2.6.5: the title opens the About frame. A transparent button sits over the title
-    -- text. Hover brightens the title and shows a tooltip. It takes the same session drag
-    -- as the header band, so the panel still moves when grabbed by its title; a click that
-    -- is not a drag opens About. Rescan sits beside it and is not covered.
-    local titleBtn = CreateFrame("Button", "QuestmeisterTitleButton", f)
-    titleBtn:SetPoint("TOPLEFT", title, "TOPLEFT", -2, 2)
-    titleBtn:SetPoint("BOTTOMRIGHT", title, "BOTTOMRIGHT", 2, -2)
-    titleBtn:RegisterForClicks("LeftButtonUp")
-    titleBtn:SetScript("OnClick", function()
-        if QM.About and QM.About.toggle then
-            QM.About.toggle()
-        end
-    end)
-    titleBtn:SetScript("OnEnter", function()
-        title:SetTextColor(T.CYAN[1], T.CYAN[2], T.CYAN[3])
-        if GameTooltip then
-            GameTooltip:SetOwner(titleBtn, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("About Questmeister", 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end
-    end)
-    titleBtn:SetScript("OnLeave", function()
-        title:SetTextColor(0.84, 0.90, 0.96)
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-    if QM.allowSessionDrag then
-        QM.allowSessionDrag(titleBtn, f)
-    end
-    f.titleButton = titleBtn
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
@@ -1036,7 +1098,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.titleButton, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
@@ -1304,7 +1366,7 @@ NAV.TL.AREA_COLORS = {
     { 0.659, 0.624, 0.569 }, -- taupe #A89F91
 }
 NAV.TL.areaBars = {}
-NAV.TL.BAND_PITCH = 21 -- a Pick Up row's slot: 20 px row plus 1 px (pickRow)
+NAV.TL.BAND_PITCH = 37 -- 0.2.7.5: a Pick Up row's slot: 20 px row plus 1 px (pickRow)
 NAV.TL.BAND_GAP = 2
 
 -- Giver spot of a Pick Up record as { map, x, y } (0-1 fractions), or nil.
@@ -1512,18 +1574,20 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
     local function pickRow(rec, starred, banded)
         n = n + 1
         local r = T.row("pick", n)
-        T.place(r, y - 1, 20)
+        T.place(r, y - 1, T.QUEST_ROW_H)
         r.questRow = rec
         -- 0.2.1: banded rows leave room for the area bar left of the level badge.
+        r.qmBanded = banded and true or nil
         r.lvl:ClearAllPoints()
         r.lvl:SetPoint("LEFT", r, "LEFT", banded and 8 or 2, 0)
         T.setLevel(r.lvl, rec.level)
         r.title:SetText(NAV.Mark(rec.questID) .. tostring(rec.title) .. (rec.isElite and " |cffff8000+|r" or ""))
         r.info:SetText(T.pickInfo(rec))
         T.fitRow(r, starred)
+        T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
         r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: menu (Suppress)."
-        y = y - 21
+        y = y - T.QUEST_ROW_PITCH
     end
     if T.tab == "class" then
         local list, msg = T.classPicks(allRows, showElites)
@@ -2026,101 +2090,1088 @@ function NAV.TL.questTextBody(row)
     return msg, "none"
 end
 
+-- ------------------------------------------------------------------
+-- 0.2.7.7 (Robin, Dec 13 2026): the shift-click quest text reader, redesigned.
+-- 520 wide, height fits the content up to 70% of the screen, then scrolls. It
+-- opens beside the Questmeister panel (right, else left) and never covers the
+-- lanes. Solid navy body #080E1A, #87CCFF rim, 18 px padding. Header: level
+-- badge, quest name 18 px bold #F2F6FA, meta line 12 px #9FB3C8, text source at
+-- the far right. Sections: Objectives, Turn in, Rewards (only when there are
+-- some), Story. Headings 11 px caps #87CCFF over a hairline. Footer 11 px dim.
+-- Data: the live quest log first, then Questie, then ForeverDB, as in 0.2.7.6.
+-- Reading the log's reward lists selects the quest for a moment and puts the
+-- old selection back straight away. No Blizzard frame is opened or toggled.
+NAV.TL.RD = {
+    W = 520, PAD = 12, MAX_H = 0.70, GAP = 10, MARGIN = 6,
+    -- 0.2.7.11 (Robin): always centred over the lanes. Width = lanes width x 0.62,
+    -- kept between 400 and 480. Height fits the content, capped at the lanes
+    -- height minus 24. Padding 12, 6 px between blocks.
+    LANE_FRAC = 0.62, MIN_LANE_W = 400, MAX_LANE_W = 480, LANE_INSET_Y = 12,
+    BLOCK_GAP = 6, SEC_ABOVE = 8, SEC_BELOW = 4,
+    HEAD_H = 62, FOOT_H = 24, SEC_GAP = 18,
+    NAVY = { 0.031, 0.055, 0.102, 1 },
+    RIM = { 135 / 255, 204 / 255, 255 / 255 },
+    NAME = { 242 / 255, 246 / 255, 250 / 255 },
+    META = { 159 / 255, 179 / 255, 200 / 255 },
+    STORY = { 214 / 255, 222 / 255, 232 / 255 },
+    DIM = { 102 / 255, 112 / 255, 123 / 255 },
+    DONE = { 0.55, 0.60, 0.66 },
+    GREEN = { 0.12, 1.0, 0.0 },
+    FONT = "Fonts\\FRIZQT__.TTF",
+    MIN_W = 420,        -- 0.2.7.8: narrowest side placement before centring over the lanes
+    LANE_DIM = 0.6,     -- 0.2.7.8: dark overlay alpha that leaves the lanes at 40%
+    curW = 520,
+}
+NAV.TL.RD.INNER = NAV.TL.RD.W - 2 * NAV.TL.RD.PAD
+NAV.TL.RD.curInner = NAV.TL.RD.INNER
+
+function NAV.TL.rdFont(fs, size, flags)
+    if not pcall(fs.SetFont, fs, NAV.TL.RD.FONT, size, flags or "") then
+        pcall(fs.SetFontObject, fs, GameFontHighlightSmall)
+    end
+    fs:SetJustifyH("LEFT")
+    return fs
+end
+
+-- Text cleanup: $B is a line break, $N/$n, $C/$c and $R/$r become the player's
+-- name, class and race, <...> tokens go, runs of spaces collapse.
+function NAV.TL.rdClean(s, keepBreaks)
+    if type(s) ~= "string" then
+        return nil
+    end
+    local pname = (UnitName and UnitName("player")) or ""
+    local _, pclass = "", ""
+    if UnitClass then
+        pname = pname or ""
+        local a = UnitClass("player")
+        pclass = type(a) == "string" and a or ""
+    end
+    local prace = ""
+    if UnitRace then
+        local a = UnitRace("player")
+        prace = type(a) == "string" and a or ""
+    end
+    s = s:gsub("\r\n", "\n"):gsub("\r", "\n")
+    s = s:gsub("%$[Bb]", "\n")
+    s = s:gsub("%$[Nn]", function() return pname end)
+    s = s:gsub("%$[Cc]", function() return pclass end)
+    s = s:gsub("%$[Rr]", function() return prace end)
+    s = s:gsub("<[^<>\n]*>", "")
+    local lines = {}
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:gsub("[ \t]+", " ")
+        line = strtrim(line)
+        lines[#lines + 1] = line
+    end
+    while #lines > 0 and lines[#lines] == "" do
+        table.remove(lines)
+    end
+    while #lines > 0 and lines[1] == "" do
+        table.remove(lines, 1)
+    end
+    local out = table.concat(lines, "\n")
+    if not keepBreaks then
+        out = out:gsub("%s*\n%s*", " ")
+    end
+    if out == "" then
+        return nil
+    end
+    return out
+end
+
+-- Story paragraphs: split on line breaks, blank runs collapse.
+function NAV.TL.rdParagraphs(s)
+    local out = {}
+    if type(s) ~= "string" then
+        return out
+    end
+    for para in (s .. "\n"):gmatch("([^\n]*)\n") do
+        para = strtrim(para)
+        if para ~= "" then
+            out[#out + 1] = para
+        end
+    end
+    return out
+end
+
+local function rdForeverRec(qid)
+    local fb = rawget(_G, "ForeverDB")
+    if type(fb) ~= "table" then
+        return nil
+    end
+    local q = fb.quests or fb.Quests or fb.QuestDB
+    if type(q) == "table" and type(q[qid]) == "table" then
+        return q[qid]
+    end
+    return nil
+end
+
+-- Select the quest in the log, read, and put the old selection back at once.
+function NAV.TL.rdWithLogSelection(slot, qid, fn)
+    local prev = (type(GetQuestLogSelection) == "function") and pcallVal(GetQuestLogSelection) or nil
+    local prevQ = (C_QuestLog and type(C_QuestLog.GetSelectedQuest) == "function") and pcallVal(C_QuestLog.GetSelectedQuest) or nil
+    if type(SelectQuestLogEntry) == "function" then
+        pcall(SelectQuestLogEntry, slot)
+    elseif C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" and qid then
+        pcall(C_QuestLog.SetSelectedQuest, qid)
+    end
+    local ok, res = pcall(fn)
+    if type(SelectQuestLogEntry) == "function" and type(prev) == "number" then
+        pcall(SelectQuestLogEntry, prev)
+    end
+    if prevQ and C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+        pcall(C_QuestLog.SetSelectedQuest, prevQ)
+    end
+    if ok then
+        return res
+    end
+    return nil
+end
+
+function NAV.TL.rdLogRewards(slot, qid)
+    return NAV.TL.rdWithLogSelection(slot, qid, function()
+        local r = { items = {} }
+        if type(GetQuestLogRewardMoney) == "function" then
+            r.money = asNumber(pcallVal(GetQuestLogRewardMoney))
+        end
+        if type(GetQuestLogRewardXP) == "function" then
+            r.xp = asNumber(pcallVal(GetQuestLogRewardXP))
+        end
+        local function take(n, getter, choice)
+            if type(getter) ~= "function" then
+                return
+            end
+            for i = 1, n do
+                local name, texture, count, quality = pcallVal(getter, i)
+                name = public(name)
+                if type(name) == "string" and name ~= "" then
+                    r.items[#r.items + 1] = { name = name, icon = texture, count = asNumber(count), quality = asNumber(quality), choice = choice }
+                end
+            end
+        end
+        if type(GetNumQuestLogRewards) == "function" then
+            take(asNumber(pcallVal(GetNumQuestLogRewards)) or 0, GetQuestLogRewardInfo, false)
+        end
+        if type(GetNumQuestLogChoices) == "function" then
+            take(asNumber(pcallVal(GetNumQuestLogChoices)) or 0, GetQuestLogChoiceInfo, true)
+        end
+        return r
+    end)
+end
+
+function NAV.TL.rdActorName(by)
+    local PK = NAV.PK
+    if not (PK and PK.actorPoints) then
+        return nil
+    end
+    local ok, _, name = pcall(PK.actorPoints, by)
+    if ok and type(name) == "string" and strtrim(name) ~= "" then
+        return strtrim(name)
+    end
+    return nil
+end
+
+-- Everything the reader shows, gathered from the log, Questie and ForeverDB.
+function NAV.TL.readerData(row)
+    local T = NAV.TL
+    local qid = type(row) == "table" and asNumber(row.questID) or nil
+    local A = QuestieFeedAdapter
+    local d = { qid = qid, objectives = {}, rewards = {} }
+    d.title = tostring(row.title or "")
+    if d.title == "" and qid then
+        d.title = T.flattenText(A.Field(qid, "name")) or ""
+    end
+    if d.title == "" then
+        d.title = qid and ("Quest " .. qid) or "Quest"
+    end
+    d.level = asNumber(row.level) or (qid and asNumber(A.Field(qid, "questLevel"))) or nil
+    d.elite = row.isElite and true or false
+    local zone = T.zoneOf(row)
+    if type(zone) == "string" and zone ~= "" and zone ~= QUESTLOG_UNKNOWN_ZONE then
+        d.zone = zone
+    end
+    local slot = asNumber(row.logSlot)
+    if not slot and qid then
+        slot = T.logSlotOf(qid)
+    end
+    -- text: log, then Questie, then ForeverDB
+    local desc, objPara
+    if slot then
+        desc, objPara = T.fromLogText(slot, row)
+        if desc or objPara then
+            d.src, d.srcKey = "Quest log", "log"
+        end
+    end
+    if not (desc or objPara) and qid then
+        local ad, ao, asrc = T.altQuestText(qid)
+        desc, objPara = ad, ao
+        if ad or ao then
+            d.src = asrc or "Questie"
+            d.srcKey = d.src
+        end
+    end
+    d.story = T.rdClean(desc, true)
+    d.objPara = T.rdClean(objPara, false)
+    -- objectives checklist from the live log
+    local objs = type(row.objectives) == "table" and row.objectives or nil
+    if (type(objs) ~= "table" or #objs == 0) and slot then
+        objs = T.liveObjectives(qid)
+    end
+    if type(objs) == "table" then
+        for _, o in ipairs(objs) do
+            local text = T.rdClean(tostring(o.text or ""), false)
+            if text then
+                d.objectives[#d.objectives + 1] = { text = text, finished = o.finished and true or false, have = asNumber(o.have), need = asNumber(o.need) }
+            end
+        end
+    end
+    if not d.src then
+        if #d.objectives > 0 then
+            d.src, d.srcKey = "Quest log", "log"
+        else
+            d.src, d.srcKey = "no source", "none"
+        end
+    end
+    local fb = qid and rdForeverRec(qid) or nil
+    -- giver and turn-in NPC
+    if qid then
+        d.giver = T.rdActorName(pcallVal(A.Field, qid, "startedBy"))
+        local fin = A.Finisher and A.Finisher(qid) or nil
+        if type(fin) == "table" then
+            d.turnName = type(fin.name) == "string" and fin.name or nil
+            if fin.area and ZF.zoneFeedAreaName then
+                local a = ZF.zoneFeedAreaName(fin.area)
+                if type(a) == "string" and strtrim(a) ~= "" then
+                    d.turnArea = strtrim(a)
+                end
+            end
+        end
+    end
+    if fb then
+        d.giver = d.giver or (type(fb.giver) == "string" and fb.giver ~= "" and fb.giver) or nil
+        d.turnName = d.turnName or (type(fb.turnIn or fb.ender) == "string" and (fb.turnIn or fb.ender)) or nil
+    end
+    -- XP
+    if qid and A.RewardXP then
+        local ok, xp = pcall(A.RewardXP, qid)
+        d.xp = ok and asNumber(xp) or nil
+    end
+    -- rewards: the log's lists when the quest is in the log, else ForeverDB fields
+    if slot then
+        local r = T.rdLogRewards(slot, qid)
+        if type(r) == "table" then
+            d.money = (r.money and r.money > 0) and r.money or nil
+            if r.xp and r.xp > 0 then
+                d.xp = r.xp
+            end
+            d.rewards = r.items or {}
+        end
+    end
+    d.inLog = slot ~= nil
+    if slot then
+        local info = select(2, T.logSlotOf(qid))
+        if type(info) == "table" and public(info.isComplete) then
+            d.complete = true
+        end
+        if not d.complete and qid and C_QuestLog and type(C_QuestLog.IsComplete) == "function" then
+            d.complete = public(pcallVal(C_QuestLog.IsComplete, qid)) and true or false
+        end
+        if not d.complete and row.isComplete then
+            d.complete = true
+        end
+    end
+    if fb and #d.rewards == 0 then
+        d.money = d.money or asNumber(fb.money or fb.rewardMoney)
+        local list = fb.rewards or fb.rewardItems
+        if type(list) == "table" then
+            for _, it in ipairs(list) do
+                if type(it) == "table" and type(it.name) == "string" then
+                    d.rewards[#d.rewards + 1] = { name = it.name, icon = it.icon, count = asNumber(it.count), quality = asNumber(it.quality) }
+                end
+            end
+        end
+    end
+    return d
+end
+
+function NAV.TL.rdMoney(copper)
+    if GetCoinTextureString then
+        local ok, s = pcall(GetCoinTextureString, copper)
+        if ok and type(s) == "string" then
+            return s
+        end
+    end
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    local out = {}
+    if g > 0 then out[#out + 1] = g .. "g" end
+    if s > 0 then out[#out + 1] = s .. "s" end
+    if c > 0 or #out == 0 then out[#out + 1] = c .. "c" end
+    return table.concat(out, " ")
+end
+
+function NAV.TL.rdQualityColor(q)
+    local t = ITEM_QUALITY_COLORS and q and ITEM_QUALITY_COLORS[q]
+    if type(t) == "table" and t.r then
+        return t.r, t.g, t.b
+    end
+    return 1, 1, 1
+end
+
+-- ------------------------------------------------------------------ frame
+function NAV.TL.rdHeading(c, key)
+    local T = NAV.TL
+    local R = T.RD
+    local h = { }
+    local spaced = key:gsub("%a", "%1 "):gsub(" $", "")
+    h.text = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 11, "OUTLINE")
+    h.text:SetText(spaced)
+    h.text:SetTextColor(R.RIM[1], R.RIM[2], R.RIM[3])
+    h.rule = c:CreateTexture(nil, "ARTWORK")
+    h.rule:SetHeight(1)
+    h.rule:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.35)
+    return h
+end
+
 function NAV.TL.ensureReader()
     local T = NAV.TL
+    local R = T.RD
     if T.reader then
         return T.reader
     end
     local f = CreateFrame("Frame", "QuestmeisterQuestTextFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    if QM.scaleFrame then
-        QM.scaleFrame(f)
-    end
-    f:SetWidth(460)
+    f:SetWidth(R.W)
     f:SetHeight(400)
-    f:SetPoint("CENTER", UIParent, "CENTER", 200, 20)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetToplevel(true)
     f:SetClampedToScreen(true)
-    f:SetMovable(true)
+    -- 0.2.7.11: the reader stays centred over the lanes, so it is not draggable
+    f:SetMovable(false)
     f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self)
-        self:StartMoving()
-    end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-    end)
     if QM.ApplyNeonChrome then
         QM.ApplyNeonChrome(f, { fill = "solid", state = "idle" })
     else
-        T.bd(f, 0.035, 0.035, 0.04, 0.97, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1, 2)
+        T.bd(f, R.NAVY[1], R.NAVY[2], R.NAVY[3], 1, R.RIM[1], R.RIM[2], R.RIM[3], 1, 2)
     end
+    -- solid navy body, fully opaque, under the rim
+    f.navy = f:CreateTexture(nil, "BACKGROUND", nil, 2)
+    f.navy:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
+    f.navy:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3)
+    f.navy:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
     if type(UISpecialFrames) == "table" then
         tinsert(UISpecialFrames, "QuestmeisterQuestTextFrame")
     end
-    local head = T.fs(f, "GameFontNormalLarge", 16, 0.84, 0.90, 0.96)
-    head:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -12)
-    head:SetPoint("RIGHT", f, "RIGHT", -40, 0)
-    f.head = head
-    local sub = T.fs(f, "GameFontHighlightSmall", 10, 0.62, 0.62, 0.62)
-    sub:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
-    sub:SetPoint("RIGHT", f, "RIGHT", -40, 0)
-    f.sub = sub
+    -- header
+    f.lvl = T.levelBox(f)
+    f.lvl:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.PAD - 2)
+    f.head = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 15, "OUTLINE")
+    f.head:SetPoint("LEFT", f.lvl, "RIGHT", 8, 0)
+    f.head:SetPoint("RIGHT", f, "RIGHT", -36, 0)
+    if f.head.SetMaxLines then
+        f.head:SetMaxLines(1)
+    end
+    f.head:SetTextColor(R.NAME[1], R.NAME[2], R.NAME[3])
+    f.meta = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 11, "")
+    -- 0.2.7.11 (Robin): at-a-glance line under the meta line, at most two lines
+    f.glance = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 12, "")
+    f.glance:SetPoint("TOPLEFT", f.meta, "BOTTOMLEFT", 0, -4)
+    f.glance:SetPoint("RIGHT", f, "RIGHT", -R.PAD, 0)
+    if f.glance.SetWordWrap then
+        f.glance:SetWordWrap(true)
+    end
+    if f.glance.SetMaxLines then
+        f.glance:SetMaxLines(2)
+    end
+    pcall(f.glance.SetSpacing, f.glance, 2)
+    f.glance:SetTextColor(R.NAME[1], R.NAME[2], R.NAME[3])
+    -- 0.2.7.11 (Robin): progress pill on the right of the header, only in the log
+    local pill = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    pill:SetSize(44, 18)
+    pill:SetPoint("TOPRIGHT", f, "TOPRIGHT", -36, -R.PAD)
+    T.bd(pill, 0.06, 0.09, 0.14, 1, R.META[1], R.META[2], R.META[3], 0.8)
+    pill.text = T.rdFont(pill:CreateFontString(nil, "OVERLAY"), 11, "OUTLINE")
+    pill.text:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    pill.text:SetJustifyH("CENTER")
+    pill:Hide()
+    f.pill = pill
+    f.meta:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.PAD - 26)
+    f.meta:SetPoint("RIGHT", f, "RIGHT", -110, 0)
+    if f.meta.SetMaxLines then
+        f.meta:SetMaxLines(1)
+    end
+    f.meta:SetTextColor(R.META[1], R.META[2], R.META[3])
+    f.src = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 10, "")
+    f.src:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -R.PAD - 20)
+    f.src:SetJustifyH("RIGHT")
+    f.src:SetTextColor(R.DIM[1], R.DIM[2], R.DIM[3])
+    f.sub = f.src -- 0.2.7.6 name kept for anything that reads it
+    f.headRule = f:CreateTexture(nil, "ARTWORK")
+    f.headRule:SetHeight(1)
+    f.headRule:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.HEAD_H + 4)
+    f.headRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -R.HEAD_H + 4)
+    f.headRule:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.25)
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
     close:SetScript("OnClick", function()
         f:Hide()
     end)
+    -- scroll area
     local sf = CreateFrame("ScrollFrame", "QuestmeisterQuestTextScroll", f)
     sf:EnableMouse(true)
     sf:EnableMouseWheel(true)
-    sf:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -48)
-    sf:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -28, 16)
+    sf:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.HEAD_H)
+    sf:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -R.PAD, R.FOOT_H)
     local c = CreateFrame("Frame", nil, sf)
-    c:SetWidth(416)
+    c:SetWidth(R.INNER)
     c:SetHeight(10)
     sf:SetScrollChild(c)
-    local body = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    pcall(body.SetFont, body, "Fonts\\FRIZQT__.TTF", 12, "")
-    body:SetJustifyH("LEFT")
-    body:SetJustifyV("TOP")
-    body:SetWidth(416)
-    body:SetPoint("TOPLEFT", c, "TOPLEFT", 0, 0)
-    body:SetTextColor(0.9, 0.9, 0.9)
-    if body.SetWordWrap then
-        body:SetWordWrap(true)
+    f.scroll, f.bodyChild = sf, c
+    -- 4 px #87CCFF scroll bar at 50% alpha
+    local track = CreateFrame("Frame", nil, f)
+    track:SetWidth(4)
+    track:SetPoint("TOPRIGHT", sf, "TOPRIGHT", R.PAD - 8, 0)
+    track:SetPoint("BOTTOMRIGHT", sf, "BOTTOMRIGHT", R.PAD - 8, 0)
+    track.thumb = track:CreateTexture(nil, "ARTWORK")
+    track.thumb:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.5)
+    track.thumb:SetWidth(4)
+    track:Hide()
+    f.bar = track
+    -- soft 12 px fades at the top and bottom edges, only while more can scroll
+    local function fade(top)
+        local tx = f:CreateTexture(nil, "OVERLAY", nil, 1)
+        tx:SetHeight(12)
+        tx:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", sf, top and "TOPLEFT" or "BOTTOMLEFT", 0, 0)
+        tx:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", sf, top and "TOPRIGHT" or "BOTTOMRIGHT", 0, 0)
+        tx:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
+        local n = R.NAVY
+        if tx.SetGradientAlpha then
+            pcall(tx.SetGradientAlpha, tx, "VERTICAL", n[1], n[2], n[3], top and 0 or 1, n[1], n[2], n[3], top and 1 or 0)
+        elseif tx.SetGradient and CreateColor then
+            pcall(tx.SetGradient, tx, "VERTICAL", CreateColor(n[1], n[2], n[3], top and 0 or 1), CreateColor(n[1], n[2], n[3], top and 1 or 0))
+        end
+        tx:Hide()
+        return tx
     end
-    f.scroll, f.bodyChild, f.body = sf, c, body
+    f.fadeTop, f.fadeBottom = fade(true), fade(false)
     local function wheel(_, delta)
         local cur = sf:GetVerticalScroll() or 0
-        local maxs = 0
-        if sf.GetVerticalScrollRange then
-            maxs = sf:GetVerticalScrollRange() or 0
-        else
-            maxs = math.max(0, (c:GetHeight() or 0) - (sf:GetHeight() or 0))
-        end
+        local maxs = T.rdScrollRange()
         sf:SetVerticalScroll(math.min(maxs, math.max(0, cur - (delta or 0) * 36)))
+        T.rdSyncScroll()
     end
     sf:SetScript("OnMouseWheel", wheel)
     f:EnableMouseWheel(true)
     f:SetScript("OnMouseWheel", wheel)
+    -- footer
+    f.foot = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 10, "")
+    f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", R.PAD, 8)
+    f.foot:SetTextColor(R.DIM[1], R.DIM[2], R.DIM[3])
+    f.foot:SetText("Esc to close  " .. T.DOT .. "  Shift-click another quest to switch")
+    -- content pools
+    f.heads, f.objs, f.paras, f.items = {}, {}, {}, {}
+    f.turn = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    pcall(f.turn.SetSpacing, f.turn, 2)
+    f.turn:SetWidth(R.INNER)
+    if f.turn.SetWordWrap then
+        f.turn:SetWordWrap(true)
+    end
+    f.rew = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    f.none = {}
+    f:SetScript("OnHide", function()
+        T.rdDimLanes(false)
+    end)
     f:Hide()
     T.reader = f
     return f
 end
 
-function NAV.TL.layoutReader()
+-- 0.2.7.8: set the reader width and re-flow the text to it.
+function NAV.TL.rdSetWidth(w)
     local T = NAV.TL
+    local R = T.RD
+    local f = T.reader
+    w = math.floor(w + 0.5)
+    R.curW = w
+    R.curInner = w - 2 * R.PAD
+    f:SetWidth(w)
+    f.bodyChild:SetWidth(R.curInner)
+    f.turn:SetWidth(R.curInner)
+    for _, p in pairs(f.paras) do
+        p:SetWidth(R.curInner)
+    end
+    for _, n in pairs(f.none) do
+        pcall(n.SetWidth, n, R.curInner)
+    end
+end
+
+-- 0.2.7.8: dark overlay over our own lane area, leaving the lanes at 40%.
+-- Only Questmeister's own frames are touched.
+function NAV.TL.rdDimLanes(on)
+    local T = NAV.TL
+    local R = T.RD
+    local panel = T.frame
+    if not panel then
+        return
+    end
+    local ov = T.rdOverlay
+    if on and not ov then
+        ov = CreateFrame("Frame", nil, panel)
+        -- 0.2.7.9 (Robin): a click on the dimmed overlay closes the reader and
+        -- does not reach the lanes below it.
+        ov:EnableMouse(true)
+        ov:SetScript("OnMouseDown", function()
+            if T.reader then
+                T.reader:Hide()
+            end
+        end)
+        local l1 = T.lanes and T.lanes.pick
+        local l3 = T.lanes and T.lanes.turn
+        if l1 and l3 then
+            ov:SetPoint("TOPLEFT", l1, "TOPLEFT", 0, 0)
+            ov:SetPoint("BOTTOMRIGHT", l3, "BOTTOMRIGHT", 0, 0)
+        else
+            ov:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, T.TOP)
+            ov:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, T.FOOT)
+        end
+        ov.tex = ov:CreateTexture(nil, "OVERLAY", nil, 7)
+        ov.tex:SetAllPoints(ov)
+        ov.tex:SetColorTexture(0, 0, 0, R.LANE_DIM)
+        ov:SetFrameLevel((panel:GetFrameLevel() or 1) + 20)
+        ov:Hide()
+        T.rdOverlay = ov
+    end
+    if ov then
+        ov:SetShown(on and true or false)
+    end
+end
+
+function NAV.TL.rdScrollRange()
+    local f = NAV.TL.reader
+    if not f then
+        return 0
+    end
+    local sf, c = f.scroll, f.bodyChild
+    if sf.GetVerticalScrollRange then
+        local m = sf:GetVerticalScrollRange()
+        if type(m) == "number" and m > 0 then
+            return m
+        end
+    end
+    return math.max(0, (c:GetHeight() or 0) - (sf:GetHeight() or 0))
+end
+
+function NAV.TL.rdSyncScroll()
+    local f = NAV.TL.reader
+    if not f then
+        return
+    end
+    local sf = f.scroll
+    local maxs = NAV.TL.rdScrollRange()
+    local cur = sf:GetVerticalScroll() or 0
+    local view = sf:GetHeight() or 0
+    if maxs <= 1 then
+        f.bar:Hide()
+        f.fadeTop:Hide()
+        f.fadeBottom:Hide()
+        return
+    end
+    f.bar:Show()
+    local trackH = f.bar:GetHeight() or view
+    local thumbH = math.max(16, math.min(trackH, view / (view + maxs) * trackH))
+    f.bar.thumb:SetHeight(thumbH)
+    f.bar.thumb:ClearAllPoints()
+    f.bar.thumb:SetPoint("TOP", f.bar, "TOP", 0, -(cur / maxs) * (trackH - thumbH))
+    f.fadeTop:SetShown(cur > 1)
+    f.fadeBottom:SetShown(cur < maxs - 1)
+end
+
+-- pooled rows
+function NAV.TL.rdObjRow(i)
+    local f = NAV.TL.reader
+    local R = NAV.TL.RD
+    local o = f.objs[i]
+    if o then
+        return o
+    end
+    local c = f.bodyChild
+    o = {}
+    o.box = c:CreateTexture(nil, "ARTWORK")
+    o.box:SetSize(12, 12)
+    o.box:SetColorTexture(R.META[1], R.META[2], R.META[3], 0.9)
+    o.boxIn = c:CreateTexture(nil, "ARTWORK", nil, 1)
+    o.boxIn:SetSize(8, 8)
+    o.boxIn:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
+    o.check = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 14, "OUTLINE")
+    -- 0.2.7.11: the check mark glyph is not in the WoW font; use the check texture
+    o.check:SetText("|TInterface\\Buttons\\UI-CheckBox-Check:16:16|t")
+    o.check:SetTextColor(R.GREEN[1], R.GREEN[2], R.GREEN[3])
+    o.prog = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 14, "OUTLINE")
+    o.prog:SetJustifyH("RIGHT")
+    o.prog:SetTextColor(1, 1, 1)
+    o.text = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    pcall(o.text.SetSpacing, o.text, 2)
+    if o.text.SetWordWrap then
+        o.text:SetWordWrap(true)
+    end
+    f.objs[i] = o
+    return o
+end
+
+function NAV.TL.rdPara(i)
+    local f = NAV.TL.reader
+    local p = f.paras[i]
+    if p then
+        return p
+    end
+    p = NAV.TL.rdFont(f.bodyChild:CreateFontString(nil, "OVERLAY"), 12, "")
+    p:SetWidth(NAV.TL.RD.curInner or NAV.TL.RD.INNER)
+    if p.SetWordWrap then
+        p:SetWordWrap(true)
+    end
+    pcall(p.SetSpacing, p, 2)
+    p:SetTextColor(NAV.TL.RD.NAME[1], NAV.TL.RD.STORY[2], NAV.TL.RD.STORY[3])
+    f.paras[i] = p
+    return p
+end
+
+function NAV.TL.rdNone(key)
+    local f = NAV.TL.reader
+    local n = f.none[key]
+    if n then
+        return n
+    end
+    n = NAV.TL.rdFont(f.bodyChild:CreateFontString(nil, "OVERLAY"), 12, "")
+    n:SetTextColor(NAV.TL.RD.DIM[1], NAV.TL.RD.DIM[2], NAV.TL.RD.DIM[3])
+    f.none[key] = n
+    return n
+end
+
+function NAV.TL.rdItem(i)
+    local f = NAV.TL.reader
+    local it = f.items[i]
+    if it then
+        return it
+    end
+    local c = f.bodyChild
+    it = {}
+    it.icon = c:CreateTexture(nil, "ARTWORK")
+    it.icon:SetSize(28, 28)
+    it.name = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    it.tag = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 11, "")
+    it.tag:SetTextColor(NAV.TL.RD.META[1], NAV.TL.RD.META[2], NAV.TL.RD.META[3])
+    f.items[i] = it
+    return it
+end
+
+local function rdHideAll(list)
+    for _, x in pairs(list) do
+        if x.Hide then
+            x:Hide()
+        else
+            for _, k in ipairs({ "box", "boxIn", "check", "prog", "text", "rule", "icon", "name", "tag" }) do
+                if x[k] then
+                    x[k]:Hide()
+                end
+            end
+        end
+    end
+end
+
+function NAV.TL.layoutReader(d)
+    local T = NAV.TL
+    local R = T.RD
+    local f = T.reader
+    if not (f and d) then
+        return
+    end
+    local c = f.bodyChild
+    T.rdChooseWidth()
+    rdHideAll(f.heads)
+    rdHideAll(f.objs)
+    rdHideAll(f.paras)
+    rdHideAll(f.items)
+    rdHideAll(f.none)
+    f.turn:Hide()
+    f.rew:Hide()
+    local y = 0
+    local firstHead = true
+    local function heading(key, label)
+        -- 0.2.7.11: 8 px above each heading (none above the first), 4 px below
+        if not firstHead then
+            y = y - R.SEC_ABOVE
+        end
+        firstHead = false
+        local h = f.heads[key]
+        if not h then
+            h = T.rdHeading(c, label)
+            f.heads[key] = h
+        end
+        h.text:ClearAllPoints()
+        h.text:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        h.text:Show()
+        h.rule:ClearAllPoints()
+        h.rule:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y - 14)
+        h.rule:SetPoint("TOPRIGHT", c, "TOPRIGHT", 0, y - 14)
+        h.rule:Show()
+        y = y - 15 - R.SEC_BELOW
+    end
+    local function dimLine(key, text)
+        local n = T.rdNone(key)
+        n:ClearAllPoints()
+        n:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        n:SetText(text)
+        n:Show()
+        y = y - (n:GetStringHeight() or 13) - 4
+    end
+    local srcName = d.src == "no source" and "the quest log, Questie or ForeverDB" or d.src
+    -- 1. Objectives
+    heading("obj", "OBJECTIVES")
+    if #d.objectives > 0 then
+        for i, o in ipairs(d.objectives) do
+            local w = T.rdObjRow(i)
+            w.box:ClearAllPoints()
+            w.box:SetPoint("TOPLEFT", c, "TOPLEFT", 1, y - 2)
+            w.boxIn:ClearAllPoints()
+            w.boxIn:SetPoint("CENTER", w.box, "CENTER", 0, 0)
+            w.check:ClearAllPoints()
+            w.check:SetPoint("CENTER", w.box, "CENTER", 1, 0)
+            if o.finished then
+                w.box:Hide()
+                w.boxIn:Hide()
+                w.check:Show()
+            else
+                w.box:Show()
+                w.boxIn:Show()
+                w.check:Hide()
+            end
+            local prog = ""
+            local a, b = o.have, o.need
+            if not (a and b) then
+                local ta, tb = o.text:match("(%d+)%s*/%s*(%d+)")
+                a, b = tonumber(ta), tonumber(tb)
+            end
+            if a and b and b > 0 then
+                prog = a .. "/" .. b
+            end
+            w.prog:ClearAllPoints()
+            w.prog:SetPoint("TOPRIGHT", c, "TOPRIGHT", -8, y)
+            w.prog:SetText(prog)
+            w.prog:SetShown(prog ~= "")
+            w.text:ClearAllPoints()
+            w.text:SetPoint("TOPLEFT", c, "TOPLEFT", 22, y)
+            w.text:SetPoint("RIGHT", c, "RIGHT", prog ~= "" and -64 or -4, 0)
+            local txt = o.text
+            if prog ~= "" then
+                txt = txt:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+            end
+            w.text:SetText(txt)
+            if o.finished then
+                w.text:SetTextColor(R.DONE[1], R.DONE[2], R.DONE[3])
+            else
+                w.text:SetTextColor(1, 1, 1)
+            end
+            w.text:Show()
+            y = y - math.max(18, (w.text:GetStringHeight() or 14) + 4)
+        end
+    elseif d.objPara then
+        local p = T.rdNone("objpara")
+        p:ClearAllPoints()
+        p:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        p:SetPoint("RIGHT", c, "RIGHT", 0, 0)
+        if p.SetWordWrap then
+            p:SetWordWrap(true)
+        end
+        p:SetText(d.objPara)
+        p:SetTextColor(1, 1, 1)
+        pcall(p.SetSpacing, p, 2)
+        p:Show()
+        y = y - (p:GetStringHeight() or 14) - 4
+    else
+        dimLine("obj", "No objectives from " .. srcName)
+    end
+    -- 2. Turn in
+    heading("turn", "TURN IN")
+    if d.turnName or d.turnArea then
+        local line = "Return to " .. (d.turnName or d.turnArea)
+        if d.turnName and d.turnArea then
+            line = line .. ", " .. d.turnArea
+        end
+        f.turn:ClearAllPoints()
+        f.turn:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        f.turn:SetText(line)
+        f.turn:SetTextColor(1, 1, 1)
+        f.turn:Show()
+        y = y - math.max(18, (f.turn:GetStringHeight() or 14) + 4)
+    else
+        dimLine("turn", "No turn-in NPC from Questie or ForeverDB")
+    end
+    -- 3. Rewards (skipped when there are none)
+    local hasRew = d.money or (d.xp and d.xp > 0) or #d.rewards > 0
+    if hasRew then
+        heading("rew", "REWARDS")
+        local bits = {}
+        if d.money then
+            bits[#bits + 1] = T.rdMoney(d.money)
+        end
+        if d.xp and d.xp > 0 then
+            bits[#bits + 1] = NAV.comma(math.floor(d.xp)) .. " XP"
+        end
+        if #bits > 0 then
+            f.rew:ClearAllPoints()
+            f.rew:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            f.rew:SetText(table.concat(bits, "   "))
+            f.rew:SetTextColor(1, 1, 1)
+            f.rew:Show()
+            -- 0.2.7.8: XP or money only: just that line, no blank item space under it
+            y = y - math.max(18, (f.rew:GetStringHeight() or 14) + 4)
+        end
+        for i, it in ipairs(d.rewards) do
+            local w = T.rdItem(i)
+            w.icon:ClearAllPoints()
+            w.icon:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            w.icon:SetTexture(it.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            w.icon:Show()
+            w.name:ClearAllPoints()
+            w.name:SetPoint("LEFT", w.icon, "RIGHT", 8, it.choice and 6 or 0)
+            local nm = it.name .. ((it.count and it.count > 1) and (" x" .. it.count) or "")
+            w.name:SetText(nm)
+            w.name:SetTextColor(T.rdQualityColor(it.quality))
+            w.name:Show()
+            w.tag:ClearAllPoints()
+            w.tag:SetPoint("TOPLEFT", w.icon, "TOPRIGHT", 8, -17)
+            w.tag:SetText(it.choice and "Choice of reward" or "")
+            w.tag:SetShown(it.choice and true or false)
+            y = y - 34
+        end
+    end
+    -- 4. Story
+    -- 0.2.7.11 (Robin): no story text, no STORY section
+    local paras = T.rdParagraphs(d.story)
+    if #paras > 0 then
+        heading("story", "STORY")
+        for i, para in ipairs(paras) do
+            local p = T.rdPara(i)
+            p:ClearAllPoints()
+            p:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            p:SetText(para)
+            p:Show()
+            y = y - (p:GetStringHeight() or 14) - 12
+        end
+        y = y + 6
+    end
+    local contentH = -y + R.BLOCK_GAP
+    c:SetHeight(math.max(10, contentH))
+    -- 0.2.7.11: height fits the content, capped at the lanes height minus 24
+    T.rdLayoutHeader()
+    local _, lanesH = T.rdLanesSize()
+    local maxH = math.max(80, lanesH - 2 * R.LANE_INSET_Y)
+    local want = (f.rdHeadH or R.HEAD_H) + contentH + R.FOOT_H
+    f:SetHeight(math.min(want, maxH))
+    f.rdWantH, f.rdMaxH = want, maxH
+    f.scroll:SetVerticalScroll(0)
+    T.rdPlaceReader()
+    T.rdSyncScroll()
+end
+
+-- 0.2.7.11 (Robin): lanes area size in the panel's own units.
+function NAV.TL.rdLanesSize()
+    local T = NAV.TL
+    local panel = T.frame
+    local lw = 3 * T.COLW + 2 * T.GAP
+    local lh
+    local l1 = T.lanes and T.lanes.pick
+    if l1 and l1.GetHeight then
+        local h = l1:GetHeight()
+        if type(h) == "number" and h > 40 then
+            lh = h
+        end
+    end
+    if not lh then
+        local ph = (panel and panel.GetHeight and panel:GetHeight()) or T.H
+        lh = ph + T.TOP - T.FOOT
+    end
+    return lw, lh
+end
+
+-- 0.2.7.11: width = lanes width x 0.62, kept between 400 and 480.
+function NAV.TL.rdChooseWidth()
+    local T = NAV.TL
+    local R = T.RD
+    local lw = T.rdLanesSize()
+    local w = math.floor(lw * R.LANE_FRAC + 0.5)
+    w = math.max(R.MIN_LANE_W, math.min(R.MAX_LANE_W, w))
+    if w > lw - 8 then
+        w = math.max(120, lw - 8)
+    end
+    R.plan = { w = w, side = "center" }
+    T.rdSetWidth(w)
+    return R.plan
+end
+
+-- Header height: name, meta, and the at-a-glance line (0 to 2 lines).
+function NAV.TL.rdLayoutHeader()
+    local T = NAV.TL
+    local R = T.RD
     local f = T.reader
     if not f then
         return
     end
-    local h = 20
-    if f.body and f.body.GetStringHeight then
-        h = math.max(20, f.body:GetStringHeight() or 20)
+    local top = R.PAD
+    local nameH = 18
+    local metaH = 14
+    local y = top + nameH + 2
+    f.meta:ClearAllPoints()
+    f.meta:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -y)
+    local rightPad = 36
+    if f.pill and f.pill:IsShown() then
+        rightPad = 36 + 44 + 6
     end
-    f.bodyChild:SetHeight(h + 8)
-    f.scroll:SetVerticalScroll(0)
+    f.head:ClearAllPoints()
+    f.head:SetPoint("LEFT", f.lvl, "RIGHT", 8, 0)
+    f.head:SetPoint("RIGHT", f, "RIGHT", -rightPad, 0)
+    f.meta:SetPoint("RIGHT", f.src, "LEFT", -8, 0)
+    f.src:ClearAllPoints()
+    f.src:SetPoint("RIGHT", f, "RIGHT", -rightPad, 0)
+    -- anchor to the frame, not to the meta line: the meta line's right edge is
+    -- anchored to this label, so anchoring it back would be circular
+    f.src:SetPoint("TOP", f, "TOP", 0, -(R.PAD + nameH + 2))
+    y = y + metaH
+    local gh = 0
+    if f.glance and f.glance:IsShown() and (f.glance:GetText() or "") ~= "" then
+        y = y + 4
+        gh = f.glance:GetStringHeight() or 14
+        gh = math.max(14, math.min(gh, 34))
+        y = y + gh
+    end
+    local headH = y + R.BLOCK_GAP
+    f.rdHeadH = headH
+    if f.headRule then
+        f.headRule:ClearAllPoints()
+        f.headRule:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -(headH - 2))
+        f.headRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -(headH - 2))
+    end
+    f.scroll:ClearAllPoints()
+    f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -headH)
+    f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -R.PAD, R.FOOT_H)
+end
+
+-- 0.2.7.11: always centred over the three lanes, inside the Questmeister frame,
+-- with the lanes dimmed to 40%. Parented to the panel so it follows size and scale.
+function NAV.TL.rdPlaceReader()
+    local T = NAV.TL
+    local f = T.reader
+    local panel = T.frame
+    if not (f and panel) then
+        return
+    end
+    if f:GetParent() ~= panel and f.SetParent then
+        f:SetParent(panel)
+    end
+    f:SetClampedToScreen(false)
+    local l1 = T.lanes and T.lanes.pick
+    local l3 = T.lanes and T.lanes.turn
+    f:ClearAllPoints()
+    if l1 and l3 then
+        -- centre of the lanes area: between the left edge of Pick Up and the right edge of Turn In
+        f:SetPoint("CENTER", l1, "TOPLEFT", 0, 0)
+        -- that anchors the reader centre to the lanes' top-left; offset to the middle
+        local lw, lh = T.rdLanesSize()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", l1, "TOPLEFT", lw / 2, -lh / 2)
+    else
+        f:SetPoint("CENTER", panel, "CENTER", 0, 0)
+    end
+    if f.SetFrameLevel then
+        local ov = T.rdOverlay
+        local base = (ov and ov.GetFrameLevel and ov:GetFrameLevel()) or ((panel:GetFrameLevel() or 1) + 20)
+        f:SetFrameLevel(base + 5)
+    end
+    f.rdSide = "center"
+    T.rdDimLanes(f:IsShown() and true or false)
+    T.rdHookPanel()
+end
+
+-- Recompute size and position when the main frame changes size or scale.
+function NAV.TL.rdHookPanel()
+    local T = NAV.TL
+    local panel = T.frame
+    if not panel or panel.rdHooked then
+        return
+    end
+    panel.rdHooked = true
+    local function refresh()
+        local f = T.reader
+        if f and f:IsShown() and T.lastText and T.lastText.data then
+            T.layoutReader(T.lastText.data)
+        end
+    end
+    if panel.HookScript then
+        pcall(panel.HookScript, panel, "OnSizeChanged", refresh)
+    end
+    if hooksecurefunc and panel.SetScale then
+        pcall(hooksecurefunc, panel, "SetScale", refresh)
+    end
+    if hooksecurefunc and type(T.applyFoot) == "function" then
+        pcall(hooksecurefunc, T, "applyFoot", refresh)
+    end
+end
+
+
+-- 0.2.7.11: "<objective summary> \194\183 turn in to <NPC>, <zone>". The turn-in part
+-- is left out when the NPC is not known.
+function NAV.TL.rdGlanceText(d)
+    local T = NAV.TL
+    local bits = {}
+    for _, o in ipairs(d.objectives or {}) do
+        local txt = tostring(o.text or "")
+        txt = txt:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+        txt = strtrim(txt)
+        if txt ~= "" then
+            bits[#bits + 1] = txt
+        end
+    end
+    local summary = table.concat(bits, ", ")
+    if summary == "" and type(d.objPara) == "string" then
+        summary = strtrim(d.objPara:gsub("\n.*", ""))
+    end
+    if summary == "" and d.title then
+        summary = d.title
+    end
+    local out = summary
+    if d.turnName and d.turnName ~= "" then
+        local place = d.turnArea or d.zone
+        local tail = "turn in to " .. d.turnName
+        if place and place ~= "" then
+            tail = tail .. ", " .. place
+        end
+        out = (out ~= "" and (out .. " " .. T.DOT .. " ") or "") .. tail
+    end
+    if out == "" then
+        return nil
+    end
+    return out
+end
+
+function NAV.TL.rdProgressCount(d)
+    local done, total = 0, 0
+    for _, o in ipairs(d.objectives or {}) do
+        total = total + 1
+        if o.finished then
+            done = done + 1
+        end
+    end
+    if d.complete then
+        if total == 0 then
+            return 1, 1
+        end
+        return total, total
+    end
+    if total == 0 then
+        return 0, 1
+    end
+    return done, total
 end
 
 function NAV.TL.showQuestText(row)
@@ -2131,28 +3182,52 @@ function NAV.TL.showQuestText(row)
     T.readingText = true
     local ok, err = pcall(function()
         local f = T.ensureReader()
-        local qid = asNumber(row.questID)
-        local title = tostring(row.title or (qid and ("Quest " .. qid) or "Quest"))
-        local head = title
-        if row.level then
-            head = "L" .. tostring(row.level) .. "  " .. title
+        local d = T.readerData(row)
+        T.lastText = { qid = d.qid, src = d.srcKey, data = d }
+        f.head:SetText(d.title .. (d.elite and "  |cffff8000+|r" or ""))
+        T.setLevel(f.lvl, d.level)
+        local meta = {}
+        if d.zone then
+            meta[#meta + 1] = d.zone
         end
-        if row.isElite then
-            head = head .. "  |cffff8000+|r"
+        -- 0.2.7.11 (Robin): middle dot between giver and turn-in NPC (the arrow
+        -- glyph is not in the WoW font). Same NPC for both: the name once.
+        local giver, turn = d.giver, d.turnName
+        if giver and turn and strtrim(giver):lower() == strtrim(turn):lower() then
+            meta[#meta + 1] = giver
+        elseif giver and turn then
+            meta[#meta + 1] = giver .. " " .. T.DOT .. " " .. turn
+        elseif giver then
+            meta[#meta + 1] = giver
+        elseif turn then
+            meta[#meta + 1] = turn
         end
-        f.head:SetText(head)
-        local body, src = T.questTextBody(row)
-        T.lastText = { qid = qid, src = src, body = body }
-        f.body:SetText(body)
-        if src == "log" then
-            f.sub:SetText("From your quest log")
-        elseif src == "Questie" then
-            f.sub:SetText("From Questie")
-        elseif src == "ForeverDB" then
-            f.sub:SetText("From ForeverDB")
-        else
-            f.sub:SetText("")
+        if d.xp and d.xp > 0 then
+            meta[#meta + 1] = NAV.comma(math.floor(d.xp)) .. " XP"
         end
+        f.meta:SetText(table.concat(meta, "  " .. T.DOT .. "  "))
+        -- at-a-glance line
+        local glance = T.rdGlanceText(d)
+        if f.glance then
+            f.glance:SetText(glance or "")
+            f.glance:SetShown(glance ~= nil and glance ~= "")
+        end
+        -- progress pill, only while the quest is in the log
+        if f.pill then
+            if d.inLog then
+                local done, total = T.rdProgressCount(d)
+                f.pill.text:SetText(done .. "/" .. total)
+                if d.complete then
+                    f.pill.text:SetTextColor(0.25, 1, 0.35)
+                else
+                    f.pill.text:SetTextColor(0.85, 0.9, 0.95)
+                end
+                f.pill:Show()
+            else
+                f.pill:Hide()
+            end
+        end
+        f.src:SetText(d.src == "no source" and "" or d.src)
         if GameTooltip then
             GameTooltip:Hide()
         end
@@ -2160,7 +3235,7 @@ function NAV.TL.showQuestText(row)
         if f.Raise then
             f:Raise()
         end
-        T.layoutReader()
+        T.layoutReader(d)
     end)
     T.readingText = false
     if not ok then
@@ -2220,7 +3295,7 @@ function NAV.TL.paintQuest(groups)
                 local qid = row.questID
                 n = n + 1
                 local r = T.row("quest", n)
-                T.place(r, y - 1, 26)
+                T.place(r, y - 1, T.QUEST_ROW_H)
                 r.questRow = row
                 T.setLevel(r.lvl, row.level)
                 r.lvl:ClearAllPoints()
@@ -2231,6 +3306,7 @@ function NAV.TL.paintQuest(groups)
                 r.info:SetText(txt)
                 r.info:SetTextColor(0.70, 0.82, 0.90)
                 T.fitRow(r, starred)
+                T.twoLineRow(r)
                 if r.bar then
                     r.bar:Hide()
                 end
@@ -2242,7 +3318,7 @@ function NAV.TL.paintQuest(groups)
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
                     "\nClick: add to the trip and route to the next objective. Right-click: menu (Suppress)." ..
                     "\nShift-click: read the full quest text."
-                y = y - 28
+                y = y - T.QUEST_ROW_PITCH
             end
         end
     end
@@ -2375,7 +3451,7 @@ function NAV.TL.paintTurn(allRows)
             if open then
                 n = n + 1
                 local r = T.row("turn", n)
-                T.place(r, y - 1, 24)
+                T.place(r, y - 1, T.QUEST_ROW_H)
                 r.questRow = e.row
                 T.setLevel(r.lvl, r.questRow.level)
                 r.lvl:ClearAllPoints()
@@ -2392,6 +3468,7 @@ function NAV.TL.paintTurn(allRows)
                     ck:Show()
                     r.lvl:SetPoint("LEFT", ck, "RIGHT", 2, 0)
                     T.fitRow(r, starred)
+                    T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
                         "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
                         "\nShift-click: read the full quest text."
@@ -2399,10 +3476,11 @@ function NAV.TL.paintTurn(allRows)
                     r.info:SetText("|cffaaaaaadone|r")
                     r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
                     T.fitRow(r, starred)
+                    T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
                         "\nShift-click: read the full quest text."
                 end
-                y = y - 26
+                y = y - T.QUEST_ROW_PITCH
             end
         end
     end
