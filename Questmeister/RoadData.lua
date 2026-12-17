@@ -8,12 +8,12 @@
 --   * Every zone graph is approximate (see ZONES below and SPEC "Road graph 0.2.2"): positions
 --     come from public NPC spawns and patrol paths (Questie) and from hand-placed road bends.
 --   * Elwynn, Westfall, Redridge, Duskwood: town anchors from Questie NPC spawns (Marshal
---     Dughan, Guard Thomas, the city guards posted on the roads, Gryan Stoutmantle, Thor,
+--     Dughan, the bridge guard, the city guards posted on the roads, Gryan Stoutmantle, Thor,
 --     Ariena Stormfeather, Felicia Maline and others), plus hand-placed road bends from
 --     public map coordinates. Redridge and Duskwood are rough and need a recording pass.
---   * Better data comes from walking: /questmeister navrec on records where you start and
---     stop moving and /questmeister navmark marks a spot; tools/navgraph.py turns the saved
---     points into nodes and edges for this file.
+--   * Better data comes from walking: /questmeister roadrec on records where you start and
+--     stop moving and /questmeister roadmark marks a spot; the saved
+--     points become nodes and edges for this file.
 -- Format: nodes[key] = { uiMapID, x, y (0-100), label }; edges are "a b" pairs, walkable both
 -- ways. Nodes on different maps can be joined: distances use world yards.
 local _, QM = ...
@@ -77,7 +77,7 @@ QM.NAV_ROADS = {
         el_e1 = { 1429, 48.5, 64.5, "East road" },
         el_e2 = { 1429, 56.6, 71.0, "East road" },
         el_e3 = { 1429, 64.0, 70.5, "East road" },
-        el_thomas = { 1429, 74.0, 72.4, "Guard Thomas's bridge" },
+        el_bridge = { 1429, 74.0, 72.4, "the bridge guard" },
         el_e4 = { 1429, 79.0, 74.5, "East road" },
         el_e5 = { 1429, 84.2, 79.2, "East guard post" },
         el_e6 = { 1429, 90.0, 79.5, "Road to Redridge" },
@@ -362,7 +362,7 @@ QM.NAV_ROADS = {
         "el_swgate el_r1", "el_r1 el_r2", "el_r2 el_gold", "el_gold el_inn", "el_gold el_n1",
         "el_n1 el_ns_gate", "el_ns_gate el_ns", "el_gold el_w1", "el_w1 el_w2", "el_w2 el_wb",
         "el_wb el_w3", "el_w3 el_wbr", "el_wbr el_wex", "el_inn el_e1", "el_e1 el_e2", "el_e2 el_e3",
-        "el_e3 el_thomas", "el_thomas el_e4", "el_e4 el_e5", "el_e5 el_e6",
+        "el_e3 el_bridge", "el_bridge el_e4", "el_e4 el_e5", "el_e5 el_e6",
         "el_wex wf_e3", "wf_e3 wf_e2", "wf_e2 wf_e1", "wf_e1 wf_sh", "wf_sh wf_n1", "wf_n1 wf_furl",
         "wf_sh wf_s1", "wf_s1 wf_moon",
         "el_e6 rr_w", "rr_w rr_tc", "rr_tc rr_r1", "rr_r1 rr_fm", "rr_fm rr_bs", "rr_bs rr_bn", "rr_bn rr_town",
@@ -393,7 +393,7 @@ QM.NAV_ROADS = {
         -- the Whelgar hills) to the junction wl_j. From wl_j the north road runs to Dun Modr and the Span and the
         -- south road runs down the river valley to Dun Algaz. Whelgar's sits in the hills, off the road: wl_e13
         -- to wl_whel is the one short spur over open ground. The old south-side nodes and the straight Menethil to
-        -- Whelgar's edge are gone. Still approximate, low confidence, until walked and recorded (/questmeister navrec).
+        -- Whelgar's edge are gone. Still approximate, low confidence, until walked and recorded (/questmeister roadrec).
         "wl_men wl_e1", "wl_e1 wl_e2", "wl_e2 wl_e3", "wl_e3 wl_e4", "wl_e4 wl_e5", "wl_e5 wl_e6",
         "wl_e6 wl_e7", "wl_e7 wl_e8", "wl_e8 wl_e9", "wl_e9 wl_e10", "wl_e10 wl_e11", "wl_e11 wl_e12",
         "wl_e12 wl_e13", "wl_e13 wl_e14", "wl_e14 wl_e15", "wl_e15 wl_j", "wl_e13 wl_whel", "wl_j wl_n1",

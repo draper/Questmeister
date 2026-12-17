@@ -1,7 +1,7 @@
--- Questmeister PickList.lua (moved from GrokbotConnect.lua 0.6.10 lines 5671-6386; names changed and split edits listed in README).
+-- Questmeister PickList.lua
 local _, QM = ...
 local INTEGRATION_DEFAULTS, characterKey, currentZoneName, db, liveQuestRow, pcallVal = QM.INTEGRATION_DEFAULTS, QM.characterKey, QM.currentZoneName, QM.db, QM.liveQuestRow, QM.pcallVal
-local public, questReadyForTurnIn, settingOn, spfApi, telemetrySnapshot, turnInStopFor = QM.public, QM.questReadyForTurnIn, QM.settingOn, QM.spfApi, QM.telemetrySnapshot, QM.turnInStopFor
+local public, questReadyForTurnIn, settingOn, spfApi, turnInStopFor = QM.public, QM.questReadyForTurnIn, QM.settingOn, QM.spfApi, QM.turnInStopFor
 
 -- Quest pick list (0.3.3). Ordered recommendations. Ranked by XP at the
 -- character's level and level fit, with kill-and-turn-in quests above
@@ -270,9 +270,7 @@ local function liveEquippedItemLevel()
     if slotAvg then
         return slotAvg, slotSrc
     end
-    local key = characterKey()
-    local snap = key and telemetrySnapshot(key) -- Questmeister, read-only, optional
-    local g = snap and snap.gear
+    local g = nil
     if type(g) == "table" then
         if type(g.equippedItemLevel) == "number" and g.equippedItemLevel > 0 then
             return g.equippedItemLevel, "snapshot"

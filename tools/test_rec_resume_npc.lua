@@ -374,8 +374,8 @@ ok(activeTickers() == 0, "a fresh login with no recording starts no ticker")
 ok(not registered("PLAYER_STARTED_MOVING"), "a fresh login with no recording does not listen for movement")
 G.RecordCommand("on")
 local r = G.rec()
-ok(r.on == true and r.session == 1, "navrec on starts session 1")
-ok(activeTickers() == 1, "navrec on starts the 1 s ticker")
+ok(r.on == true and r.session == 1, "roadrec on starts session 1")
+ok(activeTickers() == 1, "roadrec on starts the 1 s ticker")
 for _ = 1, 3 do walk(0.002, 0.001); advance(1) end
 fire("PLAYER_STARTED_MOVING"); walk(0.003, 0); advance(1)
 fire("PLAYER_STOPPED_MOVING")
@@ -431,7 +431,7 @@ ok(dec2.samples[nPack1 + 5].k == "start", "a start event after the login is reco
 
 -- ---------------------------------------------------------------- 3. /reload with recording off
 G.RecordCommand("off")
-ok(activeTickers() == 0, "navrec off stops the ticker")
+ok(activeTickers() == 0, "roadrec off stops the ticker")
 saved = copy(QUESTMEISTER_DB)
 local packedOff, nOff = r.packed, r.nPack
 G = login(saved)
@@ -461,7 +461,7 @@ local cases = {
     { "QUEST_DETAIL", 197, "Marshal McBride", "quest giver" },
     { "QUEST_GREETING", 240, "Marshal Dughan", "quest giver" },
     { "QUEST_PROGRESS", 241, "Remy", "quest giver" },
-    { "QUEST_COMPLETE", 261, "Guard Thomas", "quest giver" },
+    { "QUEST_COMPLETE", 261, "Bridge guard", "quest giver" },
     { "GOSSIP_SHOW", 6774, "Falkhaan Isenstrider", "gossip" },
     { "MERCHANT_SHOW", 1213, "Godric Rothgar", "vendor" },
     { "TRAINER_SHOW", 911, "Llane Beshere", "trainer" },
@@ -525,7 +525,7 @@ G.NpcCommand("3")
 ok(#chatLog >= 1, "/questmeister npcs prints the list (" .. #chatLog .. " lines)")
 for _, m in ipairs(chatLog) do io.write("  ", tostring(m), "\n") end
 -- the recording pack format did not change
-ok(string.sub(QUESTMEISTER_DB.navRecord.packed, 1, 4) == "QM1|", "the packed samples still start with QM1|")
+ok(string.sub(QUESTMEISTER_DB.roadRecord.packed, 1, 4) == "QM1|", "the packed samples still start with QM1|")
 
 io.write("RESULT passed=", passed, " failed=", failed, "\n")
 if failed == 0 then io.write("OK rec-resume-npc\n") end

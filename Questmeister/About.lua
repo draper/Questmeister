@@ -18,7 +18,7 @@ About.ADDON = "Questmeister"
 About.QUESTIE = "Questie"
 About.W, About.H = 480, 400
 
-About.CREDITS = "Author Ed Draper  |  Description copy by Thomas  |  Upload images by Robin  |  Engineering by Dexter and Mallory"
+About.CREDITS = "Author Ed Draper"
 About.SUMMARY = "Navigation using its own path data, plus next-step rows for Pick Up, Questing and Turn In."
 About.WHERE = "Get Questie from CurseForge and extract it into _forever_\\Interface\\AddOns (its QuestieDB data addon goes in the same folder), then restart the game."
 

@@ -1,10 +1,10 @@
--- Questmeister Lanes.lua (0.2.4 neon chrome; moved from GrokbotConnect.lua 0.6.10 lines 9460-11343).
+-- Questmeister Lanes.lua (0.2.4 neon chrome).
 local _, QM = ...
 local NAV, QUESTLOG_UNKNOWN_ZONE, QuestieFeedAdapter, ZF, asNumber, clickQuestLogButton = QM.NAV, QM.QUESTLOG_UNKNOWN_ZONE, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.clickQuestLogButton
 local currentZoneCandidates, eliteQuestsShown, log, pcallVal, playerLevelNow, prepareQuestLogGroups = QM.currentZoneCandidates, QM.eliteQuestsShown, QM.log, QM.pcallVal, QM.playerLevelNow, QM.prepareQuestLogGroups
-local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuestsShown, telemetryLastCapturedAt = QM.public, QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.setEliteQuestsShown, QM.telemetryLastCapturedAt
+local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuestsShown = QM.public, QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.setEliteQuestsShown
 
--- Three Lanes (0.6.0, Robin's rev 11 mockup, go-ahead Dec 3 2026 1:16 PM CST).
+-- Three Lanes (0.6.0, rev 11 mockup, go-ahead Dec 3 2026 1:16 PM CST).
 -- Replaces the single quest list as the main panel: Pick Up (Zone Feed pickups in a
 -- zone tree), Questing (log quests with objective bars) and Turn In (ready quests,
 -- level strip checks, Best set). Same data as 0.5.0: prepareQuestLogGroups, the
@@ -77,7 +77,7 @@ function NAV.TL.paintSaved()
     if not f then
         return
     end
-    local at = asNumber(telemetryLastCapturedAt()) -- Questmeister, read-only, optional
+    local at = nil
     if not at then
         f.saved:SetText("|cffaaaaaaNo data saved yet|r")
         f.dot:SetColorTexture(0.5, 0.5, 0.5, 1)
@@ -1286,7 +1286,7 @@ function NAV.TL.nearestQuestTitle(groups, here)
 end
 
 -- ---------------------------------------------------------------- Pick Up area bands
--- 0.2.1, Robin's Option A: Pick Up quests whose givers stand relatively
+-- 0.2.1, Option A: Pick Up quests whose givers stand relatively
 -- close together are listed together under a dim "Same area" sub-header with one thin
 -- colored bar down the far left of the group's rows. No fixed yard threshold: within one
 -- zone map, givers join when the gap between them is at most AREA_GAP times the median
@@ -2597,7 +2597,7 @@ function NAV.TL.placeNextTo(rel)
     return f
 end
 
--- Robin's Lanes:Select(questId). Mark the quest, show the pane, and start
+-- Lanes:Select(questId). Mark the quest, show the pane, and start
 -- the route through the existing picker / click path. No new router here.
 function NAV.TL.Select(qid, row, lane)
     qid = asNumber(qid)

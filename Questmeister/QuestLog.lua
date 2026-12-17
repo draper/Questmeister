@@ -1,4 +1,4 @@
--- Questmeister QuestLog.lua (moved from GrokbotConnect.lua 0.6.10 lines 6387-6780; names changed and split edits listed in README).
+-- Questmeister QuestLog.lua
 local _, QM = ...
 local QUESTLOG_DEFAULTS, asNumber, eliteGoesLast, pcallVal, public, questPickList = QM.QUESTLOG_DEFAULTS, QM.asNumber, QM.eliteGoesLast, QM.pcallVal, QM.public, QM.questPickList
 local settingOn = QM.settingOn

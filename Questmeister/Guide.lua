@@ -1190,9 +1190,9 @@ function G.arrowUpdate()
 end
 
 -- ------------------------------------------------------------------ recorder
--- /questmeister navrec on: saves where you start and stop moving and change zone, and
--- /questmeister navmark saves a marked spot, into QUESTMEISTER_DB.navRecord. Our own road
--- data comes from these (tools/navgraph.py). Capped at G.REC_MAX points. A 1 s C_Timer
+-- /questmeister roadrec on: saves where you start and stop moving and change zone, and
+-- /questmeister roadmark saves a marked spot, into QUESTMEISTER_DB.roadRecord. Our own road
+-- data comes from these. Capped at G.REC_MAX points. A 1 s C_Timer
 -- ticker (never an OnUpdate script) also appends compressed samples: map, x, y, height
 -- when UnitPosition returns a third number, ADT tile from world yards, zone and subzone
 -- text, and swim / fly / mount / closed-space flags. Stamp clientBuild and dataVer at the
@@ -1584,13 +1584,13 @@ end
 
 function G.rec()
     local d = db()
-    if type(d.navRecord) ~= "table" then
-        d.navRecord = { on = false, session = 0, pts = {} }
+    if type(d.roadRecord) ~= "table" then
+        d.roadRecord = { on = false, session = 0, pts = {} }
     end
-    if type(d.navRecord.pts) ~= "table" then
-        d.navRecord.pts = {}
+    if type(d.roadRecord.pts) ~= "table" then
+        d.roadRecord.pts = {}
     end
-    return d.navRecord
+    return d.roadRecord
 end
 
 function G.syncRecTicker()
@@ -1652,7 +1652,7 @@ function G.RecordCommand(arg)
         G.packReset()
         G.listen()
         G.syncRecTicker()
-        P("recording road points (session " .. r.session .. "): start and stop moving along roads, /questmeister navmark at bends and crossings. A 1 s ticker also stores compressed samples.")
+        P("recording road points (session " .. r.session .. "): start and stop moving along roads, /questmeister roadmark at bends and crossings. A 1 s ticker also stores compressed samples.")
     elseif arg == "off" then
         r.on = false
         G.syncRecTicker()
@@ -1670,13 +1670,13 @@ function G.RecordCommand(arg)
         end
         P("recorded road points and compressed samples cleared.")
     elseif arg == "status" then
-        P("road recording " .. (r.on and "on" or "off") .. ", " .. #r.pts .. " points, " .. tostring(r.nPack or 0) .. " compressed samples, stamped for client build " .. tostring(r.clientBuild or "none") .. ". /questmeister navrec on | off | clear, /questmeister navmark [label]")
+        P("road recording " .. (r.on and "on" or "off") .. ", " .. #r.pts .. " points, " .. tostring(r.nPack or 0) .. " compressed samples, stamped for client build " .. tostring(r.clientBuild or "none") .. ". /questmeister roadrec on | off | clear, /questmeister roadmark [label]")
     else
-        P("unknown navrec option: " .. arg .. ". Use /questmeister navrec, navrec status, navrec off, or navrec clear.")
+        P("unknown roadrec option: " .. arg .. ". Use /questmeister roadrec, roadrec status, roadrec off, or roadrec clear.")
     end
 end
 
--- 0.2.7.2: pick the recording back up after logout or /reload. navRecord.on is saved, but
+-- 0.2.7.2: pick the recording back up after logout or /reload. roadRecord.on is saved, but
 -- the ticker and the movement and zone events only lived in memory. At PLAYER_LOGIN (fires
 -- on every login and /reload) the events are registered and the ticker started again when
 -- on is true. Same session, the saved points and samples are kept as they are. The pack
@@ -1685,7 +1685,7 @@ end
 -- Recording that is off stays off.
 function G.resumeRec()
     local okd, d = pcall(db)
-    if not okd or type(d) ~= "table" or type(d.navRecord) ~= "table" or d.navRecord.on ~= true then
+    if not okd or type(d) ~= "table" or type(d.roadRecord) ~= "table" or d.roadRecord.on ~= true then
         return false
     end
     local r = G.rec()
@@ -1865,7 +1865,7 @@ function G.NpcCommand(arg)
     end
 end
 
--- Load-time stamp check. Compare GetBuildInfo with the RoadData / navRecord stamp.
+-- Load-time stamp check. Compare GetBuildInfo with the RoadData / roadRecord stamp.
 -- When they differ, rebuild the graph with G.graph(). Warn once per session in the
 -- chat frame if the builds do not match or if entries fail to resolve. Never uses
 -- RaidWarning, UIErrorsFrame, or a banner at the top of the screen.
@@ -1894,8 +1894,8 @@ function G.CheckClient()
     local stamped = tonumber(data.clientBuild)
     local recBuild
     local okd, d = pcall(db)
-    if okd and type(d) == "table" and type(d.navRecord) == "table" then
-        recBuild = tonumber(d.navRecord.clientBuild)
+    if okd and type(d) == "table" and type(d.roadRecord) == "table" then
+        recBuild = tonumber(d.roadRecord.clientBuild)
     end
     local mismatch = (stamped and cur and stamped ~= cur) and true or false
     local recMismatch = (recBuild and cur and recBuild ~= cur) and true or false
@@ -2089,7 +2089,7 @@ function G.Command(arg)
 end
 
 -- Load-time stamp check. After PLAYER_LOGIN, a short C_Timer.After compares this
--- client's GetBuildInfo build with the RoadData and navRecord stamps. When they
+-- client's GetBuildInfo build with the RoadData and roadRecord stamps. When they
 -- differ, the graph is rebuilt (G.graph). One chat warning per session if the
 -- builds do not match or if entries fail to resolve. Chat only (DEFAULT_CHAT_FRAME);
 -- never RaidWarning, UIErrorsFrame, or a banner at the top of the screen.

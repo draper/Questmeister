@@ -384,7 +384,7 @@ do
     path = G.plan(pt(42, 65), pt(32.3, 49.8, "City bridge"))
     ok(keysOf(path) == "el_gold>el_r2>el_r1>el_swgate>el_swgate", "Goldshire to the city bridge still follows the city road (" .. keysOf(path) .. ")")
     path = G.plan(pt(42, 65), pt(84, 66, "Eastvale"))
-    ok(keysOf(path) == "el_gold>el_inn>el_e1>el_e2>el_e3>el_thomas>el_e4>goal", "Goldshire to Eastvale still follows the east road (" .. keysOf(path) .. ")")
+    ok(keysOf(path) == "el_gold>el_inn>el_e1>el_e2>el_e3>el_bridge>el_e4>goal", "Goldshire to Eastvale still follows the east road (" .. keysOf(path) .. ")")
 end
 
 -- Outside the farmland the Elwynn rule does not apply: a walker north of Goldshire on the Northshire road.

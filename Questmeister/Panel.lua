@@ -1,4 +1,4 @@
--- Questmeister Panel.lua (moved from GrokbotConnect.lua 0.6.10 lines 8473-9005; names changed and split edits listed in README).
+-- Questmeister Panel.lua
 local _, QM = ...
 local NAV, QUESTLOG_BUTTON_CAP, ZF, currentZoneCandidates, db, eliteQuestsShown = QM.NAV, QM.QUESTLOG_BUTTON_CAP, QM.ZF, QM.currentZoneCandidates, QM.db, QM.eliteQuestsShown
 local log, questLogButtons, questLogHeaders, questLogNotes, questLogPickByID, questLogRowText = QM.log, QM.questLogButtons, QM.questLogHeaders, QM.questLogNotes, QM.questLogPickByID, QM.questLogRowText

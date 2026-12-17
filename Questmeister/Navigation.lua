@@ -1,4 +1,4 @@
--- Questmeister Navigation.lua (moved from GrokbotConnect.lua 0.6.10 lines 11380-13000; names changed and split edits listed in README).
+-- Questmeister Navigation.lua
 local _, QM = ...
 local NAV, QuestieFeedAdapter, SPF_OWNER, ZF, asNumber, db = QM.NAV, QM.QuestieFeedAdapter, QM.SPF_OWNER, QM.ZF, QM.asNumber, QM.db
 local log, pcallVal, public, qfSeenGiverStop, qfSeenStop, questGiverStop = QM.log, QM.pcallVal, QM.public, QM.qfSeenGiverStop, QM.qfSeenStop, QM.questGiverStop
@@ -33,7 +33,7 @@ NAV.strip = { checks = {}, how = {}, manual = false }
 NAV.pollGen = 0
 NAV.arrGen = 0
 -- 0.6.10: Singularity Bang on every Questmeister button, the minimap included.
--- Robin's art: 64x64 32-bit TGA with alpha, its own gold ring. Path has no extension.
+-- Icon art: 64x64 32-bit TGA with alpha, its own gold ring. Path has no extension.
 -- Swap the art by changing this one path to another .tga or .blp in this folder.
 NAV.QM_MAP_ICON = "Interface\\AddOns\\Questmeister\\qm-icon-64"
 -- Alias kept so any leftover use gets the same art.

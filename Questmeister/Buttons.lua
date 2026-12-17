@@ -1,4 +1,4 @@
--- Questmeister Buttons.lua (moved from GrokbotConnect.lua 0.6.10 lines 13001-13472; names changed and split edits listed in README).
+-- Questmeister Buttons.lua
 local _, QM = ...
 local NAV, asNumber, db, eliteQuestsShown, log, pcallVal = QM.NAV, QM.asNumber, QM.db, QM.eliteQuestsShown, QM.log, QM.pcallVal
 local setEliteQuestsShown, toggleQuestLogFrame = QM.setEliteQuestsShown, QM.toggleQuestLogFrame

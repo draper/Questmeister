@@ -1,4 +1,4 @@
--- Questmeister SeenData.lua (moved from GrokbotConnect.lua 0.6.10 lines 1630-5373; names changed and split edits listed in README).
+-- Questmeister SeenData.lua
 local _, QM = ...
 
 -- Verified ForeverDB 0.80.0 player-seen spots from Data/QuestForever.lua ns.qfSeen.

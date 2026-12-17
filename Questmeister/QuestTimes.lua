@@ -1,4 +1,4 @@
--- Questmeister QuestTimes.lua (moved from GrokbotConnect.lua 0.6.10 lines 9006-9459; names changed and split edits listed in README).
+-- Questmeister QuestTimes.lua
 local _, QM = ...
 local NAV, QuestieFeedAdapter, ZF, asNumber, characterKey, db = QM.NAV, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.characterKey, QM.db
 local log, pcallVal, playerLevelNow, public, readLiveQuestLog = QM.log, QM.pcallVal, QM.playerLevelNow, QM.public, QM.readLiveQuestLog

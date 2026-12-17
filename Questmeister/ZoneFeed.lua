@@ -1,4 +1,4 @@
--- Questmeister ZoneFeed.lua (moved from GrokbotConnect.lua 0.6.10 lines 6781-8472; names changed and split edits listed in README).
+-- Questmeister ZoneFeed.lua
 local _, QM = ...
 local NAV, asNumber, db, dungeonQuestsIncluded, eliteGoesLast, firstId = QM.NAV, QM.asNumber, QM.db, QM.dungeonQuestsIncluded, QM.eliteGoesLast, QM.firstId
 local gearSafeForElites, log, normalizePoint, pcallVal, playerLevelNow, public = QM.gearSafeForElites, QM.log, QM.normalizePoint, QM.pcallVal, QM.playerLevelNow, QM.public

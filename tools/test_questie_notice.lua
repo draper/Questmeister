@@ -126,9 +126,6 @@ local QM = {
         return false
     end,
     log = function() end,
-    migrateFromGrokbotConnect = function()
-        return false
-    end,
     printQuestZoneLog = function() end,
     selectQuestPick = function() end,
     setEliteQuestsShown = function() end,

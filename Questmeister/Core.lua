@@ -1,17 +1,15 @@
 -- Questmeister 0.1.0 (SavedVariables: QUESTMEISTER_DB)
--- Quest optimizer for WoW Forever, split out of Grokbot Connect 0.6.10 on Dec 4 2026.
+-- Quest optimizer for WoW Forever.
 -- Ranks quests (XP per minute, travel and zone proximity, route clustering, trip value),
 -- shows them in the Three Lanes panel (Pick Up, Questing, Turn In), and lets the player
 -- pick a route. Questie is read-only. Shortest Path Forever does all routing and is optional.
--- Grokbot Connect is optional: when it is loaded, Questmeister reads two values from its
--- read-only GrokbotConnect.Telemetry table (see README).
 
 local ADDON_NAME, QM = ...
 if type(QM) ~= "table" then
     QM = {}
 end
 
--- Read ## Version from the TOC at runtime (same method as Grokbot Connect 0.6.8+).
+-- Read ## Version from the TOC at runtime (read from the addon metadata).
 local function tocVersion()
     local value
     local meta = C_AddOns
@@ -241,7 +239,7 @@ local function settingOn(key, default)
     return v and true or false
 end
 
--- Copied unchanged from Grokbot Connect 0.6.10 (no runtime dependency on it).
+-- Shared helpers.
 -- Forever can mark some values secret (combat, instances). Those cannot be
 -- compared, concatenated, or stored. Skip them instead of erroring.
 local function public(v)
@@ -305,37 +303,6 @@ end
 
 local function currentZoneName()
     return public(GetZoneText()) or "Unknown"
-end
-
--- Read-only view of Grokbot Connect telemetry, when that addon is loaded.
--- GrokbotConnect.Telemetry is documented in both READMEs. Missing addon or
--- missing function: nil, never an error.
-local function telemetry()
-    local g = rawget(_G, "GrokbotConnect")
-    local t = type(g) == "table" and g.Telemetry
-    if type(t) == "table" then
-        return t
-    end
-    return nil
-end
-
-local function telemetrySnapshot(key)
-    local t = telemetry()
-    if t and type(t.Snapshot) == "function" then
-        local snap = pcallVal(t.Snapshot, key)
-        if type(snap) == "table" then
-            return snap
-        end
-    end
-    return nil
-end
-
-local function telemetryLastCapturedAt()
-    local t = telemetry()
-    if t and type(t.LastCapturedAt) == "function" then
-        return pcallVal(t.LastCapturedAt)
-    end
-    return nil
 end
 
 -- Suppressed quests (0.2.6.1). Per character, keyed by questID, kept in
@@ -460,5 +427,3 @@ QM.log = log
 QM.pcallVal = pcallVal
 QM.public = public
 QM.settingOn = settingOn
-QM.telemetryLastCapturedAt = telemetryLastCapturedAt
-QM.telemetrySnapshot = telemetrySnapshot

@@ -1,4 +1,4 @@
--- Questmeister Routing.lua (moved from GrokbotConnect.lua 0.6.10 lines 1365-1629; names changed and split edits listed in README).
+-- Questmeister Routing.lua
 local _, QM = ...
 local log, pcallVal, public, settingOn = QM.log, QM.pcallVal, QM.public, QM.settingOn
 

@@ -774,7 +774,7 @@ function LS.placeLanes()
     return f
 end
 
--- Robin's Lanes:Select(questId). The real entry is NAV.TL.Select.
+-- Lanes:Select(questId). The real entry is NAV.TL.Select.
 function LS.click(entry)
     if not entry or not entry.qid then
         return

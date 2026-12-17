@@ -775,7 +775,7 @@ do
     local keep = { Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain }
     Gx.Command = function(a) seen.nav = a end
     Gx.NpcCommand = function(a) seen.npcs = a end
-    Gx.RecordCommand = function(a) seen.navrec = a end
+    Gx.RecordCommand = function(a) seen.roadrec = a end
     qm.ZF.zoneFeedExplain = function(q) seen.why = q end
     SlashCmdList.QUESTMEISTER("nav mapclick test")
     ok(seen.nav == "mapclick test", "slash: 'nav mapclick test' reaches G.Command as 'mapclick test' (got " .. tostring(seen.nav) .. ")")
@@ -785,8 +785,8 @@ do
     ok(seen.why == 12, "slash: 'feed why 12' reaches zoneFeedExplain as 12 (got " .. tostring(seen.why) .. ")")
     SlashCmdList.QUESTMEISTER("npcs clear")
     ok(seen.npcs == "clear", "slash: 'npcs clear' reaches G.NpcCommand as 'clear' (got " .. tostring(seen.npcs) .. ")")
-    SlashCmdList.QUESTMEISTER("navrec on")
-    ok(seen.navrec == "on", "slash: 'navrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.navrec) .. ")")
+    SlashCmdList.QUESTMEISTER("roadrec on")
+    ok(seen.roadrec == "on", "slash: 'roadrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.roadrec) .. ")")
     Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain = keep[1], keep[2], keep[3], keep[4]
 end
 

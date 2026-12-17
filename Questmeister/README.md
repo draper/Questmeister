@@ -1,6 +1,6 @@
 # Questmeister
 
-Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 16001), shown in game as **Questmeister**. Split out of Grokbot Connect 0.6.10 on Dec 4 2026: the Zone Feed ranking (XP per minute, travel distance and zone proximity, route clustering with quest density, trip value), the Three Lanes panel (Pick Up, Questing, Turn In), the turn-in strip, navigation, the world map and minimap buttons, and the new route picker. Grokbot Connect keeps only telemetry.
+Quest optimizer for WoW Forever (official Blizzard, build 1.60.1, Interface 16001), shown in game as **Questmeister**: the Zone Feed ranking (XP per minute, travel distance and zone proximity, route clustering with quest density, trip value), the Three Lanes panel (Pick Up, Questing, Turn In), the turn-in strip, navigation, the world map and minimap buttons, and the new route picker.
 
 Standalone addon, not a Questie plugin. Questie is read-only. Picked routes are planned and guided by Questmeister itself (own road graph, A*, dotted path on the world map, docked route bar); Shortest Path Forever (SPF) is optional: picks go to it only with `navOwn` off and its integration on, and the merged trip still uses it (`API.NavigateRoute`). No AceGUI, no bundled libraries, no keystroke injection. Not published anywhere yet.
 
@@ -9,9 +9,9 @@ Standalone addon, not a Questie plugin. Questie is read-only. Picked routes are 
 Not tested in game yet. Syntax check and stubbed load test (including an A* and arrival test) on the box only.
 
 - **Own navigation, phase 1** (`RoadData.lua`, `Guide.lua`, see SPEC "Questmeister's own navigation"): a pick starts Questmeister's guide. It plans each leg with A* over our own road graph for the capital, Elwynn, Westfall, Redridge and Duskwood (seeded from public Questie spawn coordinates; Redridge and Duskwood rough), draws the path as dots, and guides stop by stop in the docked bar (distance left, compass, Roads or Direct, progress). It updates when you start or stop moving, change zone, open the map, on quest events, when you click the bar, or with `/questmeister nav refresh`. No OnUpdate and no timer. It steps on at each road point, arrives at each stop, re-plans when you stray, and ends on arrival, pickup, objectives done (or moves on to the turn-in), turn-in, Clear or a new click. Off the graph it guides straight and says so. No flight paths, boats, zeppelins or minimap yet.
-- `/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | reload]`, `/questmeister navrec [on | off | clear]`, `/questmeister navmark [label]` (record road points for `tools/navgraph.py`).
+- `/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | reload]`, `/questmeister roadrec [on | off | clear]`, `/questmeister roadmark [label]` (record road points).
 - Settings (options page, Route picker): `navOwn` (default on: Questmeister guides picks; off: picks go to SPF when its integration is on) and `navLiveArrow` / `navDotPulse` (both default off: the live arrow under the bar, and a pulse along the picked dots; each uses a timer while a route is guided, waiting on a ruling about timers).
-- **Dots-only look** (Robin's Dec 5 mockup, approved): routes are spaced dots only, no line, re-sampled in screen pixels on every redraw. Picked dots start 16 px ahead of the player and end 10 px before the diamond; target spacing 14 px (min 10), capped at about 60 with wider spacing on long routes; a dot sits on every path corner with 0.75x gaps on either side, merged if closer than 6 px. Picked dots grow from 4 to 7 px; fill opacity fades from 35% to 100% over the first quarter, with a 1 px dark ring (#0B0F14 at 85%) and the slot color fill. Previews are 3 px hollow rings with a faint 40% dark casing, 20 px spacing, 50% opacity, no growth or fade; on a pick the others are hidden (no fade timer). A three-dot glyph (small, medium, large, in the route color) sits to the left of the route number on the docked bar and on chooser rows. Each stop gets a tiny diamond pin with its number in an offset tag on a short leader, on an opaque backing, above Questie's icons (frame level 2100 or more). Route colors by slot: cyan, white, green, violet, pink. A flat route bar (`NavBar.lua`) docks top center 32 px down; its X hides it without stopping the route. `/run Questmeister.Picker.Lines()` counts Questmeister's dots and pins (it never draws a solid line). An optional pulse (one brighter, slightly larger dot that steps every 0.14 s) is off by default and uses a timer, same rules as the live arrow; `/questmeister nav pulse on` turns it on.
+- **Dots-only look** (Dec 5 mockup, approved): routes are spaced dots only, no line, re-sampled in screen pixels on every redraw. Picked dots start 16 px ahead of the player and end 10 px before the diamond; target spacing 14 px (min 10), capped at about 60 with wider spacing on long routes; a dot sits on every path corner with 0.75x gaps on either side, merged if closer than 6 px. Picked dots grow from 4 to 7 px; fill opacity fades from 35% to 100% over the first quarter, with a 1 px dark ring (#0B0F14 at 85%) and the slot color fill. Previews are 3 px hollow rings with a faint 40% dark casing, 20 px spacing, 50% opacity, no growth or fade; on a pick the others are hidden (no fade timer). A three-dot glyph (small, medium, large, in the route color) sits to the left of the route number on the docked bar and on chooser rows. Each stop gets a tiny diamond pin with its number in an offset tag on a short leader, on an opaque backing, above Questie's icons (frame level 2100 or more). Route colors by slot: cyan, white, green, violet, pink. A flat route bar (`NavBar.lua`) docks top center 32 px down; its X hides it without stopping the route. `/run Questmeister.Picker.Lines()` counts Questmeister's dots and pins (it never draws a solid line). An optional pulse (one brighter, slightly larger dot that steps every 0.14 s) is off by default and uses a timer, same rules as the live arrow; `/questmeister nav pulse on` turns it on.
 - Strip text trimmed: a single route has no filler label ("1 ~1.2 min straight-line, N"); the note line only speaks when something is missing.
 - Pick Up "Same area" bars are segmented: one 19 px segment per 21 px row, 2 px apart, same colors, grouping and titles.
 
@@ -23,13 +23,13 @@ Not tested in game yet. Syntax check and stubbed logic tests only on the box.
 - Shortest Path routes are cancelled only on purpose: a new quest click, a pick right before its send, the Clear buttons, `/questmeister trip clear`, or the merged trip that sent the route emptying. Map events and the box hiding never cancel. A route sent by the picker is never cancelled by the trip logic.
 - Every click on a numbered row or map pin prints exactly one chat line (sent, refused, not sent, or ignored with the reason). The pick is only recorded after Shortest Path Forever accepts it, and a Lua error inside a pick is printed instead of failing silently. `/run Questmeister.Picker.Pick(1)` picks route 1 for testing.
 - The preview layer sits above OpenMap's stitched art (OpenMapAPI.ArtTopLevel, checked on every draw). On the stitched map, preview points up to one zone width past the shown map are placed with OpenMapAPI.CanvasFromWorldPos instead of being dropped.
-- Pick Up groups quests whose givers stand relatively close (Robin's Option A): a dim "Same area" sub-header and a thin colored bar on the left of the group's rows, with the rest under "Scattered".
+- Pick Up groups quests whose givers stand relatively close (Option A): a dim "Same area" sub-header and a thin colored bar on the left of the group's rows, with the rest under "Scattered".
 
 ## Version 0.2.0 (Dec 4 2026): stale-route and preview fixes
 
 Not tested in game yet. Syntax and stubbed load test only on the box.
 
-- Clicking a quest now clears the previous click first (`PK.ClearAll`): picker previews, pins and box, the merged trip, and the Shortest Path Forever route owned by Questmeister (also the old owner name Grokbot Connect). `NAV.Clear` calls SPF `API.Cancel` directly.
+- Clicking a quest now clears the previous click first (`PK.ClearAll`): picker previews, pins and box, the merged trip, and the Shortest Path Forever route owned by Questmeister. `NAV.Clear` calls SPF `API.Cancel` directly.
 - Picking a route always cancels the old SPF route before sending the new one. An emptied trip cancels its route.
 - Questmeister never opens, toggles or switches the world map. Open the map yourself to see the previews.
 - Preview lines retry (C_Timer.After, bounded) until the map layer has a size, and redraw on map show, map change and size change. The picker box reports "Drew N of M" from real counts.
@@ -38,19 +38,19 @@ Not tested in game yet. Syntax and stubbed load test only on the box.
 
 Not tested in game yet. Built and checked on the box only (syntax, TOC files, cross-addon globals, stubbed load test).
 
-- Everything that moved behaves as it did in Grokbot Connect 0.6.10, except the renames below and the route picker, which is on by default.
+- The route picker is on by default.
 - Route picker (the picker model): see "Route picker" below.
-- Includes the Grokbot Connect 0.6.11 layout (Dec 4 2026) in `Lanes.lua`: Questing cards 26 px (step 28), Turn In rows 24 px (step 26). Ranking code is unchanged. SPEC.md carries known bug 4 (Pick Up ranking ignores travel distance), documented only.
+- Includes the 0.6.11 layout (Dec 4 2026) in `Lanes.lua`: Questing cards 26 px (step 28), Turn In rows 24 px (step 26). Ranking code is unchanged. SPEC.md carries known bug 4 (Pick Up ranking ignores travel distance), documented only.
 
 ## Install
 
-Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\Questmeister`. The key-assignment XML is new, so a full client restart is needed the first time (`/reload` is not enough). Grokbot Connect is optional; install 0.7.0-dev of it at the same time so the quest commands are not doubled (0.6.10 still contains the old optimizer).
+Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\Questmeister`. The key-assignment XML is new, so a full client restart is needed the first time (`/reload` is not enough).
 
 ## Files (load order, from `Questmeister.toc`)
 
 | File | What |
 | --- | --- |
-| `Core.lua` | Version, `QUESTMEISTER_DB`, defaults, shared helpers, key-assignment labels, read-only Grokbot Connect view, one-time settings copy |
+| `Core.lua` | Version, `QUESTMEISTER_DB`, defaults, shared helpers, key-assignment labels |
 | `Routing.lua` | SPF bridge: `Questmeister.RouteTo` |
 | `SeenData.lua` | ForeverDB 0.80.0 player-seen quest spots (data) |
 | `TurnIns.lua` | Turn-in and objective stop lookups |
@@ -73,23 +73,22 @@ Copy the `Questmeister` folder to `World of Warcraft\_forever_\Interface\AddOns\
 | `media/qm-dot.tga`, `media/qm-ring.tga`, `media/qm-diamond.tga` | Our own filled dot, hollow ring, and pin diamond (white with alpha, tinted per route) |
 | `qm-icon-64.tga` | Singularity Bang (byte copy of `gbc-icon-64.tga`) on the minimap and world map buttons |
 
-Each moved file starts with a comment naming its 0.6.10 line range. Files share locals through the addon's private namespace table (`local _, QM = ...`); the import line at the top and the export lines at the bottom are split plumbing, not an API.
+Files share locals through the addon's private namespace table (`local _, QM = ...`); the import line at the top and the export lines at the bottom are split plumbing, not an API.
 
 ## Saved data
 
-`QUESTMEISTER_DB` (file `SavedVariables\Questmeister.lua`): `settings`, `questPickList` (custom pick list, if any), `questTimes` (learned quest times), `migratedFromGrokbotConnect`. Trips, picker state and the Zone Feed cache are session-only.
+`QUESTMEISTER_DB` (file `SavedVariables\Questmeister.lua`): `settings`, `questPickList` (custom pick list, if any), `questTimes` (learned quest times). Trips, picker state and the Zone Feed cache are session-only.
 
-The one-time copy of optimizer settings from Grokbot Connect's older saved data was removed in 0.2.6.8. Settings already copied into `QUESTMEISTER_DB` stay there. `/questmeister status` still reports that earlier copy if the saved marker is present.
 
 ## Commands
 
-`/questmeister` with: `quests` (also `quest`, `log`, `questlog`, `lanes`), `quests old`, `quests print`, `quests elites [on|off]`, `quest N`, `picks` / `list`, `feed`, `feed N`, `feed why <questID>`, `feed status`, `feed on|off`, `goal xp`, `goal rep <faction>`, `picker`, `picker on|off`, `picker routes N` (1 to 5), `picker clear`, `trip`, `trip clear`, `trip reroute`, `trip show`, `strip`, `times`, `options`, `minimap [on|off]`, `status`, `verbose [off]`. These are the 0.6.10 `/grokbotconnect` quest words, unchanged apart from the command name.
+`/questmeister` with: `quests` (also `quest`, `log`, `questlog`, `lanes`), `quests old`, `quests print`, `quests elites [on|off]`, `quest N`, `picks` / `list`, `feed`, `feed N`, `feed why <questID>`, `feed status`, `feed on|off`, `goal xp`, `goal rep <faction>`, `picker`, `picker on|off`, `picker routes N` (1 to 5), `picker clear`, `trip`, `trip clear`, `trip reroute`, `trip show`, `strip`, `times`, `options`, `minimap [on|off]`, `status`, `verbose [off]`.
 
 No short alias yet: `/qm` and similar were not checked against other addons, so none is registered (open decision).
 
 ## Macros
 
-Same rule as Grokbot Connect: the addon name goes only in the macro name, never in the macro text. The text calls the real command.
+Macro rule: the addon name goes only in the macro name, never in the macro text. The text calls the real command.
 
 | Macro name | Macro text |
 | --- | --- |
@@ -97,11 +96,10 @@ Same rule as Grokbot Connect: the addon name goes only in the macro name, never 
 | `QM Picker` | `/questmeister picker` |
 | `QM Trip` | `/questmeister trip` |
 
-Questmeister does not create macros. An old `GBC Quests` macro (text `/grokbotconnect quests`) keeps working with Grokbot Connect 0.7.0-dev because it forwards quest words to Questmeister; rename it to `QM Quests` with `/questmeister quests`.
 
 ## Key assignment
 
-The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS` ("Toggle Quests (Three Lanes)") in its own "Questmeister" category, same pattern as Grokbot Connect 0.6.10, calling `Questmeister.ToggleMain()` — the same function the neon Q button uses. No key is pre-set. Grokbot Connect 0.7.0-dev has no key-assignment file any more; a key assigned to the old Grokbot Connect entry does not carry over.
+The key-assignment file (`B*.xml` in this folder) registers `QUESTMEISTER_QUESTS` ("Toggle Quests (Three Lanes)") in its own "Questmeister" category, calling `Questmeister.ToggleMain()` — the same function the neon Q button uses. No key is pre-set.
 
 ## Route picker
 
@@ -127,12 +125,11 @@ Where candidates come from, labelled honestly:
 
 Build stamp, load-time graph check, and a compressed road sampler. Local work only; not installed on a live client yet. Syntax check and stub tests on the box only. The first sampler pass in this release is a stub run, not a live walk.
 
-- **Build stamp.** `QM.NAV_ROADS` now has `clientBuild` (the `GetBuildInfo` build at the time the data was written; currently 71309) plus the existing `version` integer (data version, still 2). Walk recordings in `QUESTMEISTER_DB.navRecord` get the same pair (`clientBuild`, `dataVer`) at the moment recording starts or a sample is stored.
+- **Build stamp.** `QM.NAV_ROADS` now has `clientBuild` (the `GetBuildInfo` build at the time the data was written; currently 71309) plus the existing `version` integer (data version, still 2). Walk recordings in `QUESTMEISTER_DB.roadRecord` get the same pair (`clientBuild`, `dataVer`) at the moment recording starts or a sample is stored.
 - **Load-time check.** After `PLAYER_LOGIN`, a short `C_Timer.After` compares this client's `GetBuildInfo` build with the stamps on RoadData and on any stored recording. The existing graph resolve pass (`G.graph()`, the same one that counts "entries skipped" on `/questmeister nav status`) is rebuilt and run. If the builds do not match, or if any node or edge fails to resolve to a world position, Questmeister posts one quiet warning to the chat frame (`DEFAULT_CHAT_FRAME:AddMessage`, once per session). It never uses RaidWarning, UIErrorsFrame, or a banner at the top of the screen.
-- **Sampler.** With `/questmeister navrec on`, a 1 s `C_Timer` ticker (never an OnUpdate script) stores compressed samples in `navRecord.packed`. Event points (start, stop, zone, mark) still go to `navRecord.pts` for `tools/navgraph.py`. Each sample logs uiMapID, map x/y, zone and subzone text, swim / fly / mount / closed-space flags when those APIs exist, and an ADT tile derived from world yards (64x64 tiles per continent, 533.33 yd each, centre offset 32). Height is stored only when `UnitPosition` returns a third number; if the client omits it or it is not a number, height is left empty. The 16001 client does not expose walkability or ADT surface flags; tile numbers are context only. Packed data is delta-encoded into a string, capped at 120000 characters and 5000 samples, and is called compressed.
-- **Telemetry export (unconfirmed with Thomas).** No agreed pipeline or remote format was located in the repo or in Thomas's notes for these road samples. Grokbot Connect's `Telemetry` API is character snapshots only, and addons cannot open a network connection, so samples leave the client only via SavedVariables at logout or `/reload`. The export below is documented so a copy of `QUESTMEISTER_DB.navRecord` can be handed over; it is **unconfirmed with Thomas** and should not be treated as a locked spec.
+- **Sampler.** With `/questmeister roadrec on`, a 1 s `C_Timer` ticker (never an OnUpdate script) stores compressed samples in `roadRecord.packed`. Event points (start, stop, zone, mark) still go to `roadRecord.pts` for the road graph. Each sample logs uiMapID, map x/y, zone and subzone text, swim / fly / mount / closed-space flags when those APIs exist, and an ADT tile derived from world yards (64x64 tiles per continent, 533.33 yd each, centre offset 32). Height is stored only when `UnitPosition` returns a third number; if the client omits it or it is not a number, height is left empty. The 16001 client does not expose walkability or ADT surface flags; tile numbers are context only. Packed data is delta-encoded into a string, capped at 120000 characters and 5000 samples, and is called compressed.
 
-### Compressed pack format (`navRecord.packed`, dataVer 1)
+### Compressed pack format (`roadRecord.packed`, dataVer 1)
 
 The string starts with a header, then records separated by `;`:
 
@@ -143,9 +140,9 @@ QM1|<dataVer>|<clientBuild>|<session>
 ;S,<session>
 ```
 
-`A` is an absolute sample (first of a session). `D` stores deltas from the previous sample (`zfield` / tile fields may be empty, a signed delta, or `A` plus an absolute value when the previous sample had no value). `S` starts a later session; the next sample is absolute. Units: `t10` is tenths of a second, `x10`/`y10` are map percent times 10 (same scale as `pts`), `z10` is height times 10. `k` is 0 tick, 1 start, 2 stop, 3 zone, 4 mark. Flags: 1 swim, 2 fly, 4 mounted, 8 closed-space, 16 height present. Zone and subzone names live in `navRecord.places` and are referred to by a 1-based slot (`0` means none / same as stored).
+`A` is an absolute sample (first of a session). `D` stores deltas from the previous sample (`zfield` / tile fields may be empty, a signed delta, or `A` plus an absolute value when the previous sample had no value). `S` starts a later session; the next sample is absolute. Units: `t10` is tenths of a second, `x10`/`y10` are map percent times 10 (same scale as `pts`), `z10` is height times 10. `k` is 0 tick, 1 start, 2 stop, 3 zone, 4 mark. Flags: 1 swim, 2 fly, 4 mounted, 8 closed-space, 16 height present. Zone and subzone names live in `roadRecord.places` and are referred to by a 1-based slot (`0` means none / same as stored).
 
-To export for Thomas: after `/reload`, copy the `["navRecord"]` table from `WTF/Account/<account>/SavedVariables/Questmeister.lua`. Leave `pts` as-is for `tools/navgraph.py`. Do not invent a remote endpoint.
+To export: after `/reload`, copy the `["roadRecord"]` table from `WTF/Account/<account>/SavedVariables/Questmeister.lua`. Leave `pts` as-is. Do not invent a remote endpoint.
 
 ### What a live 16001 run can and cannot capture
 
@@ -171,7 +168,7 @@ Lodestar V1: the minimized Pick Up / Questing / Turn In flow, as a stack under t
 
 - **Panel.** `Lodestar.lua` (`QuestmeisterLodestar`) sits 18 px under the minimap cluster (`TOPRIGHT` to the cluster's `BOTTOMRIGHT`), never at the top of the screen. Strata is MEDIUM. It is the compact view of the three-lane flow: one row per tracked quest, default 3 (setting `lodestarRows`, 1 to 4). The guided or last-clicked quest occupies the 56 px top row; the rest are 26 px compact rows, nearest first.
 - **Rows.** Each row uses its lane colour: Pick Up `#87CCFF`, Questing `#B8A6FF`, Turn In `#7ED4A0`. Compact rows show a 12x12 lane glyph (`media/glyph-pick.tga`, `glyph-quest.tga`, `glyph-turn.tga`, tinted with `SetVertexColor`). Every row has its own live arrow (`Interface\Minimap\MinimapArrow`, `SetRotation`) and a yards label. Arrows are re-aimed with `C_Timer.NewTicker(0.1)` while the panel is shown, never `OnUpdate`. Angle and yards reuse `G.compass` / `G.aimTexture` and `NAV.yards` (guided yards come from `G.BarInfo` when that quest is the active route). Fonts are FRIZQT on the top title and ARIALN elsewhere, with a 1 px black text shadow.
-- **Click and close.** A row click parks Three Lanes beside the panel (`TOPRIGHT` to the panel's `TOPLEFT` at (-12, 0)), selects that quest, and starts its route through `NAV.TL.Select` (the real name for Robin's `Lanes:Select`). The panel owns no routing. Escape or the Three Lanes X closes Three Lanes only; the stack stays on that quest and the route keeps running.
+- **Click and close.** A row click parks Three Lanes beside the panel (`TOPRIGHT` to the panel's `TOPLEFT` at (-12, 0)), selects that quest, and starts its route through `NAV.TL.Select`. The panel owns no routing. Escape or the Three Lanes X closes Three Lanes only; the stack stays on that quest and the route keeps running.
 - **Chrome.** `ApplyNeonChrome` with Light 73% fill on the wrap only: one rim and one glow, tray-matched glow numbers. Hover is a lane-colour wash on the row. While Three Lanes is open, the chosen row also gets a 3 px lane accent and the wrap uses the selected chrome state. Gold is only the top-pick star (`#F4C542`). Elite is an orange `+` only.
 - **Coexistence with the docked route bar.** The NavBar is not removed. Default `navBarAt` stays `panel` (hangs under Three Lanes when that pane is open). When Lodestar is shown and the bar would otherwise hang under the minimap cluster, it hangs under Lodestar instead so the two do not overlap. `navBarAt = top` is unchanged. Settings: `lodestar` (on by default), `lodestarRows` (1 to 4, default 3). `/questmeister lodestar [on|off]`.
 - **Not in this pass.** Pinned slots, flight and cross-zone wings, elite-variant chrome, a 0.12 s fade (alpha on the whole neon frame is not used), the hover menu, and shift-click skip. A full client restart is required for the new `Lodestar.lua` toc entry and the new glyph media files.
@@ -204,22 +201,18 @@ Route pins on the world map (pickup, turn-in and objective-group stops) are now 
 
 ## Work in 0.2.6.5 (Dec 6 2026)
 
-A guided route from Menethil Harbor to Whelgar's Excavation Site ran round the south side of the central marsh, along the foot of the southern hills, and only then turned north. The cause was in `RoadData.lua`: the Menethil road nodes `wl_w2` (25.0, 66.5) and `wl_w3` (36.0, 64.5) sit on the south side of the marsh (they serve the Dun Algaz road), and the only link to Whelgar's (`wl_whel`, 39.0, 52.0) left from `wl_w3`. The dots are Questmeister's own road plan (`Guide.lua`, drawn by `Picker.lua`); Shortest Path Forever is not involved. Fix: one new edge, `wl_w1 wl_whel`, joining two nodes that were already in the file. No node was added, moved or removed, and no data came from Shortest Path Forever. The edge is a straight line over the open ground, so the Wetlands graph stays "approximate, low" until it is walked and recorded (`/questmeister navrec`, `tools/navgraph.py`). The Dun Algaz and Dun Modr roads are unchanged. Road data stamp unchanged (data version 2, client build 71309). Existing files only, so /reload is enough. Test: `tools/test_wetlands_route.lua`.
+A guided route from Menethil Harbor to Whelgar's Excavation Site ran round the south side of the central marsh, along the foot of the southern hills, and only then turned north. The cause was in `RoadData.lua`: the Menethil road nodes `wl_w2` (25.0, 66.5) and `wl_w3` (36.0, 64.5) sit on the south side of the marsh (they serve the Dun Algaz road), and the only link to Whelgar's (`wl_whel`, 39.0, 52.0) left from `wl_w3`. The dots are Questmeister's own road plan (`Guide.lua`, drawn by `Picker.lua`); Shortest Path Forever is not involved. Fix: one new edge, `wl_w1 wl_whel`, joining two nodes that were already in the file. No node was added, moved or removed, and no data came from Shortest Path Forever. The edge is a straight line over the open ground, so the Wetlands graph stays "approximate, low" until it is walked and recorded (`/questmeister roadrec`). The Dun Algaz and Dun Modr roads are unchanged. Road data stamp unchanged (data version 2, client build 71309). Existing files only, so /reload is enough. Test: `tools/test_wetlands_route.lua`.
 
 ## Interfaces
 
-Neither addon needs the other.
+Questmeister works on its own.
 
-- **Questmeister reads Grokbot Connect** (`GrokbotConnect.Telemetry`, API_VERSION 1, read-only): `Snapshot(key)` as the last fallback for equipped item level (elite demotion), and `LastCapturedAt()` for the "Data saved N min ago" line in Three Lanes. Without Grokbot Connect those fall back to "none" and "No data saved yet".
-- **Questmeister exposes** `Questmeister` (API_VERSION 1): `Version`, `ShowQuestLog`, `RefreshQuestLog`, `PrintQuestLog`, `ShowOldQuestList`, `RankQuestZones`, `ZoneFeed`, `ZoneFeedAdapter`, `RouteZoneFeedPick`, `RouteTo`, `RouteToQuestGiver`, `QuestPickList`, `SetQuestPickList`, `SelectQuestPick`, `ShowQuestPickList`, `RefreshQuestPickList`, `Trip`, `ClearTrip`, `OpenOptions`, `Picker.Open/Clear/Candidates`. These are the 0.6.10 `GrokbotConnect.*` functions under the new name. Grokbot Connect only calls `SlashCmdList.QUESTMEISTER` to forward old quest commands.
+- **Questmeister exposes** `Questmeister` (API_VERSION 1): `Version`, `ShowQuestLog`, `RefreshQuestLog`, `PrintQuestLog`, `ShowOldQuestList`, `RankQuestZones`, `ZoneFeed`, `ZoneFeedAdapter`, `RouteZoneFeedPick`, `RouteTo`, `RouteToQuestGiver`, `QuestPickList`, `SetQuestPickList`, `SelectQuestPick`, `ShowQuestPickList`, `RefreshQuestPickList`, `Trip`, `ClearTrip`, `OpenOptions`, `Picker.Open/Clear/Candidates`.
 
 ## What changed in the move (everything else is byte-for-byte the 0.6.10 code)
 
-- Renames in moved code: `GrokbotConnect` to `Questmeister` (global table, frame names such as `QuestmeisterLanesFrame`, `QuestmeisterMinimapButton`, `QuestmeisterMapButton`, `QuestmeisterOptionsPanel`, the LibDBIcon name), "Grokbot Connect" to "Questmeister" (chat prefix, tooltips, SPF route owner), `/grokbotconnect` to `/questmeister`, the older Grokbot Connect saved-data name to `QUESTMEISTER_DB`, `NAV.GBC_MAP_ICON` to `NAV.QM_MAP_ICON` and the icon path.
-- `PickList.lua`: the item-level fallback reads `GrokbotConnect.Telemetry.Snapshot` instead of Grokbot Connect's saved character snapshots.
-- `Lanes.lua`: "Data saved" reads `GrokbotConnect.Telemetry.LastCapturedAt` instead of Grokbot Connect's saved capture time.
 - `Panel.lua`: owns `questLogFrame`, `questLogSelectedID` and `questLogRefreshQueued` (declared in the quest log helpers before) and the repaint-on-quest-events frame (was after Three Lanes); `Navigation.lua` sets the highlighted quest through `setQuestLogSelectedID`.
-- Options: Questmeister has its own options page (Integrations, the 0.6.10 navigation column, Route picker). Grokbot Connect's page lost those.
+- Options: Questmeister has its own options page (Integrations, the 0.6.10 navigation column, Route picker).
 
 ## Known issues carried over (not fixed in the split)
 
@@ -232,13 +225,13 @@ Everything above. Checked on the box: `luac5.1 -p`, TOC file lists, cross-addon 
 
 ## About screen (Dec 7 2026, toc stays at 0.2.6.5)
 
-New `About.lua`: an About frame with the name and version (read from the toc with GetAddOnMetadata, so it stays right), a credits line (Author Ed Draper; description copy by Thomas; upload images by Robin; engineering by Dexter and Mallory), a one-line summary, a live Questie status (detected or not, with its version when the client gives one, and where to get it: CurseForge, extracted into `_forever_\Interface\AddOns`), and a CurseForge pointer. Open it by clicking the Questmeister title at the top of Three Lanes (hover brightens the title and shows "About Questmeister") or with `/questmeister about`. Bare `/qm` is unchanged. Esc or the X closes it. It sits mid-screen, has no OnUpdate, and will not open in combat. The CurseForge address is one constant, `QM.About.CURSEFORGE_URL` in `About.lua`, nil for now ("CurseForge page: coming soon"); once it is set, the frame shows a read-only box with the address selected for Ctrl+C. The title is a button over the title text; it takes the same session drag as the header, and the Rescan button beside it is untouched. New file, so a full client restart is needed. The toc version bump waits until ship time. Test: `tools/test_about.lua`.
+New `About.lua`: an About frame with the name and version (read from the toc with GetAddOnMetadata, so it stays right), a credits line (Author Ed Draper), a one-line summary, a live Questie status (detected or not, with its version when the client gives one, and where to get it: CurseForge, extracted into `_forever_\Interface\AddOns`), and a CurseForge pointer. Open it by clicking the Questmeister title at the top of Three Lanes (hover brightens the title and shows "About Questmeister") or with `/questmeister about`. Bare `/qm` is unchanged. Esc or the X closes it. It sits mid-screen, has no OnUpdate, and will not open in combat. The CurseForge address is one constant, `QM.About.CURSEFORGE_URL` in `About.lua`, nil for now ("CurseForge page: coming soon"); once it is set, the frame shows a read-only box with the address selected for Ctrl+C. The title is a button over the title text; it takes the same session drag as the header, and the Rescan button beside it is untouched. New file, so a full client restart is needed. The toc version bump waits until ship time. Test: `tools/test_about.lua`.
 
 ## Work in 0.2.6.6 (Dec 7 2026): the Wetlands roads, and where a route starts
 
 A screenshot showed a route from just north-east of Menethil Harbor to a pin south of Whelgar's. The dots first ran south to the town, then in one straight line over the hills to the pin. Two causes. (1) The Wetlands road nodes were hand-placed and most of them were not on the road: `wl_w1` sits in the bay, `wl_w2`, `wl_w3` and `wl_mid` in the Whelgar hills, and my 0.2.6.5 edge `wl_w1 wl_whel` was a straight line over open hills, not a road. (2) A route joined the graph at nodes only, and an off-road yard costs 1.6 road yards, so standing on a road a little past a node it was cheaper to go back to that node first.
 
-Fix, data: the Wetlands roads are now traced from the game's own Wetlands map art (the tan road), mapped to zone coordinates with the Menethil Harbor flight point (9.5, 59.7), Dun Modr (49.9, 18.3) and Whelgar's (38.8, 52.4) as anchors and checked against Dun Algaz (55.7, 75.1). Gone: `wl_w1`, `wl_w2`, `wl_w3`, `wl_mid`, the old `wl_s1` to `wl_s3`, `wl_n1`, `wl_n2` and every old Wetlands edge. New: the east road `wl_e1` (10.0, 54.8) to `wl_e15` (47.5, 40.6) out of Menethil and along the south edge of the marsh, the junction `wl_j` (51.8, 41.7), the north road `wl_n1` to `wl_n10` (to Dun Modr and the Span) and the Dun Algaz road `wl_s1` to `wl_s12`. Whelgar's hangs off the east road by one spur, `wl_e13` (39.6, 38.9) to `wl_whel`, over open ground (360 yd); Dun Modr and the Span hang off the north road by short spurs. `wl_men`, `wl_whel`, `wl_algaz`, `wl_algaz_s`, `wl_modr` and `wl_span` did not move. The zone stays "approximate, low" until it is walked and recorded (`/questmeister navrec`). Road data stamp unchanged.
+Fix, data: the Wetlands roads are now traced from the game's own Wetlands map art (the tan road), mapped to zone coordinates with the Menethil Harbor flight point (9.5, 59.7), Dun Modr (49.9, 18.3) and Whelgar's (38.8, 52.4) as anchors and checked against Dun Algaz (55.7, 75.1). Gone: `wl_w1`, `wl_w2`, `wl_w3`, `wl_mid`, the old `wl_s1` to `wl_s3`, `wl_n1`, `wl_n2` and every old Wetlands edge. New: the east road `wl_e1` (10.0, 54.8) to `wl_e15` (47.5, 40.6) out of Menethil and along the south edge of the marsh, the junction `wl_j` (51.8, 41.7), the north road `wl_n1` to `wl_n10` (to Dun Modr and the Span) and the Dun Algaz road `wl_s1` to `wl_s12`. Whelgar's hangs off the east road by one spur, `wl_e13` (39.6, 38.9) to `wl_whel`, over open ground (360 yd); Dun Modr and the Span hang off the north road by short spurs. `wl_men`, `wl_whel`, `wl_algaz`, `wl_algaz_s`, `wl_modr` and `wl_span` did not move. The zone stays "approximate, low" until it is walked and recorded (`/questmeister roadrec`). Road data stamp unchanged.
 
 Fix, planner (`Guide.lua`, every zone): `G.near(p, other)` now ranks entry nodes by the whole detour (off-road yards to the node plus the node's distance to where the walk is going), and a new trim drops the first road node when you are already on the road past it (within 120 yd of the line to the next node). In the old code 15 of 87 road edges checked sent the walker back to the node to the rear first. The Wetlands also get the capital-wall off-road weight (3), so a route no longer cuts over the marsh or hills when a road is near. Existing files only, so /reload is enough. Test: `tools/test_wetlands_route.lua`.
 

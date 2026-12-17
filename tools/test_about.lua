@@ -412,9 +412,10 @@ end
 -- ---------------------------------------------------------------- credits and summary
 do
     local d = A.info()
-    for _, w in ipairs({ "Ed Draper", "Thomas", "Robin", "Dexter", "Mallory", "Author", "Description copy", "Upload images", "Engineering" }) do
+    for _, w in ipairs({ "Ed Draper", "Author" }) do
         ok(has(d.credits, w), "credits line mentions " .. w)
     end
+    ok(d.credits == "Author Ed Draper", "credits line is only the author (got " .. tostring(d.credits) .. ")")
     ok(has(d.summary, "own path data") and has(d.summary, "Pick Up")
         and has(d.summary, "Questing") and has(d.summary, "Turn In"), "summary names its own path data and the three lanes")
 end
@@ -541,7 +542,6 @@ do
     QM.db = function() return QUESTMEISTER_DB end
     QM.eliteQuestsShown = function() return false end
     QM.log = function() end
-    QM.migrateFromGrokbotConnect = function() return false end
     QM.printQuestZoneLog = function() end
     QM.selectQuestPick = function() end
     QM.setEliteQuestsShown = function() end

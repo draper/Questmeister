@@ -1,4 +1,4 @@
--- Questmeister TurnIns.lua (moved from GrokbotConnect.lua 0.6.10 lines 5374-5670; names changed and split edits listed in README).
+-- Questmeister TurnIns.lua
 local _, QM = ...
 local QF_SEEN, asNumber, captureQuestLog, firstId, log, normalizePoint = QM.QF_SEEN, QM.asNumber, QM.captureQuestLog, QM.firstId, QM.log, QM.normalizePoint
 local pcallVal, public, questGiverStop, settingOn, spawnStop, spfApi = QM.pcallVal, QM.public, QM.questGiverStop, QM.settingOn, QM.spawnStop, QM.spfApi

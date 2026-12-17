@@ -199,7 +199,7 @@ for _, spec in ipairs({
     ok(after:match("QM%.scaleFrame") ~= nil, spec[2]:gsub('"', "") .. " asks for the saved scale when created")
 end
 local toc = readAll("Questmeister.toc")
-ok(toc:match("## Version: 0%.2%.7%.7") ~= nil and toc:match("Interface: 16001") ~= nil, "toc is 0.2.7.7 on interface 16001")
+ok(toc:match("## Version: 0%.2%.7%.6") ~= nil and toc:match("Interface: 16001") ~= nil, "toc is 0.2.7.6 on interface 16001")
 
 io.write(string.format("RESULT %d passed, %d failed\n", passed, failed))
 if failed > 0 then

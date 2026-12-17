@@ -5,8 +5,7 @@ local db, eliteQuestsShown, log, printQuestZoneLog, selectQuestPick = QM.db, QM.
 local setEliteQuestsShown, settingOn, toggleQuestLogFrame, toggleQuestPickFrame = QM.setEliteQuestsShown, QM.settingOn, QM.toggleQuestLogFrame, QM.toggleQuestPickFrame
 
 -- Questmeister options page, slash commands and start-up.
--- Slash branches are the optimizer branches of Grokbot Connect 0.6.10's /grokbotconnect,
--- renamed to /questmeister, plus verbose and picker. Macro convention: the Questmeister
+-- Slash branches are the optimizer branches, under /questmeister, plus verbose and picker. Macro convention: the Questmeister
 -- prefix goes only in macro names (for example "QM Quests"); macro text calls the real
 -- command (/questmeister quests). Questmeister never creates or edits macros itself.
 
@@ -176,7 +175,7 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "feed" or msg == "zonefeed" or msg == "feed print" then
         ZF.printZoneFeed()
     elseif msg == "feed on" or msg == "feed off" then
-        -- Kept from Grokbot Connect 0.6.10 unchanged. Open decision: the mandatory
+        -- Kept unchanged. Open decision: the mandatory
         -- baseline says the feed has no off switch; this command predates that rule.
         store.settings.zoneFeed = (msg == "feed on")
         ZF.zoneFeedCache.signature = nil
@@ -231,12 +230,12 @@ SlashCmdList.QUESTMEISTER = function(msg)
         NAV.PK.Debug()
     elseif msg == "nav" or msg:match("^nav ") then
         NAV.G.Command(strtrim((msg:gsub("^nav", "", 1))))
-    elseif msg == "navrec" or msg:match("^navrec ") then
-        NAV.G.RecordCommand(strtrim((msg:gsub("^navrec", "", 1))))
+    elseif msg == "roadrec" or msg:match("^roadrec ") then
+        NAV.G.RecordCommand(strtrim((msg:gsub("^roadrec", "", 1))))
     elseif msg == "npcs" or msg:match("^npcs ") then
         NAV.G.NpcCommand(strtrim((msg:gsub("^npcs", "", 1))))
-    elseif msg == "navmark" or msg:match("^navmark ") then
-        local label = strtrim((msg:gsub("^navmark", "", 1)))
+    elseif msg == "roadmark" or msg:match("^roadmark ") then
+        local label = strtrim((msg:gsub("^roadmark", "", 1)))
         local ok = NAV.G.record("mark", label ~= "" and label or nil)
         print(P .. (ok and ("marked this spot" .. (label ~= "" and (": " .. label) or "") .. " (" .. #NAV.G.rec().pts .. " road points)") or "could not mark: position unknown"))
     elseif msg:match("^quest") then
@@ -339,11 +338,9 @@ SlashCmdList.QUESTMEISTER = function(msg)
             Questmeister.OpenAbout()
         end
     elseif msg == "version" or msg == "status" then
-        local m = store.migratedFromGrokbotConnect
-        print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off")
-            .. ", settings copied from Grokbot Connect: " .. (type(m) == "table" and (tostring(m.copied) .. " values") or "not yet"))
+        print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | navrec [on|off|clear] | navmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | roadrec [on|off|clear] | roadmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status | verbose | verbose off")
     end
 end
 

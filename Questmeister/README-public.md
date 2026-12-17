@@ -56,6 +56,3 @@ Questmeister lists Questie as an optional dependency on purpose. If it were a ha
 ## Credits
 
 - Author Ed Draper
-- Description copy by Thomas
-- Upload images by Robin
-- Engineering by Dexter and Mallory

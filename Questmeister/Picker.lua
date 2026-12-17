@@ -26,8 +26,6 @@ local settingOn, spfApi = QM.settingOn, QM.spfApi
 
 local PK = { dots = {}, pins = {}, rows = {}, gen = 0, retries = 0 }
 NAV.PK = PK
--- 0.2.0: a route left by the old Grokbot Connect optimizer used this owner name.
-PK.OLD_OWNER = "Grokbot Connect"
 -- Preview retry: the map layer can have zero size on the frame the map opens.
 PK.RETRY_MAX = 8
 PK.RETRY_SECONDS = 0.25
@@ -49,7 +47,7 @@ PK.COLORS = {
     { 0.80, 0.55, 1.00 }, -- violet
     { 1.00, 0.49, 0.71 }, -- pink #FF7EB6
 }
--- Robin's dots-only look (approved Dec 5 2026). Our own textures (media/).
+-- Dots-only look (approved Dec 5 2026). Our own textures (media/).
 PK.TEX_DOT = "Interface\\AddOns\\Questmeister\\media\\qm-dot"
 PK.TEX_RING = "Interface\\AddOns\\Questmeister\\media\\qm-ring"
 PK.TEX_DIAMOND = "Interface\\AddOns\\Questmeister\\media\\qm-diamond"
@@ -1708,7 +1706,7 @@ function PK.Draw()
 end
 
 -- ---------------------------------------------------------------- route labels
--- Dec 5 2026 (Robin): the route pane at the bottom of the main panel is gone. Route 1
+-- Dec 5 2026: the route pane at the bottom of the main panel is gone. Route 1
 -- is picked at once; map pins switch to another route. Row text (PK.rowText) is still built
 -- here for the next-step popup and the tests.
 
@@ -1749,13 +1747,13 @@ end
 
 -- ---------------------------------------------------------------- flow
 -- Wipe everything a previous click left: the picker's own previews, pins and
--- state, the merged trip, and any Shortest Path Forever route owned by Questmeister (or by
--- the old Grokbot Connect optimizer). Never touches the world map frame. PK.Open sets the
+-- state, the merged trip, and any Shortest Path Forever route owned by Questmeister.
+-- Never touches the world map frame. PK.Open sets the
 -- new target and candidates AFTER this, so nothing new is lost.
 function PK.ClearAll()
     PK.Clear()
     NAV.Clear(true) -- empties NAV.sel, routedSig, routedFirst and cancels the SPF route
-    NAV.CancelSPF(PK.OLD_OWNER)
+    NAV.CancelSPF()
 end
 
 -- The quest's NPC or object has no known spot: say so by name, in chat and on the bar.
@@ -2006,7 +2004,7 @@ function PK.Cancel()
         NAV.Pop.Hide("cleared")
     end
     PK.Clear()
-    NAV.CancelSPF(PK.OLD_OWNER)
+    NAV.CancelSPF()
     NAV.P(had and "picker cleared, guide stopped, any Shortest Path route Questmeister sent cancelled." or "picker was already empty; any Shortest Path route Questmeister sent cancelled.")
 end
 
