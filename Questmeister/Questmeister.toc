@@ -4,7 +4,7 @@
 ## Author: Questmeister
 ## Version: 0.2.7.7
 ## SavedVariables: QUESTMEISTER_DB
-## OptionalDeps: Questie, QuestieDB, ShortestPathForever, GrokbotConnect
+## OptionalDeps: Questie, QuestieDB, ShortestPathForever
 
 Core.lua
 Chrome.lua
