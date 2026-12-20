@@ -395,6 +395,9 @@ function NAV.TL.row(key, i)
                 QM.Attune.setClosed(NAV.TL.isOpen(k, self.tlCurrent))
             end
             NAV.TL.open[k] = not NAV.TL.isOpen(k, self.tlCurrent)
+            if QM.Dungeons and QM.Dungeons.onHeaderToggle then
+                QM.Dungeons.onHeaderToggle(k, NAV.TL.open[k])
+            end
             NAV.TL.paint()
             return
         end
@@ -428,6 +431,9 @@ end
 
 -- Reset a pooled row to a plain row at y.
 function NAV.TL.place(r, y, h)
+    if r.dgReset then
+        r.dgReset(r)
+    end
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", r:GetParent(), "TOPLEFT", 0, y)
     r:SetPoint("TOPRIGHT", r:GetParent(), "TOPRIGHT", 0, y)
@@ -3563,6 +3569,16 @@ function NAV.TL.paintQuest(groups)
             end
         end
     end
+    -- DUNGEONS group directly under ATTUNEMENTS (DungeonPanel.lua). Independent of the pick-list dungeon toggle.
+    local dgDrew = false
+    if NAV.TL.paintDungeons and QM.Dungeons and T.tab ~= "class" then
+        local okD, ny, nn, drew = pcall(NAV.TL.paintDungeons, y, n)
+        if okD then
+            y, n, dgDrew = ny, nn, drew
+        elseif log then
+            log("dungeons paint error: " .. tostring(ny))
+        end
+    end
     -- Dungeon nodes under the attunement group, one per dungeon, same header style as zones.
     table.sort(dungeonOrder, function(a, b)
         return tostring(a.name) < tostring(b.name)
@@ -3644,7 +3660,7 @@ function NAV.TL.paintQuest(groups)
             end
         end
     end
-    if count == 0 then
+    if count == 0 and not dgDrew then
         n = n + 1
         local r = T.row("quest", n)
         T.place(r, y, 30)
@@ -3659,6 +3675,9 @@ function NAV.TL.paintQuest(groups)
     T.hideFrom("quest", n)
     c:SetHeight(math.max(10, -y + 4))
     T.syncThumb(T.lanes.quest)
+    if T.dgFinish then
+        T.dgFinish()
+    end
     return count
 end
 -- 0.2.7.16: Turn In zone header, 24 tall. Left: zone in caps (11 px, #87CCFF) and

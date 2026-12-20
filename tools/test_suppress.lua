@@ -610,7 +610,7 @@ ok(toc:match("Version:%s*%d+%.%d+%.%d+%.%d+") ~= nil, "toc has a four-part Versi
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 local files = 0
 for _ in toc:gmatch("\n[%w]+%.lua") do files = files + 1 end
-ok(files == 28, "toc lists 28 root Lua files")
+ok(files == 31, "toc lists 31 root Lua files")
 
 -- ---------------------------------------------------------------- shift-click and the chat box
 -- The chat box the player last used stays shown after it closes, so a shown
