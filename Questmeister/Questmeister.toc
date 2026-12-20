@@ -10,6 +10,8 @@ Chrome.lua
 Routing.lua
 TurnIns.lua
 Attunements.lua
+DungeonData.lua
+Dungeons.lua
 Hero.lua
 PickList.lua
 QuestLog.lua
