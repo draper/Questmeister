@@ -110,7 +110,7 @@ if type(click) == "string" then
 end
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
-ok(toc:match("Version:%s*0%.2%.[67]%.%d") ~= nil, "toc Version is 0.2.6.x")
+ok(toc:match("Version:%s*%d+%.%d+%.%d+%.%d+") ~= nil, "toc has a four-part Version")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 ok(toc:match("%.xml") == nil, "the key-assignment file is not listed in the toc")
 

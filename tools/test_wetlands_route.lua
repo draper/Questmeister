@@ -367,7 +367,7 @@ local N = qm.NAV_ROADS.nodes
 local men, whel = N.wl_men, N.wl_whel
 ok(men and men[1] == 1437 and men[2] == 10.5 and men[3] == 59.5, "wl_men stays at Menethil Harbor 10.5, 59.5")
 ok(whel and whel[1] == 1437 and whel[2] == 39.0 and whel[3] == 52.0, "wl_whel stays at Whelgar's 39.0, 52.0")
-ok(N.wl_algaz and N.wl_algaz[2] == 53.0 and N.wl_algaz[3] == 80.5, "wl_algaz keeps its Questie position")
+ok(N.wl_algaz and N.wl_algaz[2] == 53.0 and N.wl_algaz[3] == 80.5, "wl_algaz keeps its Outside position")
 ok(N.wl_modr and N.wl_modr[2] == 49.0 and N.wl_modr[3] == 19.0, "wl_modr keeps its position")
 ok(edgeSeen["wl_w1 wl_whel"] ~= true and edgeSeen["wl_whel wl_w1"] ~= true, "the straight wl_w1 to wl_whel edge is gone")
 ok(N.wl_w1 == nil and N.wl_w2 == nil and N.wl_w3 == nil and N.wl_mid == nil, "the off-road nodes wl_w1, wl_w2, wl_w3 and wl_mid are gone")

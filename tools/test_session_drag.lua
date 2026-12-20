@@ -361,7 +361,7 @@ ok(lanesSrc:match("InCombatLockdown") ~= nil or (QM.allowSessionDrag ~= nil),
     "combat guard is in the shared helper used by Lanes")
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
-ok(toc:match("Version:%s*0%.2%.[67]%.%d") ~= nil, "toc Version is 0.2.6.x")
+ok(toc:match("Version:%s*%d+%.%d+%.%d+%.%d+") ~= nil, "toc has a four-part Version")
 
 -- Reload path: a fresh wrap has no stay-put, so the default anchor applies.
 local saved = LS.frame

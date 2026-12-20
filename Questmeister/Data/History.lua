@@ -1,0 +1,137 @@
+-- Data/History.lua: the play log the optimizer learns from. Pure Lua 5.1, no game calls.
+-- Holds per-objective progress detection and the time split for quest timing, plus the session
+-- event list (accepts, turn-ins, kills, deaths, revives, zones, levels, thinned positions) and the
+-- abandoned quests per character. Data/Game.lua passes the SavedVariables table in.
+local _, QM = ...
+QM.Data = QM.Data or {}
+
+local H = {
+    EVENT_CAP = 5000,       -- session events kept; the oldest tenth goes when full
+    ABANDON_CAP = 500,      -- abandoned quest ids kept per character
+    POS_SECS = 5,           -- seconds between kept positions
+    POS_MOVE = 0.002,       -- map fraction a position must move to be kept
+    PROGRESS_SHARE = 0.75,  -- part of a tick for quests that progressed (starting value)
+    TYPES = {
+        accept = 1, progress = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
+        zone = 1, level = 1, bag = 1, vendor = 1, rested = 1, pos = 1, leg = 1, stall = 1,
+        login = 1, logout = 1,
+    },
+}
+QM.Data.History = H
+
+-- Makes sure the store has its lists. Returns the store.
+function H.Attach(store)
+    store = type(store) == "table" and store or {}
+    if type(store.events) ~= "table" then store.events = {} end
+    if type(store.abandoned) ~= "table" then store.abandoned = {} end
+    if type(store.completed) ~= "table" then store.completed = {} end
+    store.version = 1
+    return store
+end
+
+-- Per-objective progress. best holds the highest count seen for each objective; counts is this
+-- read (numbers, or nil when the client gave nothing). Only a known count above a known best is
+-- progress: a missing read, a drop, or a first read never counts, so a flapping API cannot hand
+-- a quest the whole tick. Returns true when something rose.
+function H.Progress(best, counts)
+    if type(best) ~= "table" or type(counts) ~= "table" then return false end
+    local rose = false
+    for k, v in pairs(counts) do
+        if k ~= "n" and type(v) == "number" then
+            local b = best[k]
+            if b == nil then
+                best[k] = v
+            elseif v > b then
+                best[k] = v
+                rose = true
+            end
+        end
+    end
+    return rose
+end
+
+-- Splits dt seconds across the active quests: { { id = questId, rose = bool }, ... }.
+-- With progress: the quests that rose share PROGRESS_SHARE, the rest share what is left.
+-- Without: every active quest gets an equal part, complete ones too. Every quest gets time.
+function H.Split(dt, quests)
+    local out = {}
+    if type(dt) ~= "number" or dt <= 0 or type(quests) ~= "table" or #quests == 0 then return out end
+    local rose, rest = {}, {}
+    for _, q in ipairs(quests) do
+        if q.rose then rose[#rose + 1] = q.id else rest[#rest + 1] = q.id end
+    end
+    if #rose == 0 or #rest == 0 then
+        local each = dt / #quests
+        for _, q in ipairs(quests) do out[q.id] = (out[q.id] or 0) + each end
+        return out
+    end
+    local hot = dt * H.PROGRESS_SHARE / #rose
+    local cold = dt * (1 - H.PROGRESS_SHARE) / #rest
+    for _, id in ipairs(rose) do out[id] = (out[id] or 0) + hot end
+    for _, id in ipairs(rest) do out[id] = (out[id] or 0) + cold end
+    return out
+end
+
+-- Appends one SessionEvent. Drops the oldest tenth when the list is full.
+function H.Record(store, ev)
+    if type(store) ~= "table" or type(ev) ~= "table" or not H.TYPES[ev.type] then return false end
+    local list = store.events
+    list[#list + 1] = ev
+    if #list > H.EVENT_CAP then
+        local drop = math.floor(H.EVENT_CAP / 10)
+        local kept = {}
+        for i = drop + 1, #list do kept[#kept + 1] = list[i] end
+        store.events = kept
+    end
+    return true
+end
+
+-- Whether a position sample is worth keeping after the last kept one.
+function H.KeepPosition(last, ev)
+    if type(ev) ~= "table" or type(ev.x) ~= "number" or type(ev.y) ~= "number" then return false end
+    if type(last) ~= "table" then return true end
+    if (ev.t or 0) - (last.t or 0) < H.POS_SECS then return false end
+    if ev.uiMapId ~= last.uiMapId then return true end
+    local dx, dy = ev.x - (last.x or 0), ev.y - (last.y or 0)
+    return dx * dx + dy * dy >= H.POS_MOVE * H.POS_MOVE
+end
+
+function H.Abandon(store, char, questId)
+    if type(store) ~= "table" or not char or type(questId) ~= "number" then return end
+    local list = store.abandoned[char]
+    if type(list) ~= "table" then list = {} store.abandoned[char] = list end
+    for i = #list, 1, -1 do
+        if list[i] == questId then table.remove(list, i) end
+    end
+    list[#list + 1] = questId
+    while #list > H.ABANDON_CAP do table.remove(list, 1) end
+end
+
+-- Accepting a quest again takes it off the abandoned list.
+function H.Unabandon(store, char, questId)
+    local list = type(store) == "table" and store.abandoned and store.abandoned[char]
+    if type(list) ~= "table" then return end
+    for i = #list, 1, -1 do
+        if list[i] == questId then table.remove(list, i) end
+    end
+end
+
+-- The completed-quest list at the last login, one copy per character (sorted ids).
+function H.SetCompleted(store, char, set)
+    if type(store) ~= "table" or not char or type(set) ~= "table" then return 0 end
+    local list = {}
+    for k, v in pairs(set) do
+        local id = (v == true and type(k) == "number" and k) or (type(v) == "number" and v) or nil
+        if id then list[#list + 1] = id end
+    end
+    table.sort(list)
+    store.completed[char] = list
+    return #list
+end
+
+function H.Abandoned(store, char)
+    local list = type(store) == "table" and store.abandoned and store.abandoned[char]
+    local out = {}
+    for _, id in ipairs(type(list) == "table" and list or {}) do out[#out + 1] = id end
+    return out
+end

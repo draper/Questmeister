@@ -9,7 +9,7 @@ This is not an elevation map. The addon gets no heights, only:
 A gentle slope, a small step (a steep patch spanning STEP_YARDS or less), a terrain hole (caves,
 building floors) and a gap through a ridge are not cliff faces, so a crossing there stays allowed.
 
-Inputs: root ADTs (map_A_B.adt, A from world y, B from world x), UiMapAssignment CSV (wago.tools,
+Inputs: root ADTs (map_A_B.adt, A from world y, B from world x), UiMapAssignment CSV (the game data export,
 public) to check the road nodes, RoadData.lua. Our own code; it reads files only.
 Usage: python3 tools/terrain_gate.py --adt DIR --uimap CSV --roads RoadData.lua --out TerrainGate.lua
 """

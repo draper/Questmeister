@@ -397,7 +397,7 @@ G.g = nil
 -- 4) stub sampler run (NOT live data)
 G.resetClientWarn()
 chatLog = {}
-QUESTMEISTER_DB.roadRecord = { on = false, session = 0, pts = {} }
+QUESTMEISTER_DB.navRecord = { on = false, session = 0, pts = {} }
 G.packReset()
 buildStr = "71309"
 pos.map, pos.mx, pos.my = 1429, 0.42, 0.65
@@ -429,12 +429,12 @@ G.RecordCommand("off")
 local rec = G.rec()
 local got, derr = G.packDecode(rec)
 ok(got and not derr and rec.nPack and rec.nPack >= 4, "stub run stored compressed samples")
-ok(#rec.pts >= 3, "stub run stored start / zone / stop points for the road graph")
+ok(#rec.pts >= 3, "stub run stored start / zone / stop points for navgraph")
 
 io.write("\n======= STUB RUN (NOT LIVE DATA) =======\n")
 io.write("This capture came from stubbed APIs in tools/test_road_stamp.lua.\n")
 io.write("It is not a live in-game walk.\n")
-io.write(string.format("roadRecord stamp: clientBuild=%s dataVer=%s session=%s\n",
+io.write(string.format("navRecord stamp: clientBuild=%s dataVer=%s session=%s\n",
     tostring(rec.clientBuild), tostring(rec.dataVer), tostring(rec.session)))
 io.write(string.format("event points (pts): %d\n", #rec.pts))
 for i, p in ipairs(rec.pts) do

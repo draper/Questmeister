@@ -1,6 +1,6 @@
--- Questmeister Lanes.lua (0.2.4 neon chrome).
+-- Questmeister Lanes.lua (neon chrome).
 local _, QM = ...
-local NAV, QUESTLOG_UNKNOWN_ZONE, QuestieFeedAdapter, ZF, asNumber, clickQuestLogButton = QM.NAV, QM.QUESTLOG_UNKNOWN_ZONE, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.clickQuestLogButton
+local NAV, QUESTLOG_UNKNOWN_ZONE, ZF, asNumber, clickQuestLogButton = QM.NAV, QM.QUESTLOG_UNKNOWN_ZONE, QM.ZF, QM.asNumber, QM.clickQuestLogButton
 local currentZoneCandidates, eliteQuestsShown, log, pcallVal, playerLevelNow, prepareQuestLogGroups = QM.currentZoneCandidates, QM.eliteQuestsShown, QM.log, QM.pcallVal, QM.playerLevelNow, QM.prepareQuestLogGroups
 local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuestsShown = QM.public, QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.setEliteQuestsShown
 
@@ -8,7 +8,7 @@ local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuest
 -- Replaces the single quest list as the main panel: Pick Up (Zone Feed pickups in a
 -- zone tree), Questing (log quests with objective bars) and Turn In (ready quests,
 -- level strip checks, Best set). Same data as 0.5.0: prepareQuestLogGroups, the
--- Zone Feed, the Questie adapter (read-only) and NAV. No new main-chunk locals.
+-- Zone Feed and NAV. No new main-chunk locals.
 NAV.TL = {
     W = 860, H = 570, COLW = 270, GAP = 11, TOP = -118, FOOT = 54,
     HINT_H = 36, HINT_Y = 12,   -- two 10 px lines, 12 px above the frame edge (6+ px above the rim)
@@ -77,7 +77,7 @@ function NAV.TL.paintSaved()
     if not f then
         return
     end
-    local at = nil
+    local at = nil -- no saved-data stamp is kept
     if not at then
         f.saved:SetText("|cffaaaaaaNo data saved yet|r")
         f.dot:SetColorTexture(0.5, 0.5, 0.5, 1)
@@ -377,15 +377,23 @@ function NAV.TL.row(key, i)
     r.laneKey = key
     r:SetScript("OnClick", function(self, mouseButton)
         if mouseButton == "RightButton" and self.questRow and not self.tlHeader then
-            -- 0.2.6.1: right-click on a quest row opens the Suppress menu. A ready
-            -- turn-in has no Suppress; it keeps the old right-click.
+            -- 0.2.7.32: right-click opens the quest detail card.
+            if NAV.TL.rightDetails(mouseButton, self.questRow) then
+                return
+            end
+        end
+        if mouseButton == "LeftButton" and self.questRow and not self.tlHeader then
+            -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
             local lk = self.laneKey
-            if (lk == "pick" or lk == "quest") and QM.OpenSuppressMenu and QM.OpenSuppressMenu(self.questRow) then
+            if NAV.TL.shiftHide(mouseButton, self.questRow, lk == "pick" or lk == "quest") then
                 return
             end
         end
         if self.tlHeader then
             local k = self.tlHeader
+            if QM.Attune and k == QM.Attune.KEY then
+                QM.Attune.setClosed(NAV.TL.isOpen(k, self.tlCurrent))
+            end
             NAV.TL.open[k] = not NAV.TL.isOpen(k, self.tlCurrent)
             NAV.TL.paint()
             return
@@ -393,11 +401,9 @@ function NAV.TL.row(key, i)
         if self.questRow then
             -- 0.2.7.4 (FR-2): shift + left click on any quest row, Pick Up included, shows the
             -- quest's full text. A plain click keeps its route behaviour.
-            if NAV.TL.shiftText(mouseButton, self.questRow) then
-                return
-            end
             clickQuestLogButton(self, mouseButton)
-            if self.questRow and self.questRow.questID then
+            -- In picker mode the highlight follows the selection (PK.setSelection).
+            if self.questRow and self.questRow.questID and not NAV.on("pickerMode") then
                 NAV.TL.markSelected(self.questRow.questID)
             end
         end
@@ -429,19 +435,25 @@ function NAV.TL.place(r, y, h)
     r.tlHeader, r.tlCurrent, r.questRow, r.tlTip = nil, nil, nil, nil
     pcall(r.SetBackdrop, r, nil)
     r.lvl:Show()
+    -- 0.2.7.10: a reused two-line quest row still has its second line (info,
+    -- and the star when shown) anchored to its title. Clear those first, or
+    -- anchoring the title to the info makes a circular anchor (SetPoint error).
+    r.info:ClearAllPoints()
+    if r.star then
+        r.star:ClearAllPoints()
+    end
     r.title:ClearAllPoints()
     r.title:SetPoint("LEFT", r.lvl, "RIGHT", 5, 0)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
-    r.info:ClearAllPoints()
     r.info:SetPoint("RIGHT", r, "RIGHT", -2, 0)
     r.info:SetTextColor(0.62, 0.62, 0.62)
     r.title:SetTextColor(1, 1, 1)
     if r.bar then
         r.bar:Hide()
     end
-    if r.gbcCheck then
-        r.gbcCheck:Hide()
-        r.gbcCheck.gbcQid = nil
+    if r.qmCheck then
+        r.qmCheck:Hide()
+        r.qmCheck.qmQid = nil
     end
     if r.star then
         r.star:Hide()
@@ -457,7 +469,97 @@ function NAV.TL.place(r, y, h)
     if r.inset then
         r.inset:Hide()
     end
+    if r.qmTwoLine then
+        NAV.TL.oneLineStyle(r)
+    end
     r:Show()
+end
+
+-- 0.2.7.5 readable quest rows (Dec 13 2026). A quest row is 36 tall:
+-- the quest name on the first line at 14 px, near-white #F2F6FA, with a soft
+-- shadow, using the full row width; the XP, rate or progress on a dim second
+-- line at 11 px, #9FB3C8. Only the second line is ever cut short, never the
+-- name. The panel and the columns keep their size, so fewer rows show and the
+-- lists scroll. Headers and notes keep the old one-line style.
+NAV.TL.QUEST_ROW_H = 36
+NAV.TL.QUEST_ROW_PITCH = 38
+NAV.TL.NAME_COL = { 242 / 255, 246 / 255, 250 / 255 }
+NAV.TL.SUB_COL = { 159 / 255, 179 / 255, 200 / 255 }
+
+function NAV.TL.softShadow(fs, on)
+    if not (fs and fs.SetShadowColor) then
+        return
+    end
+    if on then
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 0.9)
+        pcall(fs.SetShadowOffset, fs, 1, -1)
+    else
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 0)
+    end
+end
+
+function NAV.TL.oneLineStyle(r)
+    r.qmTwoLine = nil
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 11, "")
+    NAV.TL.softShadow(r.title, false)
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 10, "")
+    r.info:SetJustifyH("RIGHT")
+    if r.info.SetWordWrap then
+        r.info:SetWordWrap(false)
+    end
+end
+
+function NAV.TL.twoLineRow(r)
+    local ck = r.qmCheck
+    r.qmTwoLine = true
+    r:SetHeight(NAV.TL.QUEST_ROW_H)
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 14, "")
+    NAV.TL.softShadow(r.title, true)
+    r.title:SetTextColor(NAV.TL.NAME_COL[1], NAV.TL.NAME_COL[2], NAV.TL.NAME_COL[3])
+    if r.title.SetMaxLines then
+        r.title:SetMaxLines(1)
+    end
+    r.title:ClearAllPoints()
+    if ck and ck:IsShown() and r.lvl:IsShown() then
+        r.title:SetPoint("TOPLEFT", r.lvl, "TOPRIGHT", 4, 1)
+    elseif ck and ck:IsShown() then
+        r.title:SetPoint("TOPLEFT", ck, "TOPRIGHT", 4, -3)
+    elseif r.lvl:IsShown() then
+        r.title:SetPoint("TOPLEFT", r.lvl, "TOPRIGHT", 4, 1)
+    else
+        r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 6, -3)
+    end
+    r.title:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+    -- level badge and turn-in box sit on the name line
+    r.lvl:ClearAllPoints()
+    if ck and ck:IsShown() then
+        r.lvl:SetPoint("LEFT", ck, "RIGHT", 2, 6)
+    else
+        r.lvl:SetPoint("TOPLEFT", r, "TOPLEFT", r.qmBanded and 8 or 2, -3)
+    end
+    if ck and ck:IsShown() then
+        ck:ClearAllPoints()
+        ck:SetPoint("TOPLEFT", r, "TOPLEFT", 0, -1)
+    end
+    -- second line: star (if any) then the numbers, left aligned under the name
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 11, "")
+    r.info:SetTextColor(NAV.TL.SUB_COL[1], NAV.TL.SUB_COL[2], NAV.TL.SUB_COL[3])
+    r.info:SetJustifyH("LEFT")
+    local txt = tostring(r.info:GetText() or "")
+    txt = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    r.info:SetText(txt)
+    local starred = r.star and r.star.shownStar
+    if starred then
+        r.star:ClearAllPoints()
+        r.star:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -1)
+    end
+    r.info:ClearAllPoints()
+    if starred then
+        r.info:SetPoint("LEFT", r.star, "RIGHT", 1, -1)
+    else
+        r.info:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
+    end
+    r.info:SetPoint("RIGHT", r, "RIGHT", -4, 0)
 end
 
 -- Size the right-hand info to its text and park the gold star in its own slot
@@ -507,7 +609,7 @@ end
 -- Title starts to the right of a visible check or level box, with a 4px gap,
 -- so the first letters are never covered. The right edge is already set by fitRow.
 function NAV.TL.anchorTitle(r, fromTop)
-    local ck = r.gbcCheck
+    local ck = r.qmCheck
     local checkOn = ck and ck:IsShown()
     local lvlOn = r.lvl:IsShown()
     if checkOn and lvlOn then
@@ -546,9 +648,9 @@ function NAV.TL.hideFrom(key, n)
     for i = n + 1, #pool do
         pool[i]:Hide()
         pool[i].questRow = nil
-        if pool[i].gbcCheck then
-            pool[i].gbcCheck:Hide()
-            pool[i].gbcCheck.gbcQid = nil
+        if pool[i].qmCheck then
+            pool[i].qmCheck:Hide()
+            pool[i].qmCheck.qmQid = nil
         end
         if pool[i].zoneFs then
             pool[i].zoneFs:Hide()
@@ -563,6 +665,17 @@ function NAV.TL.isOpen(k, current)
         return current and true or false
     end
     return v
+end
+
+-- Header key for a zone group. A group with no log quests under its own zone
+-- header (the player's zone when the log has nothing there, or a zone that
+-- only has Zone Feed picks) can carry an empty key; fall back to the zone
+-- name so each zone header keeps its own open or closed state.
+function NAV.TL.zoneHeadKey(prefix, key, name)
+    if key == nil or key == "" then
+        key = string.lower(strtrim(tostring(name or "")))
+    end
+    return prefix .. tostring(key)
 end
 
 -- Short right-hand info for a pickup: "1050 XP · 246/min", "675 XP · chain", "575 XP · +50 Rep".
@@ -659,14 +772,10 @@ end
 -- Same eligibility and scoring as the Zone Feed, with the class-sort rule lifted.
 function NAV.TL.classPicks(allRows, showElites)
     local c = ZF.zoneFeedCache
-    local A = QuestieFeedAdapter
-    local st = A.Status()
-    if st ~= "ok" then
-        return nil, "Questie is not ready, so class pickups can't be listed yet."
-    end
     if not ZF.zoneFeedEnsureCatalog() or not c.catalog then
-        return nil, "Reading Questie's quest list. Class pickups fill in within a few seconds."
+        return nil, "Reading Questmeister's quest list. Class pickups fill in within a few seconds."
     end
+    local Own = QM.Data and QM.Data.Own
     local level = playerLevelNow()
     local inLog, sig = {}, {}
     for _, row in ipairs(allRows) do
@@ -688,23 +797,29 @@ function NAV.TL.classPicks(allRows, showElites)
     end
     local uiMap, px, py = ZF.zoneFeedPlayerSpot()
     local goal, goalFaction = ZF.zoneFeedGoal()
+    local pFaction, pRace, pClass = ZF.zoneFeedPlayerIdentity()
     local ctx = {
         level = level, gray = ZF.zoneFeedGrayLevel(level), inLog = inLog, completed = completed,
-        haveCompletedList = haveList, zoneArea = A.ZoneArea(A.AreaForUiMap(uiMap)), uiMap = uiMap,
-        px = px, py = py, goal = goal, goalFaction = goalFaction, spfBudget = 4,
+        haveCompletedList = haveList, zoneArea = uiMap, uiMap = uiMap,
+        px = px, py = py, goal = goal, goalFaction = goalFaction,
+        faction = pFaction, race = pRace, class = pClass,
     }
     local list = {}
     for _, entry in ipairs(c.catalog) do
-        if (entry.sort or 0) < 0 and (entry.req or 0) <= level then
-            local cls = asNumber(A.Field(entry.id, "requiredClasses"))
-            if cls and cls > 0 then
-                local e2 = { id = entry.id, req = entry.req, lvl = entry.lvl, max = entry.max, sort = 0, zone = entry.zone }
-                local okE, eligible = pcall(ZF.zoneFeedEligible, e2, ctx)
-                if okE and eligible then
-                    local okS, rec = pcall(ZF.zoneFeedScore, e2, ctx)
-                    if okS and type(rec) == "table" and (showElites or not rec.isElite) and not (SUP and SUP.is(rec.questID)) then
-                        list[#list + 1] = rec
-                    end
+        local f = Own and Own.Facts(entry.id) or nil
+        local classes = f and f.classes or nil
+        local mine = false
+        if type(classes) == "table" and pClass then
+            for _, cl in ipairs(classes) do
+                if cl == pClass then mine = true end
+            end
+        end
+        if mine and (entry.req or 0) <= level then
+            local okE, eligible = pcall(ZF.zoneFeedEligible, entry, ctx)
+            if okE and eligible then
+                local okS, rec = pcall(ZF.zoneFeedScore, entry, ctx)
+                if okS and type(rec) == "table" and (showElites or not rec.isElite) and not (SUP and SUP.is(rec.questID)) then
+                    list[#list + 1] = rec
                 end
             end
         end
@@ -720,8 +835,16 @@ function NAV.TL.classPicks(allRows, showElites)
 end
 
 function NAV.TL.isClassQuest(qid)
-    local cls = asNumber(QuestieFeedAdapter.Field(qid, "requiredClasses"))
-    return cls and cls > 0 or false
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts and qid and Own.Facts(qid) or nil
+    if not (f and type(f.classes) == "table") then
+        return false
+    end
+    local _, _, pClass = ZF.zoneFeedPlayerIdentity()
+    for _, cl in ipairs(f.classes) do
+        if cl == pClass then return true end
+    end
+    return false
 end
 
 
@@ -733,10 +856,47 @@ function NAV.TL.rowIsSelected(r)
     return qid and NAV.TL.selQid == qid
 end
 
+-- The selection mark: a red right-pointing arrow in place of the level box on the
+-- row of the selected quest (the planned next step the route line follows). Built-in
+-- Lodestar Dart texture (media\\SelectArrow), drawn untinted; the same 16 px height as the level box, so nothing moves.
+NAV.SEL_ARROW = "Interface\\AddOns\\Questmeister\\media\\SelectArrow"
+NAV.TL.SEL_ARROW = NAV.SEL_ARROW
+
+function NAV.TL.selMarkOn(r)
+    local PK = NAV.PK
+    local sq = PK and PK.selectedQid and PK.selectedQid()
+    local q = r and not r.tlHeader and r.questRow and asNumber(r.questRow.questID)
+    return sq ~= nil and q == sq
+end
+
+function NAV.TL.applySelMark(r)
+    if not (r and r.lvl) then
+        return
+    end
+    local on = NAV.TL.selMarkOn(r) and r.lvl:IsShown()
+    if on and not r.selMark then
+        r.selMark = r:CreateTexture(nil, "OVERLAY", nil, 7)
+        r.selMark:SetTexture(NAV.SEL_ARROW)
+        pcall(r.selMark.SetVertexColor, r.selMark, 1, 1, 1, 1)
+    end
+    if on then
+        local h = r.lvl:GetHeight() or 16
+        r.selMark:SetSize(h, h)
+        r.selMark:ClearAllPoints()
+        r.selMark:SetPoint("CENTER", r.lvl, "CENTER", 0, 0)
+        r.selMark:Show()
+        r.lvl:SetAlpha(0)
+    elseif r.selMark then
+        r.selMark:Hide()
+        r.lvl:SetAlpha(1)
+    end
+end
+
 function NAV.TL.showRowChrome(r, mode)
     if not (r and r.wash) then
         return
     end
+    NAV.TL.applySelMark(r)
     local selected = NAV.TL.rowIsSelected(r)
     if selected or mode == "selected" then
         r.wash:Show()
@@ -877,37 +1037,6 @@ function NAV.TL.ensure()
     title:SetTextColor(0.84, 0.90, 0.96)
     title:SetText("Questmeister")
     f.title = title
-    -- 0.2.6.5: the title opens the About frame. A transparent button sits over the title
-    -- text. Hover brightens the title and shows a tooltip. It takes the same session drag
-    -- as the header band, so the panel still moves when grabbed by its title; a click that
-    -- is not a drag opens About. Rescan sits beside it and is not covered.
-    local titleBtn = CreateFrame("Button", "QuestmeisterTitleButton", f)
-    titleBtn:SetPoint("TOPLEFT", title, "TOPLEFT", -2, 2)
-    titleBtn:SetPoint("BOTTOMRIGHT", title, "BOTTOMRIGHT", 2, -2)
-    titleBtn:RegisterForClicks("LeftButtonUp")
-    titleBtn:SetScript("OnClick", function()
-        if QM.About and QM.About.toggle then
-            QM.About.toggle()
-        end
-    end)
-    titleBtn:SetScript("OnEnter", function()
-        title:SetTextColor(T.CYAN[1], T.CYAN[2], T.CYAN[3])
-        if GameTooltip then
-            GameTooltip:SetOwner(titleBtn, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("About Questmeister", 1, 1, 1, 1, true)
-            GameTooltip:Show()
-        end
-    end)
-    titleBtn:SetScript("OnLeave", function()
-        title:SetTextColor(0.84, 0.90, 0.96)
-        if GameTooltip then
-            GameTooltip:Hide()
-        end
-    end)
-    if QM.allowSessionDrag then
-        QM.allowSessionDrag(titleBtn, f)
-    end
-    f.titleButton = titleBtn
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
@@ -1036,7 +1165,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.titleButton, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
@@ -1061,7 +1190,7 @@ function NAV.TL.ensure()
     hint:SetHeight(T.HINT_H)
     hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, T.HINT_Y)
     hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, T.HINT_Y)
-    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Shift-click a Questing or Turn In quest to read its text.")
+    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Right-click a quest to read its details. Shift-click a Questing or Pick Up quest to hide it.")
     f.hint = hint
 
     f:SetScript("OnShow", function()
@@ -1257,7 +1386,7 @@ end
 function NAV.TL.nearestQuestTitle(groups, here)
     local best
     if here then
-        local bestM
+        local bestM, bestAtt
         local ctx = { budget = 0 }
         for _, g in ipairs(groups or {}) do
             for _, row in ipairs(g.rows or {}) do
@@ -1265,8 +1394,9 @@ function NAV.TL.nearestQuestTitle(groups, here)
                     local stop = NAV.objectiveStop(row, here)
                     if stop then
                         local m = NAV.minutes(here, stop, ctx)
-                        if not bestM or m < bestM then
-                            best, bestM = row.title, m
+                        local att = QM.Attune and QM.Attune.isStep(row.questID) or false
+                        if not bestM or m < bestM or (m == bestM and att and not bestAtt) then
+                            best, bestM, bestAtt = row.title, m, att
                         end
                     end
                 end
@@ -1304,21 +1434,21 @@ NAV.TL.AREA_COLORS = {
     { 0.659, 0.624, 0.569 }, -- taupe #A89F91
 }
 NAV.TL.areaBars = {}
-NAV.TL.BAND_PITCH = 21 -- a Pick Up row's slot: 20 px row plus 1 px (pickRow)
+NAV.TL.BAND_PITCH = 37 -- 0.2.7.5: a Pick Up row's slot: 20 px row plus 1 px (pickRow)
 NAV.TL.BAND_GAP = 2
 
 -- Giver spot of a Pick Up record as { map, x, y } (0-1 fractions), or nil.
 function NAV.TL.giverPoint(rec)
     local g = rec and rec.giver
-    if type(g) ~= "table" or not g.area then
+    if type(g) ~= "table" then
         return nil
     end
-    local A = QuestieFeedAdapter
-    local map = type(A.UiMapForArea) == "function" and asNumber(pcallVal(A.UiMapForArea, g.area)) or nil
+    local map = asNumber(g.map) or asNumber(g.uiMapId)
     local x, y = asNumber(g.x), asNumber(g.y)
     if not (map and x and y) then
         return nil
     end
+    -- Zone Feed giver spots are in map percent.
     return { map = map, x = x / 100, y = y / 100 }
 end
 
@@ -1512,18 +1642,20 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
     local function pickRow(rec, starred, banded)
         n = n + 1
         local r = T.row("pick", n)
-        T.place(r, y - 1, 20)
+        T.place(r, y - 1, T.QUEST_ROW_H)
         r.questRow = rec
         -- 0.2.1: banded rows leave room for the area bar left of the level badge.
+        r.qmBanded = banded and true or nil
         r.lvl:ClearAllPoints()
         r.lvl:SetPoint("LEFT", r, "LEFT", banded and 8 or 2, 0)
         T.setLevel(r.lvl, rec.level)
         r.title:SetText(NAV.Mark(rec.questID) .. tostring(rec.title) .. (rec.isElite and " |cffff8000+|r" or ""))
         r.info:SetText(T.pickInfo(rec))
         T.fitRow(r, starred)
+        T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
-        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: menu (Suppress)."
-        y = y - 21
+        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: hide"
+        y = y - T.QUEST_ROW_PITCH
     end
     if T.tab == "class" then
         local list, msg = T.classPicks(allRows, showElites)
@@ -1560,7 +1692,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
             end
             total = total + #picks
             if #picks > 0 or g.current then
-                local k = "zone:" .. tostring(g.key or g.zone)
+                local k = T.zoneHeadKey("zone:", g.key, g.zone)
                 if header(k, g.zone, g.current, #picks) then
                     if #picks == 0 then
                         n = n + 1
@@ -1608,48 +1740,14 @@ end
 
 -- Zone labels and Shift-click quest text (0.6.5). Helpers live on NAV.TL.
 
--- Class, profession or holiday category name for a negative Questie zoneOrSort,
--- or nil when Questie does not give a name. Never invents a label.
+-- Class, profession or holiday category name for a negative sort id, or nil.
+-- Our compiled tables carry no category names. Never invents a label.
 function NAV.TL.sortLabel(sortId)
-    sortId = asNumber(sortId)
-    if not sortId or sortId >= 0 then
-        return nil
-    end
-    local loader = rawget(_G, "QuestieLoader")
-    if type(loader) == "table" and type(loader.ImportModule) == "function" then
-        local names = { "GetSortName", "GetZoneOrSortName", "GetZoneName" }
-        local mods = { "ZoneDB", "l10n", "QuestieDB" }
-        for _, modName in ipairs(mods) do
-            local ok, mod = pcall(loader.ImportModule, modName)
-            if ok and type(mod) == "table" then
-                for _, meth in ipairs(names) do
-                    if type(mod[meth]) == "function" then
-                        local a = public(pcallVal(mod[meth], mod, sortId))
-                        if type(a) ~= "string" or a == "" then
-                            a = public(pcallVal(mod[meth], sortId))
-                        end
-                        if type(a) == "string" and strtrim(a) ~= "" then
-                            return strtrim(a)
-                        end
-                    end
-                end
-                local lookup = mod.questCategoryLookup or mod.sortNames or mod.SortNames
-                if type(lookup) == "table" then
-                    local a = public(lookup[sortId])
-                    if type(a) == "string" and strtrim(a) ~= "" then
-                        return strtrim(a)
-                    end
-                end
-            end
-        end
-    end
     return nil
 end
 
 -- Zone shown on a Questing or Turn In row. Prefers the quest log header the
--- quest sits under. If that is missing, uses Questie's zoneOrSort (zone name
--- when positive; class, profession or holiday category when a name can be
--- read). "Unknown zone" when no name is available. Never invents a name.
+-- quest sits under. If that is missing, uses our compiled quest zone name. "Unknown zone" when no name is available. Never invents a name.
 function NAV.TL.zoneOf(row)
     local name = type(row) == "table" and public(row.zone) or nil
     if type(name) == "string" then
@@ -1659,19 +1757,13 @@ function NAV.TL.zoneOf(row)
         end
     end
     local qid = type(row) == "table" and asNumber(row.questID) or nil
-    if qid then
-        local zos = asNumber(QuestieFeedAdapter.Field(qid, "zoneOrSort"))
-        if zos and zos > 0 then
-            local area = QuestieFeedAdapter.ZoneArea(zos)
-            local zname = ZF.zoneFeedAreaName(area)
-            if type(zname) == "string" and strtrim(zname) ~= "" then
-                return strtrim(zname)
-            end
-        elseif zos and zos < 0 then
-            local cat = NAV.TL.sortLabel(zos)
-            if type(cat) == "string" and strtrim(cat) ~= "" then
-                return strtrim(cat)
-            end
+    local Own = QM.Data and QM.Data.Own
+    if qid and Own and Own.Facts then
+        local f = Own.Facts(qid)
+        local z = f and ((f.giver and f.giver.uiMapId) or f.questZone) or nil
+        local zname = z and ZF.mapName and ZF.mapName(z) or nil
+        if type(zname) == "string" and strtrim(zname) ~= "" then
+            return strtrim(zname)
         end
     end
     return QUESTLOG_UNKNOWN_ZONE
@@ -1776,6 +1868,88 @@ function NAV.TL.shiftText(mouseButton, row)
     return true
 end
 
+-- 0.2.7.32: click swap. Right-click opens the quest detail card; shift + left click
+-- opens the Suppress menu (what right-click did before). Plain left-click is unchanged.
+function NAV.TL.chatBoxOpen()
+    if type(ChatEdit_GetActiveWindow) == "function" then
+        local ok, w = pcall(ChatEdit_GetActiveWindow)
+        if ok and w then
+            return true
+        end
+    end
+    -- Only the chat box the player is typing in counts as open. The last-used
+    -- chat box stays shown while it is closed, so it must not turn a
+    -- shift-click into a chat link instead of the Suppress menu.
+    return false
+end
+
+-- Shift + left click with a chat box open: put the quest link into chat, as the game does.
+function NAV.TL.linkToChat(row)
+    local r = NAV.TL.textRow(row)
+    local qid = r and asNumber(r.questID)
+    if not qid then
+        return false
+    end
+    local link
+    if type(GetQuestLink) == "function" then
+        local ok, l = pcall(GetQuestLink, qid)
+        if ok and type(l) == "string" then
+            link = l
+        end
+    end
+    if not link then
+        local title = tostring(r.title or ("Quest " .. qid))
+        link = "|cffffff00|Hquest:" .. qid .. ":" .. tostring(r.level or 0) .. "|h[" .. title .. "]|h|r"
+    end
+    if type(ChatEdit_InsertLink) == "function" then
+        local ok, done = pcall(ChatEdit_InsertLink, link)
+        return ok and done and true or false
+    end
+    return false
+end
+
+local function shiftOnly()
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then
+        return false
+    end
+    if (IsControlKeyDown and IsControlKeyDown()) or (IsAltKeyDown and IsAltKeyDown()) then
+        return false
+    end
+    return true
+end
+
+-- Right-click: show the quest detail card (or switch the open card to this quest).
+function NAV.TL.rightDetails(mouseButton, row)
+    if mouseButton ~= "RightButton" or type(row) ~= "table" then
+        return false
+    end
+    local r = NAV.TL.textRow(row)
+    if not (r and asNumber(r.questID)) then
+        return false
+    end
+    NAV.TL.showQuestText(r)
+    return true
+end
+
+-- Shift + left click: Suppress menu, unless a chat box is open (then link the quest).
+-- canSuppress is false where right-click had no Suppress (ready turn-ins).
+function NAV.TL.shiftHide(mouseButton, row, canSuppress)
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not shiftOnly() then
+        return false
+    end
+    if NAV.TL.chatBoxOpen() then
+        NAV.TL.linkToChat(row)
+        return true
+    end
+    if canSuppress == false then
+        return false
+    end
+    if QM.OpenSuppressMenu and QM.OpenSuppressMenu(row) then
+        return true
+    end
+    return false
+end
+
 -- The row to read: a ready turn-in wraps its quest log row; a pick-list entry has name, not title.
 function NAV.TL.textRow(row)
     if type(row) ~= "table" then
@@ -1803,7 +1977,7 @@ function NAV.TL.wrapPickButtons()
             local own = b:GetScript("OnClick")
             b.qmTextWrapped = true
             b:SetScript("OnClick", function(self, mouseButton, ...)
-                if NAV.TL.shiftText(mouseButton, self.pickRec) then
+                if NAV.TL.rightDetails(mouseButton, self.pickRec) or NAV.TL.shiftHide(mouseButton, self.pickRec, true) then
                     return
                 end
                 if own then
@@ -1874,30 +2048,15 @@ function NAV.TL.altQuestText(qid)
     if not qid then
         return nil, nil, nil
     end
-    local desc = NAV.TL.flattenText(QuestieFeedAdapter.Field(qid, "description"))
-    local objPara = NAV.TL.flattenText(QuestieFeedAdapter.Field(qid, "objectivesText"))
-        or NAV.TL.flattenText(QuestieFeedAdapter.Field(qid, "objectiveText"))
-    local src = nil
-    if desc or objPara then
-        src = "Questie"
+    -- Our compiled tables: objective text. Quest descriptions are not compiled.
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts and Own.Facts(qid) or nil
+    local objPara = f and NAV.TL.flattenText(f.objectiveLines) or nil
+    if objPara then
+        return nil, objPara, "Questmeister"
     end
-    if not desc then
-        local fb = rawget(_G, "ForeverDB")
-        if type(fb) == "table" then
-            local q = fb.quests or fb.Quests or fb.QuestDB
-            if type(q) == "table" and type(q[qid]) == "table" then
-                local rec = q[qid]
-                desc = NAV.TL.flattenText(rec.description or rec.text or rec.questText)
-                if not objPara then
-                    objPara = NAV.TL.flattenText(rec.objectivesText or rec.objectiveText)
-                end
-                if desc or objPara then
-                    src = "ForeverDB"
-                end
-            end
-        end
-    end
-    return desc, objPara, src
+    return nil, nil, nil
+
 end
 
 function NAV.TL.fromLogText(slot, row)
@@ -1999,7 +2158,9 @@ function NAV.TL.questTextBody(row)
     end
     local title = type(row) == "table" and tostring(row.title or "") or ""
     if title == "" and qid then
-        title = NAV.TL.flattenText(QuestieFeedAdapter.Field(qid, "name")) or ""
+        local Own = QM.Data and QM.Data.Own
+        local f = Own and Own.Facts and Own.Facts(qid) or nil
+        title = (f and NAV.TL.flattenText(f.name)) or ""
     end
     if slot then
         -- 1. The live quest log. 0.2.7.4: only when it gives some text; else the data below.
@@ -2012,7 +2173,7 @@ function NAV.TL.questTextBody(row)
             return NAV.TL.formatQuestBody(title, objs, objPara, desc), "log"
         end
     end
-    -- 2. Questie, then ForeverDB (NAV.TL.altQuestText).
+    -- 2. Our compiled tables (NAV.TL.altQuestText).
     if qid then
         local desc, objPara, src = NAV.TL.altQuestText(qid)
         if desc or objPara then
@@ -2026,8 +2187,309 @@ function NAV.TL.questTextBody(row)
     return msg, "none"
 end
 
+-- ------------------------------------------------------------------
+-- 0.2.7.7 (Dec 13 2026): the shift-click quest text reader, redesigned.
+-- 520 wide, height fits the content up to 70% of the screen, then scrolls. It
+-- opens beside the Questmeister panel (right, else left) and never covers the
+-- lanes. Solid navy body #080E1A, #87CCFF rim, 18 px padding. Header: level
+-- badge, quest name 18 px bold #F2F6FA, meta line 12 px #9FB3C8, text source at
+-- the far right. Sections: Objectives, Turn in, Rewards (only when there are
+-- some), Story. Headings 11 px caps #87CCFF over a hairline. Footer 11 px dim.
+-- Data: the live quest log first, then our compiled tables, as in 0.2.7.6.
+-- Reading the log's reward lists selects the quest for a moment and puts the
+-- old selection back straight away. No Blizzard frame is opened or toggled.
+NAV.TL.RD = {
+    W = 520, PAD = 12, MAX_H = 0.70, GAP = 10, MARGIN = 6,
+    -- 0.2.7.11: always centred over the lanes. Width = lanes width x 0.62,
+    -- kept between 400 and 480. Height fits the content, capped at the lanes
+    -- height minus 24. Padding 12, 6 px between blocks.
+    LANE_FRAC = 0.62, MIN_LANE_W = 400, MAX_LANE_W = 480, LANE_INSET_Y = 12,
+    BLOCK_GAP = 6, SEC_ABOVE = 8, SEC_BELOW = 4,
+    HEAD_H = 62, FOOT_H = 24, SEC_GAP = 18,
+    NAVY = { 0.031, 0.055, 0.102, 1 },
+    RIM = { 135 / 255, 204 / 255, 255 / 255 },
+    NAME = { 242 / 255, 246 / 255, 250 / 255 },
+    META = { 159 / 255, 179 / 255, 200 / 255 },
+    STORY = { 214 / 255, 222 / 255, 232 / 255 },
+    DIM = { 102 / 255, 112 / 255, 123 / 255 },
+    DONE = { 0.55, 0.60, 0.66 },
+    GREEN = { 0.12, 1.0, 0.0 },
+    FONT = "Fonts\\FRIZQT__.TTF",
+    MIN_W = 420,        -- 0.2.7.8: narrowest side placement before centring over the lanes
+    LANE_DIM = 0.6,     -- 0.2.7.8: dark overlay alpha that leaves the lanes at 40%
+    curW = 520,
+}
+NAV.TL.RD.INNER = NAV.TL.RD.W - 2 * NAV.TL.RD.PAD
+NAV.TL.RD.curInner = NAV.TL.RD.INNER
+
+function NAV.TL.rdFont(fs, size, flags)
+    if not pcall(fs.SetFont, fs, NAV.TL.RD.FONT, size, flags or "") then
+        pcall(fs.SetFontObject, fs, GameFontHighlightSmall)
+    end
+    fs:SetJustifyH("LEFT")
+    return fs
+end
+
+-- Text cleanup: $B is a line break, $N/$n, $C/$c and $R/$r become the player's
+-- name, class and race, <...> tokens go, runs of spaces collapse.
+function NAV.TL.rdClean(s, keepBreaks)
+    if type(s) ~= "string" then
+        return nil
+    end
+    local pname = (UnitName and UnitName("player")) or ""
+    local _, pclass = "", ""
+    if UnitClass then
+        pname = pname or ""
+        local a = UnitClass("player")
+        pclass = type(a) == "string" and a or ""
+    end
+    local prace = ""
+    if UnitRace then
+        local a = UnitRace("player")
+        prace = type(a) == "string" and a or ""
+    end
+    s = s:gsub("\r\n", "\n"):gsub("\r", "\n")
+    s = s:gsub("%$[Bb]", "\n")
+    s = s:gsub("%$[Nn]", function() return pname end)
+    s = s:gsub("%$[Cc]", function() return pclass end)
+    s = s:gsub("%$[Rr]", function() return prace end)
+    s = s:gsub("<[^<>\n]*>", "")
+    local lines = {}
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:gsub("[ \t]+", " ")
+        line = strtrim(line)
+        lines[#lines + 1] = line
+    end
+    while #lines > 0 and lines[#lines] == "" do
+        table.remove(lines)
+    end
+    while #lines > 0 and lines[1] == "" do
+        table.remove(lines, 1)
+    end
+    local out = table.concat(lines, "\n")
+    if not keepBreaks then
+        out = out:gsub("%s*\n%s*", " ")
+    end
+    if out == "" then
+        return nil
+    end
+    return out
+end
+
+-- Story paragraphs: split on line breaks, blank runs collapse.
+function NAV.TL.rdParagraphs(s)
+    local out = {}
+    if type(s) ~= "string" then
+        return out
+    end
+    for para in (s .. "\n"):gmatch("([^\n]*)\n") do
+        para = strtrim(para)
+        if para ~= "" then
+            out[#out + 1] = para
+        end
+    end
+    return out
+end
+
+-- Select the quest in the log, read, and put the old selection back at once.
+function NAV.TL.rdWithLogSelection(slot, qid, fn)
+    local prev = (type(GetQuestLogSelection) == "function") and pcallVal(GetQuestLogSelection) or nil
+    local prevQ = (C_QuestLog and type(C_QuestLog.GetSelectedQuest) == "function") and pcallVal(C_QuestLog.GetSelectedQuest) or nil
+    if type(SelectQuestLogEntry) == "function" then
+        pcall(SelectQuestLogEntry, slot)
+    elseif C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" and qid then
+        pcall(C_QuestLog.SetSelectedQuest, qid)
+    end
+    local ok, res = pcall(fn)
+    if type(SelectQuestLogEntry) == "function" and type(prev) == "number" then
+        pcall(SelectQuestLogEntry, prev)
+    end
+    if prevQ and C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+        pcall(C_QuestLog.SetSelectedQuest, prevQ)
+    end
+    if ok then
+        return res
+    end
+    return nil
+end
+
+function NAV.TL.rdLogRewards(slot, qid)
+    return NAV.TL.rdWithLogSelection(slot, qid, function()
+        local r = { items = {} }
+        if type(GetQuestLogRewardMoney) == "function" then
+            r.money = asNumber(pcallVal(GetQuestLogRewardMoney))
+        end
+        if type(GetQuestLogRewardXP) == "function" then
+            r.xp = asNumber(pcallVal(GetQuestLogRewardXP))
+        end
+        local function take(n, getter, choice)
+            if type(getter) ~= "function" then
+                return
+            end
+            for i = 1, n do
+                local name, texture, count, quality = pcallVal(getter, i)
+                name = public(name)
+                if type(name) == "string" and name ~= "" then
+                    r.items[#r.items + 1] = { name = name, icon = texture, count = asNumber(count), quality = asNumber(quality), choice = choice }
+                end
+            end
+        end
+        if type(GetNumQuestLogRewards) == "function" then
+            take(asNumber(pcallVal(GetNumQuestLogRewards)) or 0, GetQuestLogRewardInfo, false)
+        end
+        if type(GetNumQuestLogChoices) == "function" then
+            take(asNumber(pcallVal(GetNumQuestLogChoices)) or 0, GetQuestLogChoiceInfo, true)
+        end
+        return r
+    end)
+end
+
+
+
+-- Everything the reader shows, gathered from the log and our compiled tables.
+function NAV.TL.readerData(row)
+    local T = NAV.TL
+    local qid = type(row) == "table" and asNumber(row.questID) or nil
+    local Own = QM.Data and QM.Data.Own
+    local of = qid and Own and Own.Facts and Own.Facts(qid) or nil
+    local d = { qid = qid, objectives = {}, rewards = {} }
+    d.title = tostring(row.title or "")
+    if d.title == "" and of then
+        d.title = T.flattenText(of.name) or ""
+    end
+    if d.title == "" then
+        d.title = qid and ("Quest " .. qid) or "Quest"
+    end
+    d.level = asNumber(row.level) or (of and asNumber(of.level)) or nil
+    d.elite = row.isElite and true or false
+    local zone = T.zoneOf(row)
+    if type(zone) == "string" and zone ~= "" and zone ~= QUESTLOG_UNKNOWN_ZONE then
+        d.zone = zone
+    end
+    local slot = asNumber(row.logSlot)
+    if not slot and qid then
+        slot = T.logSlotOf(qid)
+    end
+    -- text: log, then our compiled tables
+    local desc, objPara
+    if slot then
+        desc, objPara = T.fromLogText(slot, row)
+        if desc or objPara then
+            d.src, d.srcKey = "Quest log", "log"
+        end
+    end
+    if not (desc or objPara) and qid then
+        local ad, ao, asrc = T.altQuestText(qid)
+        desc, objPara = ad, ao
+        if ad or ao then
+            d.src = asrc or "Questmeister"
+            d.srcKey = d.src
+        end
+    end
+    d.story = T.rdClean(desc, true)
+    d.objPara = T.rdClean(objPara, false)
+    -- objectives checklist from the live log
+    local objs = type(row.objectives) == "table" and row.objectives or nil
+    if (type(objs) ~= "table" or #objs == 0) and slot then
+        objs = T.liveObjectives(qid)
+    end
+    if type(objs) == "table" then
+        for _, o in ipairs(objs) do
+            local text = T.rdClean(tostring(o.text or ""), false)
+            if text then
+                d.objectives[#d.objectives + 1] = { text = text, finished = o.finished and true or false, have = asNumber(o.have), need = asNumber(o.need) }
+            end
+        end
+    end
+    if not d.src then
+        if #d.objectives > 0 then
+            d.src, d.srcKey = "Quest log", "log"
+        else
+            d.src, d.srcKey = "no source", "none"
+        end
+    end
+    -- giver and turn-in NPC names, when our compiled spots carry them
+    -- Compiled spots carry NPC ids, not names, so giver and turn-in names stay empty
+    -- unless the quest log supplies them.
+    if of then
+        local tm = type(of.turnIn) == "table" and of.turnIn.uiMapId or nil
+        local a = tm and ZF.mapName and ZF.mapName(tm) or nil
+        if type(a) == "string" and strtrim(a) ~= "" then
+            d.turnArea = strtrim(a)
+        end
+    end
+    -- XP
+    d.xp = of and asNumber(of.xp) or nil
+    -- rewards: the log's lists when the quest is in the log, else our compiled tables
+    if slot then
+        local r = T.rdLogRewards(slot, qid)
+        if type(r) == "table" then
+            d.money = (r.money and r.money > 0) and r.money or nil
+            if r.xp and r.xp > 0 then
+                d.xp = r.xp
+            end
+            d.rewards = r.items or {}
+        end
+    end
+    d.inLog = slot ~= nil
+    if slot then
+        local info = select(2, T.logSlotOf(qid))
+        if type(info) == "table" and public(info.isComplete) then
+            d.complete = true
+        end
+        if not d.complete and qid and C_QuestLog and type(C_QuestLog.IsComplete) == "function" then
+            d.complete = public(pcallVal(C_QuestLog.IsComplete, qid)) and true or false
+        end
+        if not d.complete and row.isComplete then
+            d.complete = true
+        end
+    end
+    return d
+end
+
+function NAV.TL.rdMoney(copper)
+    if GetCoinTextureString then
+        local ok, s = pcall(GetCoinTextureString, copper)
+        if ok and type(s) == "string" then
+            return s
+        end
+    end
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    local out = {}
+    if g > 0 then out[#out + 1] = g .. "g" end
+    if s > 0 then out[#out + 1] = s .. "s" end
+    if c > 0 or #out == 0 then out[#out + 1] = c .. "c" end
+    return table.concat(out, " ")
+end
+
+function NAV.TL.rdQualityColor(q)
+    local t = ITEM_QUALITY_COLORS and q and ITEM_QUALITY_COLORS[q]
+    if type(t) == "table" and t.r then
+        return t.r, t.g, t.b
+    end
+    return 1, 1, 1
+end
+
+-- ------------------------------------------------------------------ frame
+function NAV.TL.rdHeading(c, key)
+    local T = NAV.TL
+    local R = T.RD
+    local h = { }
+    local spaced = key:gsub("%a", "%1 "):gsub(" $", "")
+    h.text = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 11, "OUTLINE")
+    h.text:SetText(spaced)
+    h.text:SetTextColor(R.RIM[1], R.RIM[2], R.RIM[3])
+    h.rule = c:CreateTexture(nil, "ARTWORK")
+    h.rule:SetHeight(1)
+    h.rule:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.35)
+    return h
+end
+
 function NAV.TL.ensureReader()
     local T = NAV.TL
+    local R = T.RD
     if T.reader then
         return T.reader
     end
@@ -2035,92 +2497,865 @@ function NAV.TL.ensureReader()
     if QM.scaleFrame then
         QM.scaleFrame(f)
     end
-    f:SetWidth(460)
+    f:SetWidth(R.W)
     f:SetHeight(400)
-    f:SetPoint("CENTER", UIParent, "CENTER", 200, 20)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetToplevel(true)
     f:SetClampedToScreen(true)
-    f:SetMovable(true)
+    -- 0.2.7.11: the reader stays centred over the lanes, so it is not draggable
+    f:SetMovable(false)
     f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self)
-        self:StartMoving()
-    end)
-    f:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-    end)
     if QM.ApplyNeonChrome then
         QM.ApplyNeonChrome(f, { fill = "solid", state = "idle" })
     else
-        T.bd(f, 0.035, 0.035, 0.04, 0.97, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1, 2)
+        T.bd(f, R.NAVY[1], R.NAVY[2], R.NAVY[3], 1, R.RIM[1], R.RIM[2], R.RIM[3], 1, 2)
     end
+    -- solid navy body, fully opaque, under the rim
+    f.navy = f:CreateTexture(nil, "BACKGROUND", nil, 2)
+    f.navy:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
+    f.navy:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3)
+    f.navy:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
     if type(UISpecialFrames) == "table" then
         tinsert(UISpecialFrames, "QuestmeisterQuestTextFrame")
     end
-    local head = T.fs(f, "GameFontNormalLarge", 16, 0.84, 0.90, 0.96)
-    head:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -12)
-    head:SetPoint("RIGHT", f, "RIGHT", -40, 0)
-    f.head = head
-    local sub = T.fs(f, "GameFontHighlightSmall", 10, 0.62, 0.62, 0.62)
-    sub:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
-    sub:SetPoint("RIGHT", f, "RIGHT", -40, 0)
-    f.sub = sub
+    -- header
+    f.lvl = T.levelBox(f)
+    f.lvl:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.PAD - 2)
+    f.head = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 15, "OUTLINE")
+    f.head:SetPoint("LEFT", f.lvl, "RIGHT", 8, 0)
+    f.head:SetPoint("RIGHT", f, "RIGHT", -36, 0)
+    if f.head.SetMaxLines then
+        f.head:SetMaxLines(1)
+    end
+    f.head:SetTextColor(R.NAME[1], R.NAME[2], R.NAME[3])
+    f.meta = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 11, "")
+    -- 0.2.7.11: at-a-glance line under the meta line, at most two lines
+    f.glance = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 12, "")
+    f.glance:SetPoint("TOPLEFT", f.meta, "BOTTOMLEFT", 0, -4)
+    f.glance:SetPoint("RIGHT", f, "RIGHT", -R.PAD, 0)
+    if f.glance.SetWordWrap then
+        f.glance:SetWordWrap(true)
+    end
+    -- 0.2.7.32: the summary is shown in full, word-wrapped, with no line cap.
+    if f.glance.SetMaxLines then
+        f.glance:SetMaxLines(0)
+    end
+    pcall(f.glance.SetSpacing, f.glance, 2)
+    f.glance:SetTextColor(R.NAME[1], R.NAME[2], R.NAME[3])
+    -- 0.2.7.11: progress pill on the right of the header, only in the log
+    local pill = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    pill:SetSize(44, 18)
+    pill:SetPoint("TOPRIGHT", f, "TOPRIGHT", -36, -R.PAD)
+    T.bd(pill, 0.06, 0.09, 0.14, 1, R.META[1], R.META[2], R.META[3], 0.8)
+    pill.text = T.rdFont(pill:CreateFontString(nil, "OVERLAY"), 11, "OUTLINE")
+    pill.text:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    pill.text:SetJustifyH("CENTER")
+    pill:Hide()
+    f.pill = pill
+    f.meta:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.PAD - 26)
+    f.meta:SetPoint("RIGHT", f, "RIGHT", -110, 0)
+    if f.meta.SetMaxLines then
+        f.meta:SetMaxLines(1)
+    end
+    f.meta:SetTextColor(R.META[1], R.META[2], R.META[3])
+    f.src = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 10, "")
+    f.src:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -R.PAD - 20)
+    f.src:SetJustifyH("RIGHT")
+    f.src:SetTextColor(R.DIM[1], R.DIM[2], R.DIM[3])
+    f.sub = f.src -- 0.2.7.6 name kept for anything that reads it
+    f.headRule = f:CreateTexture(nil, "ARTWORK")
+    f.headRule:SetHeight(1)
+    f.headRule:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.HEAD_H + 4)
+    f.headRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -R.HEAD_H + 4)
+    f.headRule:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.25)
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
     close:SetScript("OnClick", function()
         f:Hide()
     end)
+    -- scroll area
     local sf = CreateFrame("ScrollFrame", "QuestmeisterQuestTextScroll", f)
     sf:EnableMouse(true)
     sf:EnableMouseWheel(true)
-    sf:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -48)
-    sf:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -28, 16)
+    sf:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -R.HEAD_H)
+    sf:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -R.PAD, R.FOOT_H)
     local c = CreateFrame("Frame", nil, sf)
-    c:SetWidth(416)
+    c:SetWidth(R.INNER)
     c:SetHeight(10)
     sf:SetScrollChild(c)
-    local body = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    pcall(body.SetFont, body, "Fonts\\FRIZQT__.TTF", 12, "")
-    body:SetJustifyH("LEFT")
-    body:SetJustifyV("TOP")
-    body:SetWidth(416)
-    body:SetPoint("TOPLEFT", c, "TOPLEFT", 0, 0)
-    body:SetTextColor(0.9, 0.9, 0.9)
-    if body.SetWordWrap then
-        body:SetWordWrap(true)
+    f.scroll, f.bodyChild = sf, c
+    -- 4 px #87CCFF scroll bar at 50% alpha
+    local track = CreateFrame("Frame", nil, f)
+    track:SetWidth(4)
+    track:SetPoint("TOPRIGHT", sf, "TOPRIGHT", R.PAD - 8, 0)
+    track:SetPoint("BOTTOMRIGHT", sf, "BOTTOMRIGHT", R.PAD - 8, 0)
+    track.thumb = track:CreateTexture(nil, "ARTWORK")
+    track.thumb:SetColorTexture(R.RIM[1], R.RIM[2], R.RIM[3], 0.5)
+    track.thumb:SetWidth(4)
+    track:Hide()
+    f.bar = track
+    -- soft 12 px fades at the top and bottom edges, only while more can scroll
+    local function fade(top)
+        local tx = f:CreateTexture(nil, "OVERLAY", nil, 1)
+        tx:SetHeight(12)
+        tx:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", sf, top and "TOPLEFT" or "BOTTOMLEFT", 0, 0)
+        tx:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", sf, top and "TOPRIGHT" or "BOTTOMRIGHT", 0, 0)
+        tx:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
+        local n = R.NAVY
+        if tx.SetGradientAlpha then
+            pcall(tx.SetGradientAlpha, tx, "VERTICAL", n[1], n[2], n[3], top and 0 or 1, n[1], n[2], n[3], top and 1 or 0)
+        elseif tx.SetGradient and CreateColor then
+            pcall(tx.SetGradient, tx, "VERTICAL", CreateColor(n[1], n[2], n[3], top and 0 or 1), CreateColor(n[1], n[2], n[3], top and 1 or 0))
+        end
+        tx:Hide()
+        return tx
     end
-    f.scroll, f.bodyChild, f.body = sf, c, body
+    f.fadeTop, f.fadeBottom = fade(true), fade(false)
     local function wheel(_, delta)
         local cur = sf:GetVerticalScroll() or 0
-        local maxs = 0
-        if sf.GetVerticalScrollRange then
-            maxs = sf:GetVerticalScrollRange() or 0
-        else
-            maxs = math.max(0, (c:GetHeight() or 0) - (sf:GetHeight() or 0))
-        end
+        local maxs = T.rdScrollRange()
         sf:SetVerticalScroll(math.min(maxs, math.max(0, cur - (delta or 0) * 36)))
+        T.rdSyncScroll()
     end
     sf:SetScript("OnMouseWheel", wheel)
     f:EnableMouseWheel(true)
     f:SetScript("OnMouseWheel", wheel)
+    -- footer
+    f.foot = T.rdFont(f:CreateFontString(nil, "OVERLAY"), 10, "")
+    f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", R.PAD, 8)
+    f.foot:SetTextColor(R.DIM[1], R.DIM[2], R.DIM[3])
+    f.foot:SetText("Esc to close  " .. T.DOT .. "  Right-click another quest to switch")
+    -- content pools
+    f.heads, f.objs, f.paras, f.items = {}, {}, {}, {}
+    f.turn = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    pcall(f.turn.SetSpacing, f.turn, 2)
+    f.turn:SetWidth(R.INNER)
+    if f.turn.SetWordWrap then
+        f.turn:SetWordWrap(true)
+    end
+    f.rew = T.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    f.none = {}
+    f:SetScript("OnHide", function()
+        T.rdDimLanes(false)
+    end)
     f:Hide()
     T.reader = f
     return f
 end
 
-function NAV.TL.layoutReader()
+-- 0.2.7.8: set the reader width and re-flow the text to it.
+function NAV.TL.rdSetWidth(w)
     local T = NAV.TL
+    local R = T.RD
+    local f = T.reader
+    w = math.floor(w + 0.5)
+    R.curW = w
+    R.curInner = w - 2 * R.PAD
+    f:SetWidth(w)
+    f.bodyChild:SetWidth(R.curInner)
+    f.turn:SetWidth(R.curInner)
+    for _, p in pairs(f.paras) do
+        p:SetWidth(R.curInner)
+    end
+    for _, n in pairs(f.none) do
+        pcall(n.SetWidth, n, R.curInner)
+    end
+end
+
+-- 0.2.7.8: dark overlay over our own lane area, leaving the lanes at 40%.
+-- Only Questmeister's own frames are touched.
+function NAV.TL.rdDimLanes(on)
+    local T = NAV.TL
+    local R = T.RD
+    local panel = T.frame
+    if not panel then
+        return
+    end
+    local ov = T.rdOverlay
+    if on and not ov then
+        ov = CreateFrame("Frame", nil, panel)
+        -- 0.2.7.9: a click on the dimmed overlay closes the reader and
+        -- does not reach the lanes below it.
+        ov:EnableMouse(true)
+        ov:SetScript("OnMouseDown", function()
+            if T.reader then
+                T.reader:Hide()
+            end
+        end)
+        local l1 = T.lanes and T.lanes.pick
+        local l3 = T.lanes and T.lanes.turn
+        if l1 and l3 then
+            ov:SetPoint("TOPLEFT", l1, "TOPLEFT", 0, 0)
+            ov:SetPoint("BOTTOMRIGHT", l3, "BOTTOMRIGHT", 0, 0)
+        else
+            ov:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, T.TOP)
+            ov:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, T.FOOT)
+        end
+        ov.tex = ov:CreateTexture(nil, "OVERLAY", nil, 7)
+        ov.tex:SetAllPoints(ov)
+        ov.tex:SetColorTexture(0, 0, 0, R.LANE_DIM)
+        ov:SetFrameLevel((panel:GetFrameLevel() or 1) + 20)
+        ov:Hide()
+        T.rdOverlay = ov
+    end
+    if ov then
+        ov:SetShown(on and true or false)
+    end
+end
+
+function NAV.TL.rdScrollRange()
+    local f = NAV.TL.reader
+    if not f then
+        return 0
+    end
+    local sf, c = f.scroll, f.bodyChild
+    if sf.GetVerticalScrollRange then
+        local m = sf:GetVerticalScrollRange()
+        if type(m) == "number" and m > 0 then
+            return m
+        end
+    end
+    return math.max(0, (c:GetHeight() or 0) - (sf:GetHeight() or 0))
+end
+
+function NAV.TL.rdSyncScroll()
+    local f = NAV.TL.reader
+    if not f then
+        return
+    end
+    local sf = f.scroll
+    local maxs = NAV.TL.rdScrollRange()
+    local cur = sf:GetVerticalScroll() or 0
+    local view = sf:GetHeight() or 0
+    if maxs <= 1 then
+        f.bar:Hide()
+        f.fadeTop:Hide()
+        f.fadeBottom:Hide()
+        return
+    end
+    f.bar:Show()
+    local trackH = f.bar:GetHeight() or view
+    local thumbH = math.max(16, math.min(trackH, view / (view + maxs) * trackH))
+    f.bar.thumb:SetHeight(thumbH)
+    f.bar.thumb:ClearAllPoints()
+    f.bar.thumb:SetPoint("TOP", f.bar, "TOP", 0, -(cur / maxs) * (trackH - thumbH))
+    f.fadeTop:SetShown(cur > 1)
+    f.fadeBottom:SetShown(cur < maxs - 1)
+end
+
+-- pooled rows
+function NAV.TL.rdObjRow(i)
+    local f = NAV.TL.reader
+    local R = NAV.TL.RD
+    local o = f.objs[i]
+    if o then
+        return o
+    end
+    local c = f.bodyChild
+    o = {}
+    o.box = c:CreateTexture(nil, "ARTWORK")
+    o.box:SetSize(12, 12)
+    o.box:SetColorTexture(R.META[1], R.META[2], R.META[3], 0.9)
+    o.boxIn = c:CreateTexture(nil, "ARTWORK", nil, 1)
+    o.boxIn:SetSize(8, 8)
+    o.boxIn:SetColorTexture(R.NAVY[1], R.NAVY[2], R.NAVY[3], 1)
+    o.check = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 14, "OUTLINE")
+    -- 0.2.7.11: the check mark glyph is not in the WoW font; use the check texture
+    o.check:SetText("|TInterface\\Buttons\\UI-CheckBox-Check:16:16|t")
+    o.check:SetTextColor(R.GREEN[1], R.GREEN[2], R.GREEN[3])
+    o.prog = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 14, "OUTLINE")
+    o.prog:SetJustifyH("RIGHT")
+    o.prog:SetTextColor(1, 1, 1)
+    o.text = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    pcall(o.text.SetSpacing, o.text, 2)
+    if o.text.SetWordWrap then
+        o.text:SetWordWrap(true)
+    end
+    f.objs[i] = o
+    return o
+end
+
+function NAV.TL.rdPara(i)
+    local f = NAV.TL.reader
+    local p = f.paras[i]
+    if p then
+        return p
+    end
+    p = NAV.TL.rdFont(f.bodyChild:CreateFontString(nil, "OVERLAY"), 12, "")
+    p:SetWidth(NAV.TL.RD.curInner or NAV.TL.RD.INNER)
+    if p.SetWordWrap then
+        p:SetWordWrap(true)
+    end
+    pcall(p.SetSpacing, p, 2)
+    p:SetTextColor(NAV.TL.RD.NAME[1], NAV.TL.RD.STORY[2], NAV.TL.RD.STORY[3])
+    f.paras[i] = p
+    return p
+end
+
+function NAV.TL.rdNone(key)
+    local f = NAV.TL.reader
+    local n = f.none[key]
+    if n then
+        return n
+    end
+    n = NAV.TL.rdFont(f.bodyChild:CreateFontString(nil, "OVERLAY"), 12, "")
+    n:SetTextColor(NAV.TL.RD.DIM[1], NAV.TL.RD.DIM[2], NAV.TL.RD.DIM[3])
+    f.none[key] = n
+    return n
+end
+
+function NAV.TL.rdItem(i)
+    local f = NAV.TL.reader
+    local it = f.items[i]
+    if it then
+        return it
+    end
+    local c = f.bodyChild
+    it = {}
+    it.icon = c:CreateTexture(nil, "ARTWORK")
+    it.icon:SetSize(28, 28)
+    it.name = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 12, "")
+    it.tag = NAV.TL.rdFont(c:CreateFontString(nil, "OVERLAY"), 11, "")
+    it.tag:SetTextColor(NAV.TL.RD.META[1], NAV.TL.RD.META[2], NAV.TL.RD.META[3])
+    f.items[i] = it
+    return it
+end
+
+local function rdHideAll(list)
+    for _, x in pairs(list) do
+        if x.Hide then
+            x:Hide()
+        else
+            for _, k in ipairs({ "box", "boxIn", "check", "prog", "text", "rule", "icon", "name", "tag" }) do
+                if x[k] then
+                    x[k]:Hide()
+                end
+            end
+        end
+    end
+end
+
+function NAV.TL.layoutReader(d)
+    local T = NAV.TL
+    local R = T.RD
+    local f = T.reader
+    if not (f and d) then
+        return
+    end
+    local c = f.bodyChild
+    T.rdChooseWidth()
+    rdHideAll(f.heads)
+    rdHideAll(f.objs)
+    rdHideAll(f.paras)
+    rdHideAll(f.items)
+    rdHideAll(f.none)
+    f.turn:Hide()
+    f.rew:Hide()
+    local y = 0
+    local firstHead = true
+    local function heading(key, label)
+        -- 0.2.7.11: 8 px above each heading (none above the first), 4 px below
+        if not firstHead then
+            y = y - R.SEC_ABOVE
+        end
+        firstHead = false
+        local h = f.heads[key]
+        if not h then
+            h = T.rdHeading(c, label)
+            f.heads[key] = h
+        end
+        h.text:ClearAllPoints()
+        h.text:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        h.text:Show()
+        h.rule:ClearAllPoints()
+        h.rule:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y - 14)
+        h.rule:SetPoint("TOPRIGHT", c, "TOPRIGHT", 0, y - 14)
+        h.rule:Show()
+        y = y - 15 - R.SEC_BELOW
+    end
+    local function dimLine(key, text)
+        local n = T.rdNone(key)
+        n:ClearAllPoints()
+        n:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        n:SetText(text)
+        n:Show()
+        y = y - ((n.GetStringHeight and n:GetStringHeight()) or 13) - 4
+    end
+    local srcName = d.src == "no source" and "the quest log or Questmeister data" or d.src
+    -- 1. Objectives
+    heading("obj", "OBJECTIVES")
+    if #d.objectives > 0 then
+        for i, o in ipairs(d.objectives) do
+            local w = T.rdObjRow(i)
+            w.box:ClearAllPoints()
+            w.box:SetPoint("TOPLEFT", c, "TOPLEFT", 1, y - 2)
+            w.boxIn:ClearAllPoints()
+            w.boxIn:SetPoint("CENTER", w.box, "CENTER", 0, 0)
+            w.check:ClearAllPoints()
+            w.check:SetPoint("CENTER", w.box, "CENTER", 1, 0)
+            if o.finished then
+                w.box:Hide()
+                w.boxIn:Hide()
+                w.check:Show()
+            else
+                w.box:Show()
+                w.boxIn:Show()
+                w.check:Hide()
+            end
+            local prog = ""
+            local a, b = o.have, o.need
+            if not (a and b) then
+                local ta, tb = o.text:match("(%d+)%s*/%s*(%d+)")
+                a, b = tonumber(ta), tonumber(tb)
+            end
+            if a and b and b > 0 then
+                prog = a .. "/" .. b
+            end
+            w.prog:ClearAllPoints()
+            w.prog:SetPoint("TOPRIGHT", c, "TOPRIGHT", -8, y)
+            w.prog:SetText(prog)
+            w.prog:SetShown(prog ~= "")
+            w.text:ClearAllPoints()
+            w.text:SetPoint("TOPLEFT", c, "TOPLEFT", 22, y)
+            w.text:SetPoint("RIGHT", c, "RIGHT", prog ~= "" and -64 or -4, 0)
+            local txt = o.text
+            if prog ~= "" then
+                txt = txt:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+            end
+            w.text:SetText(txt)
+            if o.finished then
+                w.text:SetTextColor(R.DONE[1], R.DONE[2], R.DONE[3])
+            else
+                w.text:SetTextColor(1, 1, 1)
+            end
+            w.text:Show()
+            y = y - math.max(18, ((w.text.GetStringHeight and w.text:GetStringHeight()) or 14) + 8)
+        end
+    elseif d.objPara then
+        local p = T.rdNone("objpara")
+        p:ClearAllPoints()
+        p:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        p:SetPoint("RIGHT", c, "RIGHT", 0, 0)
+        if p.SetWordWrap then
+            p:SetWordWrap(true)
+        end
+        p:SetText(d.objPara)
+        p:SetTextColor(1, 1, 1)
+        pcall(p.SetSpacing, p, 2)
+        p:Show()
+        y = y - ((p.GetStringHeight and p:GetStringHeight()) or 14) - 8
+    else
+        dimLine("obj", "No objectives from " .. srcName)
+    end
+    -- 2. Turn in
+    heading("turn", "TURN IN")
+    if d.turnName or d.turnArea then
+        -- 0.2.7.32: "Return to" only when the turn-in NPC is the quest giver.
+        local verb = "Deliver to "
+        if not d.turnName or (d.giver and strtrim(tostring(d.giver)):lower() == strtrim(tostring(d.turnName)):lower()) then
+            verb = "Return to "
+        end
+        local line = verb .. (d.turnName or d.turnArea)
+        if d.turnName and d.turnArea then
+            line = line .. ", " .. d.turnArea
+        end
+        f.turn:ClearAllPoints()
+        f.turn:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+        f.turn:SetText(line)
+        f.turn:SetTextColor(1, 1, 1)
+        f.turn:Show()
+        y = y - math.max(18, ((f.turn.GetStringHeight and f.turn:GetStringHeight()) or 14) + 8)
+    else
+        dimLine("turn", "No turn-in NPC in Questmeister data")
+    end
+    -- 3. Rewards (skipped when there are none)
+    local hasRew = d.money or (d.xp and d.xp > 0) or #d.rewards > 0
+    if hasRew then
+        heading("rew", "REWARDS")
+        local bits = {}
+        if d.money then
+            bits[#bits + 1] = T.rdMoney(d.money)
+        end
+        if d.xp and d.xp > 0 then
+            bits[#bits + 1] = NAV.comma(math.floor(d.xp)) .. " XP"
+        end
+        if #bits > 0 then
+            f.rew:ClearAllPoints()
+            f.rew:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            f.rew:SetText(table.concat(bits, "   "))
+            f.rew:SetTextColor(1, 1, 1)
+            f.rew:Show()
+            -- 0.2.7.8: XP or money only: just that line, no blank item space under it
+            y = y - math.max(18, ((f.rew.GetStringHeight and f.rew:GetStringHeight()) or 14) + 8)
+        end
+        for i, it in ipairs(d.rewards) do
+            local w = T.rdItem(i)
+            w.icon:ClearAllPoints()
+            w.icon:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            w.icon:SetTexture(it.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            w.icon:Show()
+            w.name:ClearAllPoints()
+            w.name:SetPoint("LEFT", w.icon, "RIGHT", 8, it.choice and 6 or 0)
+            local nm = it.name .. ((it.count and it.count > 1) and (" x" .. it.count) or "")
+            w.name:SetText(nm)
+            w.name:SetTextColor(T.rdQualityColor(it.quality))
+            w.name:Show()
+            w.tag:ClearAllPoints()
+            w.tag:SetPoint("TOPLEFT", w.icon, "TOPRIGHT", 8, -17)
+            w.tag:SetText(it.choice and "Choice of reward" or "")
+            w.tag:SetShown(it.choice and true or false)
+            y = y - 34
+        end
+    end
+    -- 4. Story
+    -- 0.2.7.11: no story text, no STORY section
+    local paras = T.rdParagraphs(d.story)
+    if #paras > 0 then
+        heading("story", "STORY")
+        for i, para in ipairs(paras) do
+            local p = T.rdPara(i)
+            p:ClearAllPoints()
+            p:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+            p:SetText(para)
+            p:Show()
+            y = y - ((p.GetStringHeight and p:GetStringHeight()) or 14) - 8
+        end
+        y = y + 6
+    end
+    local contentH = -y + R.BLOCK_GAP
+    c:SetHeight(math.max(10, contentH))
+    -- 0.2.7.11: height fits the content, capped at the lanes height minus 24
+    T.rdLayoutHeader()
+    local _, lanesH = T.rdLanesSize()
+    local maxH = math.max(80, lanesH - 2 * R.LANE_INSET_Y)
+    local want = (f.rdHeadH or R.HEAD_H) + contentH + R.FOOT_H
+    f:SetHeight(math.min(want, maxH))
+    f.rdWantH, f.rdMaxH = want, maxH
+    f.scroll:SetVerticalScroll(0)
+    T.rdPlaceReader()
+    T.rdSyncScroll()
+end
+
+-- 0.2.7.11: lanes area size in the panel's own units.
+function NAV.TL.rdLanesSize()
+    local T = NAV.TL
+    local panel = T.frame
+    local lw = 3 * T.COLW + 2 * T.GAP
+    local lh
+    local l1 = T.lanes and T.lanes.pick
+    if l1 and l1.GetHeight then
+        local h = l1:GetHeight()
+        if type(h) == "number" and h > 40 then
+            lh = h
+        end
+    end
+    if not lh then
+        local ph = (panel and panel.GetHeight and panel:GetHeight()) or T.H
+        lh = ph + T.TOP - T.FOOT
+    end
+    return lw, lh
+end
+
+-- 0.2.7.11: width = lanes width x 0.62, kept between 400 and 480.
+function NAV.TL.rdChooseWidth()
+    local T = NAV.TL
+    local R = T.RD
+    local lw = T.rdLanesSize()
+    local w = math.floor(lw * R.LANE_FRAC + 0.5)
+    w = math.max(R.MIN_LANE_W, math.min(R.MAX_LANE_W, w))
+    if w > lw - 8 then
+        w = math.max(120, lw - 8)
+    end
+    R.plan = { w = w, side = "center" }
+    T.rdSetWidth(w)
+    return R.plan
+end
+
+-- 0.2.7.32: cut the meta line with "..." only when it passes the panel's inner right edge.
+function NAV.TL.rdFitMeta()
+    local T = NAV.TL
+    local R = T.RD
+    local f = T.reader
+    if not (f and f.meta and f.GetWidth) then
+        return
+    end
+    local full = f.metaFull
+    if type(full) ~= "string" then
+        return
+    end
+    f.meta:SetText(full)
+    local maxW = (f:GetWidth() or R.W) - 2 * R.PAD
+    if not (f.meta.GetStringWidth and maxW > 0) then
+        return
+    end
+    pcall(f.meta.SetWordWrap, f.meta, false)
+    local ok, w = pcall(f.meta.GetStringWidth, f.meta)
+    if not ok or type(w) ~= "number" or w <= maxW then
+        return
+    end
+    local t = full
+    while #t > 0 do
+        t = t:sub(1, #t - 1)
+        -- keep UTF-8 sequences whole
+        while #t > 0 do
+            local b = t:byte(#t)
+            if b >= 128 and b < 192 then
+                t = t:sub(1, #t - 1)
+            else
+                break
+            end
+        end
+        -- drop the lead byte of a sequence that lost its tail
+        if #t > 0 and t:byte(#t) >= 192 then
+            t = t:sub(1, #t - 1)
+        end
+        f.meta:SetText((t:gsub("%s+$", "")) .. "...")
+        local ok2, w2 = pcall(f.meta.GetStringWidth, f.meta)
+        if ok2 and type(w2) == "number" and w2 <= maxW then
+            return
+        end
+    end
+end
+
+-- Header height: name, meta, and the at-a-glance line (0 to 2 lines).
+function NAV.TL.rdLayoutHeader()
+    local T = NAV.TL
+    local R = T.RD
     local f = T.reader
     if not f then
         return
     end
-    local h = 20
-    if f.body and f.body.GetStringHeight then
-        h = math.max(20, f.body:GetStringHeight() or 20)
+    local top = R.PAD
+    local nameH = 18
+    local metaH = 14
+    local y = top + nameH + 2
+    f.meta:ClearAllPoints()
+    f.meta:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -y)
+    local rightPad = 36
+    if f.pill and f.pill:IsShown() then
+        rightPad = 36 + 44 + 6
     end
-    f.bodyChild:SetHeight(h + 8)
-    f.scroll:SetVerticalScroll(0)
+    f.head:ClearAllPoints()
+    f.head:SetPoint("LEFT", f.lvl, "RIGHT", 8, 0)
+    f.head:SetPoint("RIGHT", f, "RIGHT", -rightPad, 0)
+    -- 0.2.7.32: the meta line uses the full inner width.
+    f.meta:SetPoint("RIGHT", f, "RIGHT", -R.PAD, 0)
+    -- 0.2.7.32: the source tag ("Quest log") sits left of the progress box, centred with it.
+    f.src:ClearAllPoints()
+    if f.pill and f.pill:IsShown() then
+        f.src:SetPoint("RIGHT", f.pill, "LEFT", -6, 0)
+    else
+        f.src:SetPoint("RIGHT", f, "RIGHT", -36, 0)
+        f.src:SetPoint("TOP", f, "TOP", 0, -(R.PAD + 9))
+    end
+    T.rdFitMeta()
+    -- 0.2.7.32: stack by measured height, 8 px between blocks.
+    metaH = math.max(metaH, (f.meta.GetStringHeight and f.meta:GetStringHeight()) or 0)
+    y = y + metaH
+    local gh = 0
+    if f.glance and f.glance:IsShown() and (f.glance:GetText() or "") ~= "" then
+        f.glance:ClearAllPoints()
+        f.glance:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -(y + 8))
+        f.glance:SetPoint("RIGHT", f, "RIGHT", -R.PAD, 0)
+        gh = (f.glance.GetStringHeight and f.glance:GetStringHeight()) or 14
+        gh = math.max(14, gh)
+        y = y + 8 + gh
+    end
+    local headH = y + R.BLOCK_GAP
+    f.rdHeadH = headH
+    if f.headRule then
+        f.headRule:ClearAllPoints()
+        f.headRule:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -(headH - 2))
+        f.headRule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -R.PAD, -(headH - 2))
+    end
+    f.scroll:ClearAllPoints()
+    f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", R.PAD, -headH)
+    f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -R.PAD, R.FOOT_H)
+end
+
+-- 0.2.7.11: always centred over the three lanes, inside the Questmeister frame,
+-- with the lanes dimmed to 40%. Parented to the panel so it follows size and scale.
+-- Three Lanes opens or closes while the card is up: place the card again.
+function NAV.TL.rdHookLanesShown()
+    local T = NAV.TL
+    local panel = T.frame
+    if not panel or panel.rdShownHooked or not panel.HookScript then
+        return
+    end
+    panel.rdShownHooked = true
+    local function again()
+        local f = T.reader
+        if f and f:IsShown() then
+            T.rdPlaceReader()
+        end
+    end
+    pcall(panel.HookScript, panel, "OnShow", again)
+    pcall(panel.HookScript, panel, "OnHide", again)
+end
+
+function NAV.TL.rdPlaceReader()
+    local T = NAV.TL
+    local f = T.reader
+    local panel = T.frame
+    if not f then
+        return
+    end
+    T.rdHookLanesShown()
+    -- Three Lanes closed (or not built yet): the card stands on its own, centred on the screen.
+    if not (panel and panel:IsShown()) then
+        if f:GetParent() ~= UIParent and f.SetParent then
+            f:SetParent(UIParent)
+        end
+        f:SetClampedToScreen(true)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        if f.SetFrameStrata then
+            f:SetFrameStrata("FULLSCREEN_DIALOG")
+        end
+        f.rdSide = "center"
+        T.rdDimLanes(false)
+        return
+    end
+    if f:GetParent() ~= panel and f.SetParent then
+        f:SetParent(panel)
+    end
+    f:SetClampedToScreen(false)
+    local l1 = T.lanes and T.lanes.pick
+    local l3 = T.lanes and T.lanes.turn
+    f:ClearAllPoints()
+    if l1 and l3 then
+        -- centre of the lanes area: between the left edge of Pick Up and the right edge of Turn In
+        f:SetPoint("CENTER", l1, "TOPLEFT", 0, 0)
+        -- that anchors the reader centre to the lanes' top-left; offset to the middle
+        local lw, lh = T.rdLanesSize()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", l1, "TOPLEFT", lw / 2, -lh / 2)
+    else
+        f:SetPoint("CENTER", panel, "CENTER", 0, 0)
+    end
+    if f.SetFrameLevel then
+        local ov = T.rdOverlay
+        local base = (ov and ov.GetFrameLevel and ov:GetFrameLevel()) or ((panel:GetFrameLevel() or 1) + 20)
+        f:SetFrameLevel(base + 5)
+    end
+    f.rdSide = "center"
+    T.rdDimLanes(f:IsShown() and true or false)
+    T.rdHookPanel()
+end
+
+-- Recompute size and position when the main frame changes size or scale.
+function NAV.TL.rdHookPanel()
+    local T = NAV.TL
+    local panel = T.frame
+    if not panel or panel.rdHooked then
+        return
+    end
+    panel.rdHooked = true
+    local function refresh()
+        local f = T.reader
+        if f and f:IsShown() and T.lastText and T.lastText.data then
+            T.layoutReader(T.lastText.data)
+        end
+    end
+    if panel.HookScript then
+        pcall(panel.HookScript, panel, "OnSizeChanged", refresh)
+    end
+    if hooksecurefunc and panel.SetScale then
+        pcall(hooksecurefunc, panel, "SetScale", refresh)
+    end
+    if hooksecurefunc and type(T.applyFoot) == "function" then
+        pcall(hooksecurefunc, T, "applyFoot", refresh)
+    end
+end
+
+
+-- 0.2.7.32: normalise for comparison: no colour codes, no trailing count, collapsed
+-- spaces, trimmed, lower case.
+function NAV.TL.rdNorm(s)
+    s = tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    s = s:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+    s = s:gsub("%s+", " ")
+    s = strtrim(s)
+    return s:lower()
+end
+
+-- 0.2.7.32: true when the summary text matches an objective's text, or one contains
+-- the other.
+function NAV.TL.rdSummaryRepeats(d, glance)
+    local T = NAV.TL
+    local g = T.rdNorm(glance)
+    if g == "" then
+        return false
+    end
+    local cands = {}
+    for _, o in ipairs(d.objectives or {}) do
+        cands[#cands + 1] = T.rdNorm(o.text)
+    end
+    if #cands == 0 and type(d.objPara) == "string" then
+        cands[#cands + 1] = T.rdNorm(d.objPara)
+    end
+    for _, c in ipairs(cands) do
+        if c ~= "" and (g:find(c, 1, true) or c:find(g, 1, true)) then
+            return true
+        end
+    end
+    return false
+end
+
+-- 0.2.7.11: "<objective summary> \194\183 turn in to <NPC>, <zone>". The turn-in part
+-- is left out when the NPC is not known.
+function NAV.TL.rdGlanceText(d)
+    local T = NAV.TL
+    local bits = {}
+    for _, o in ipairs(d.objectives or {}) do
+        local txt = tostring(o.text or "")
+        txt = txt:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+        txt = strtrim(txt)
+        if txt ~= "" then
+            bits[#bits + 1] = txt
+        end
+    end
+    local summary = table.concat(bits, ", ")
+    if summary == "" and type(d.objPara) == "string" then
+        summary = strtrim(d.objPara:gsub("\n.*", ""))
+    end
+    if summary == "" and d.title then
+        summary = d.title
+    end
+    local out = summary
+    if d.turnName and d.turnName ~= "" then
+        local place = d.turnArea or d.zone
+        local tail = "turn in to " .. d.turnName
+        if place and place ~= "" then
+            tail = tail .. ", " .. place
+        end
+        out = (out ~= "" and (out .. " " .. T.DOT .. " ") or "") .. tail
+    end
+    if out == "" then
+        return nil
+    end
+    return out
+end
+
+function NAV.TL.rdProgressCount(d)
+    local done, total = 0, 0
+    for _, o in ipairs(d.objectives or {}) do
+        total = total + 1
+        if o.finished then
+            done = done + 1
+        end
+    end
+    if d.complete then
+        if total == 0 then
+            return 1, 1
+        end
+        return total, total
+    end
+    if total == 0 then
+        return 0, 1
+    end
+    return done, total
 end
 
 function NAV.TL.showQuestText(row)
@@ -2131,28 +3366,57 @@ function NAV.TL.showQuestText(row)
     T.readingText = true
     local ok, err = pcall(function()
         local f = T.ensureReader()
-        local qid = asNumber(row.questID)
-        local title = tostring(row.title or (qid and ("Quest " .. qid) or "Quest"))
-        local head = title
-        if row.level then
-            head = "L" .. tostring(row.level) .. "  " .. title
+        local d = T.readerData(row)
+        T.lastText = { qid = d.qid, src = d.srcKey, data = d }
+        f.head:SetText(d.title .. (d.elite and "  |cffff8000+|r" or ""))
+        T.setLevel(f.lvl, d.level)
+        local meta = {}
+        if d.zone then
+            meta[#meta + 1] = d.zone
         end
-        if row.isElite then
-            head = head .. "  |cffff8000+|r"
+        -- 0.2.7.11: middle dot between giver and turn-in NPC (the arrow
+        -- glyph is not in the WoW font). Same NPC for both: the name once.
+        local giver, turn = d.giver, d.turnName
+        if giver and turn and strtrim(giver):lower() == strtrim(turn):lower() then
+            meta[#meta + 1] = giver
+        elseif giver and turn then
+            meta[#meta + 1] = giver .. " " .. T.DOT .. " " .. turn
+        elseif giver then
+            meta[#meta + 1] = giver
+        elseif turn then
+            meta[#meta + 1] = turn
         end
-        f.head:SetText(head)
-        local body, src = T.questTextBody(row)
-        T.lastText = { qid = qid, src = src, body = body }
-        f.body:SetText(body)
-        if src == "log" then
-            f.sub:SetText("From your quest log")
-        elseif src == "Questie" then
-            f.sub:SetText("From Questie")
-        elseif src == "ForeverDB" then
-            f.sub:SetText("From ForeverDB")
-        else
-            f.sub:SetText("")
+        if d.xp and d.xp > 0 then
+            meta[#meta + 1] = NAV.comma(math.floor(d.xp)) .. " XP"
         end
+        f.metaFull = table.concat(meta, "  " .. T.DOT .. "  ")
+        f.meta:SetText(f.metaFull)
+        -- at-a-glance line
+        local glance = T.rdGlanceText(d)
+        -- 0.2.7.32: drop the summary when it repeats an objective's text.
+        if glance and T.rdSummaryRepeats(d, glance) then
+            glance = nil
+        end
+        if f.glance then
+            f.glance:SetText(glance or "")
+            f.glance:SetShown(glance ~= nil and glance ~= "")
+        end
+        -- progress pill, only while the quest is in the log
+        if f.pill then
+            if d.inLog then
+                local done, total = T.rdProgressCount(d)
+                f.pill.text:SetText(done .. "/" .. total)
+                if d.complete then
+                    f.pill.text:SetTextColor(0.25, 1, 0.35)
+                else
+                    f.pill.text:SetTextColor(0.85, 0.9, 0.95)
+                end
+                f.pill:Show()
+            else
+                f.pill:Hide()
+            end
+        end
+        f.src:SetText(d.src == "no source" and "" or d.src)
         if GameTooltip then
             GameTooltip:Hide()
         end
@@ -2160,12 +3424,41 @@ function NAV.TL.showQuestText(row)
         if f.Raise then
             f:Raise()
         end
-        T.layoutReader()
+        T.layoutReader(d)
     end)
     T.readingText = false
     if not ok then
-        log("quest text error: " .. tostring(err))
+        if log then log("quest text error: " .. tostring(err)) end
     end
+end
+
+-- 0.2.7.17: pinned ATTUNEMENTS header, 24 tall, same look as the Turn In zone
+-- headers. Left: key glyph, ATTUNEMENTS (11 px caps, #87CCFF), "<dot> N steps".
+-- Right: "next: <place>", dim 11 px. Open by default; the click state is saved.
+function NAV.TL.paintAttuneHead(r, g)
+    local T = NAV.TL
+    local AT = QM.Attune
+    T.bd(r, 0.08, 0.09, 0.11, 1, 0.22, 0.27, 0.32, 1)
+    r.lvl:Hide()
+    local startsOpen = not AT.closed()
+    r.tlHeader, r.tlCurrent = AT.KEY, startsOpen
+    local open = T.isOpen(AT.KEY, startsOpen)
+    local c, s = T.CYAN, T.SUB_COL
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 11, "")
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 11, "")
+    r.title:ClearAllPoints()
+    r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
+    r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
+    r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. AT.KEY_ICON ..
+        string.format(" |cff%02x%02x%02xATTUNEMENTS|r |cff%02x%02x%02x%s %s|r", c[1] * 255, c[2] * 255, c[3] * 255,
+            s[1] * 255, s[2] * 255, s[3] * 255, T.DOT, AT.headCount(g)))
+    r.info:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
+    r.info:SetJustifyH("RIGHT")
+    r.info:SetText(g.next and ("next: " .. g.next) or "")
+    T.fitRow(r, false)
+    r.tlTip = (open and "Click to close." or "Click to open.") ..
+        "\nAttunement and key quests in your log."
+    return open
 end
 
 function NAV.TL.paintQuest(groups)
@@ -2176,13 +3469,27 @@ function NAV.TL.paintQuest(groups)
     local suggest = T.questSuggest or NAV.suggest
     local zones = {}
     local openKey, firstKey
+    -- Dungeon quests leave their zone group and go under their dungeon node.
+    local dungeons, dungeonOrder = {}, {}
     for _, g in ipairs(groups) do
         local list = {}
         for _, row in ipairs(g.rows or {}) do
             local qid = row.questID
             if qid and not seen[qid] and not questReadyForTurnIn(row) and (T.tab ~= "class" or T.isClassQuest(qid)) then
                 seen[qid] = true
-                list[#list + 1] = row
+                -- Our compiled tables do not mark dungeon quests.
+                local dArea, dName
+                if dArea then
+                    local dg = dungeons[dArea]
+                    if not dg then
+                        dg = { area = dArea, name = dName or "Dungeon", list = {} }
+                        dungeons[dArea] = dg
+                        dungeonOrder[#dungeonOrder + 1] = dg
+                    end
+                    dg.list[#dg.list + 1] = row
+                else
+                    list[#list + 1] = row
+                end
             end
         end
         if #list > 0 then
@@ -2190,7 +3497,7 @@ function NAV.TL.paintQuest(groups)
             if type(label) ~= "string" or strtrim(label) == "" then
                 label = T.zoneOf(list[1])
             end
-            local k = "quest:" .. tostring(g.key or label)
+            local k = T.zoneHeadKey("quest:", g.key, label)
             zones[#zones + 1] = { key = k, label = label, current = g.current, list = list }
             if not firstKey then
                 firstKey = k
@@ -2208,6 +3515,90 @@ function NAV.TL.paintQuest(groups)
     if not openKey then
         openKey = firstKey
     end
+    -- 0.2.7.17: pinned ATTUNEMENTS group above the zone groups. Only attunement
+    -- quests in the log; hidden entirely when there are none.
+    local AT = QM.Attune
+    local ag = nil
+    if AT and T.tab ~= "class" then
+        local okA, res = pcall(AT.collect, readLiveQuestLog())
+        ag = okA and res or nil
+    end
+    if ag then
+        n = n + 1
+        local h = T.row("quest", n)
+        T.place(h, y, 24)
+        local open = T.paintAttuneHead(h, ag)
+        y = y - 26
+        if open then
+            for _, x in ipairs(ag.rows) do
+                n = n + 1
+                local r = T.row("quest", n)
+                T.place(r, y - 1, T.QUEST_ROW_H)
+                r.questRow = x.row
+                T.setLevel(r.lvl, x.row.level)
+                r.lvl:ClearAllPoints()
+                r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
+                if r.qmCheck then
+                    r.qmCheck:Hide()
+                end
+                local badge = (not x.optional) and (AT.KEY_ICON .. " ") or ""
+                r.title:SetText(badge .. NAV.Mark(x.qid) .. tostring(x.row.title or ("Quest " .. x.qid)) .. (x.row.isElite and " |cffff8000+|r" or ""))
+                local _, txt = T.progress(x.row)
+                r.info:SetText(txt)
+                T.fitRow(r, false)
+                T.twoLineRow(r)
+                if r.bar then
+                    r.bar:Hide()
+                end
+                local m = T.MUTE
+                r.info:SetText(AT.subLine(x, string.format("%02x%02x%02x", m[1] * 255, m[2] * 255, m[3] * 255)))
+                r.tlTip = tostring(x.row.title) .. "\n" .. AT.chainName(x.e.chain) .. " attunement" ..
+                    "\nClick: add to the trip and route to the next objective." ..
+                    "\nRight-click: details · Shift-click: hide"
+                y = y - T.QUEST_ROW_PITCH
+            end
+        end
+    end
+    -- Dungeon nodes under the attunement group, one per dungeon, same header style as zones.
+    table.sort(dungeonOrder, function(a, b)
+        return tostring(a.name) < tostring(b.name)
+    end)
+    for _, dg in ipairs(dungeonOrder) do
+        count = count + #dg.list
+        n = n + 1
+        local h = T.row("quest", n)
+        T.place(h, y, 22)
+        local open = T.paintOpenHead(h, "quest:dungeon:" .. tostring(dg.area), dg.name, false, #dg.list, true)
+        y = y - 25
+        if open then
+            for _, row in ipairs(dg.list) do
+                local qid = row.questID
+                n = n + 1
+                local r = T.row("quest", n)
+                T.place(r, y - 1, T.QUEST_ROW_H)
+                r.questRow = row
+                T.setLevel(r.lvl, row.level)
+                r.lvl:ClearAllPoints()
+                r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
+                r.title:SetText(NAV.Mark(qid) .. tostring(row.title or ("Quest " .. qid)) .. (row.isElite and " |cffff8000+|r" or ""))
+                local _, txt = T.progress(row)
+                r.info:SetText(txt)
+                r.info:SetTextColor(0.70, 0.82, 0.90)
+                T.fitRow(r, false)
+                T.twoLineRow(r)
+                if r.bar then
+                    r.bar:Hide()
+                end
+                local lines = {}
+                for _, o in ipairs(row.objectives or {}) do
+                    lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
+                end
+                r.tlTip = tostring(row.title) .. "  (" .. tostring(dg.name) .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                y = y - T.QUEST_ROW_PITCH
+            end
+        end
+    end
     for _, z in ipairs(zones) do
         count = count + #z.list
         n = n + 1
@@ -2220,7 +3611,7 @@ function NAV.TL.paintQuest(groups)
                 local qid = row.questID
                 n = n + 1
                 local r = T.row("quest", n)
-                T.place(r, y - 1, 26)
+                T.place(r, y - 1, T.QUEST_ROW_H)
                 r.questRow = row
                 T.setLevel(r.lvl, row.level)
                 r.lvl:ClearAllPoints()
@@ -2231,6 +3622,7 @@ function NAV.TL.paintQuest(groups)
                 r.info:SetText(txt)
                 r.info:SetTextColor(0.70, 0.82, 0.90)
                 T.fitRow(r, starred)
+                T.twoLineRow(r)
                 if r.bar then
                     r.bar:Hide()
                 end
@@ -2240,9 +3632,8 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: menu (Suppress)." ..
-                    "\nShift-click: read the full quest text."
-                y = y - 28
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                y = y - T.QUEST_ROW_PITCH
             end
         end
     end
@@ -2263,6 +3654,35 @@ function NAV.TL.paintQuest(groups)
     T.syncThumb(T.lanes.quest)
     return count
 end
+-- 0.2.7.16: Turn In zone header, 24 tall. Left: zone in caps (11 px, #87CCFF) and
+-- "\194\183 N turn-ins"; right: the travel note, dim 11 px. A group away from the
+-- player's zone with more than three rows starts closed; a click opens it.
+function NAV.TL.paintTurnHead(r, k, g)
+    local T = NAV.TL
+    T.bd(r, 0.08, 0.09, 0.11, 1, 0.22, 0.27, 0.32, 1)
+    r.lvl:Hide()
+    local startsOpen = not g.closed
+    r.tlHeader, r.tlCurrent = k, startsOpen
+    local open = T.isOpen(k, startsOpen)
+    local zone, count = QM.TurnGroups.headText(g)
+    local c, s = T.CYAN, T.SUB_COL
+    pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 11, "")
+    pcall(r.info.SetFont, r.info, "Fonts\\FRIZQT__.TTF", 11, "")
+    r.title:ClearAllPoints()
+    r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
+    r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
+    r.title:SetText((open and T.OPEN or T.SHUT) ..
+        string.format(" |cff%02x%02x%02x%s|r |cff%02x%02x%02x%s %s|r", c[1] * 255, c[2] * 255, c[3] * 255, zone,
+            s[1] * 255, s[2] * 255, s[3] * 255, T.DOT, count))
+    r.info:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
+    r.info:SetJustifyH("RIGHT")
+    r.info:SetText(tostring(g.note or "route unknown"))
+    T.fitRow(r, false)
+    r.tlTip = (open and "Click to close this zone." or "Click to open this zone.") ..
+        "\nGrouped by where each quest is turned in."
+    return open
+end
+
 function NAV.TL.paintTurn(allRows)
     local T = NAV.TL
     local lane = T.lanes.turn
@@ -2307,36 +3727,12 @@ function NAV.TL.paintTurn(allRows)
     end
     for _, e in ipairs(list) do
         e.row = byID[e.it.qid] or { questID = e.it.qid, title = e.it.title }
-        e.zname = T.zoneOf(e.row)
-        e.zkey = questZoneKey(e.zname) or "unknown"
-        e.here = isHere[e.zkey] and true or false
     end
-    local buckets, order = {}, {}
-    for _, e in ipairs(list) do
-        local g = buckets[e.zkey]
-        if not g then
-            g = { key = e.zkey, name = e.zname, here = e.here, rows = {} }
-            buckets[e.zkey] = g
-            order[#order + 1] = g
-        end
-        if e.here then
-            g.here = true
-        end
-        g.rows[#g.rows + 1] = e
-    end
-    table.sort(order, function(a, b)
-        if a.here ~= b.here then
-            return a.here
-        end
-        local ua = a.name == QUESTLOG_UNKNOWN_ZONE
-        local ub = b.name == QUESTLOG_UNKNOWN_ZONE
-        if ua ~= ub then
-            return not ua
-        end
-        return string.lower(a.name or "") < string.lower(b.name or "")
-    end)
+    -- 0.2.7.16: grouped by the zone where each quest is turned in (QM.TurnGroups).
+    local here = NAV.playerPos and NAV.playerPos() or nil
+    local order = QM.TurnGroups.build(list, here, isHere)
     local suggest = T.questSuggest or NAV.suggest
-    local starQid, openKey
+    local starQid
     if #list > 0 then
         starQid = list[1].it.qid
     end
@@ -2349,24 +3745,14 @@ function NAV.TL.paintTurn(allRows)
             end
         end
     end
-    for _, g in ipairs(order) do
-        for _, e in ipairs(g.rows) do
-            if e.it.qid == starQid then
-                openKey = "turn:" .. tostring(g.key)
-            end
-        end
-    end
-    if not openKey and #order > 0 then
-        openKey = "turn:" .. tostring(order[1].key)
-    end
     local y, n, best = 0, 0, 0
     for _, g in ipairs(order) do
-        local k = "turn:" .. tostring(g.key)
+        local k = T.zoneHeadKey("turn:", g.key, g.name)
         n = n + 1
         local h = T.row("turn", n)
-        T.place(h, y, 22)
-        local open = T.paintOpenHead(h, k, g.name, g.here, #g.rows, k == openKey)
-        y = y - 25
+        T.place(h, y, 24)
+        local open = T.paintTurnHead(h, k, g)
+        y = y - 26
         for _, e in ipairs(g.rows) do
             local it = e.it
             if e.known then
@@ -2375,16 +3761,17 @@ function NAV.TL.paintTurn(allRows)
             if open then
                 n = n + 1
                 local r = T.row("turn", n)
-                T.place(r, y - 1, 24)
+                T.place(r, y - 1, T.QUEST_ROW_H)
                 r.questRow = e.row
                 T.setLevel(r.lvl, r.questRow.level)
                 r.lvl:ClearAllPoints()
                 r.title:SetText(NAV.Mark(it.qid) .. tostring(it.title or ("Quest " .. it.qid)))
                 local starred = (it.qid == starQid)
+                local sub = QM.TurnGroups.subLine(e)
                 if e.known then
-                    r.info:SetText("|cff1eff00+" .. NAV.comma(it.xp) .. "|r")
+                    r.info:SetText(sub)
                     local ck = NAV.checkFor(r, c)
-                    ck.gbcQid = it.qid
+                    ck.qmQid = it.qid
                     pcall(ck.SetFrameLevel, ck, (r:GetFrameLevel() or 1) + 3)
                     ck:ClearAllPoints()
                     ck:SetPoint("LEFT", r, "LEFT", 0, 0)
@@ -2392,17 +3779,25 @@ function NAV.TL.paintTurn(allRows)
                     ck:Show()
                     r.lvl:SetPoint("LEFT", ck, "RIGHT", 2, 0)
                     T.fitRow(r, starred)
+                    T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
                         "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
-                        "\nShift-click: read the full quest text."
+                        "\nRight-click: details · Shift-click: hide"
                 else
-                    r.info:SetText("|cffaaaaaadone|r")
+                    r.info:SetText(sub)
                     r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
                     T.fitRow(r, starred)
+                    T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
-                        "\nShift-click: read the full quest text."
+                        "\nRight-click: details · Shift-click: hide"
                 end
-                y = y - 26
+                if e.guessed then
+                    -- the guess ends the second line, dim
+                    local m = T.MUTE
+                    r.info:SetText(sub .. (sub ~= "" and " " .. T.DOT .. " " or "") ..
+                        string.format("|cff%02x%02x%02xzone guessed|r", m[1] * 255, m[2] * 255, m[3] * 255))
+                end
+                y = y - T.QUEST_ROW_PITCH
             end
         end
     end
@@ -2622,9 +4017,14 @@ function NAV.TL.Select(qid, row, lane)
         f:Show()
         NAV.TL.applyFoot()
     end
-    NAV.TL.markSelected(qid)
-    -- Existing route start only. Lodestar must not own routing.
-    if NAV.on("pickerMode") and NAV.PK and NAV.PK.Open then
+    -- Existing route start only. Lodestar must not own routing. In picker mode the
+    -- highlight follows the selection (PK.setSelection), which moves only when a
+    -- route starts; a quest with no location leaves the selection where it was.
+    local picker = NAV.on("pickerMode") and NAV.PK and NAV.PK.Open
+    if not picker then
+        NAV.TL.markSelected(qid)
+    end
+    if picker then
         NAV.PK.Open(row, lane)
     elseif QM.clickQuestLogButton then
         QM.clickQuestLogButton({ questRow = row, laneKey = lane }, "LeftButton")

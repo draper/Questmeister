@@ -2,16 +2,17 @@
 -- Request: "You should route me to flight master if in other zone." When the next stop is in another
 -- zone on the player's continent, the guide goes to the nearest flight master the player can use,
 -- says "Fly to <flight point>", then continues from the flight point to the stop.
--- Data: FlightData.lua (our own table, built from QuestieDB_Forever by tools/flightgen.py) for
+-- Data: FlightData.lua (our own table, built at build time) for
 -- where the masters are and which faction uses them; the game's taxi map (TAXIMAP_OPENED:
 -- NumTaxiNodes, TaxiNodeGetType, TaxiNodeName) for which flight points the player knows, saved
--- in QUESTMEISTER_DB.taxi. Never Shortest Path Forever's or OpenMap's data.
+-- in QUESTMEISTER_DB.taxi. Questmeister's own data only.
 local _, QM = ...
 local NAV, ZF = QM.NAV, QM.ZF
 local asNumber, db, pcallVal, public = QM.asNumber, QM.db, QM.pcallVal, QM.public
 
 local F = { maps = {}, skipped = 0 }
 NAV.Fly = F
+F.sea = QM.NAV_SEA   -- sea crossings between the continents (FlightData.lua)
 
 F.MIN_WALK = 900         -- a stop closer than this (straight) is walked, not flown to
 F.GAIN = 400             -- the landing point must be this much closer to the stop than the player is
@@ -32,14 +33,10 @@ function F.faction()
     return nil
 end
 
--- Game map for a Questie area id (tests replace this).
+-- Game map for an area id, from our own area table (tests replace this).
 function F.mapForArea(area)
-    local A = QM.QuestieFeedAdapter
-    if not (A and A.UiMapForArea) then
-        return nil
-    end
-    local zone = A.ZoneArea and A.ZoneArea(area) or area
-    return A.UiMapForArea(area) or (zone ~= area and A.UiMapForArea(zone)) or nil
+    local AM = QM.Data and QM.Data.AreaMaps
+    return AM and AM.UiMapForArea and AM.UiMapForArea(area) or nil
 end
 
 local function placeName(map, area)
@@ -82,40 +79,93 @@ local function usable(p, f)
 end
 
 -- ------------------------------------------------------------------ taxi map cache
--- Whenever the taxi map opens: which flight points the player knows, and where the one they
--- are standing at is, so a master can be matched to the node it belongs to.
+-- Which flight points this character knows, kept per character in QUESTMEISTER_DB.taxiChars.
+-- The flight map lists the nodes of one continent at a time, so a reading is merged into the
+-- character's set, never written over it. C_TaxiMap.GetTaxiNodesForMap lists a continent's nodes
+-- with isUndiscovered, on every continent, so both main continents are read whenever it answers.
+-- The old account-wide QUESTMEISTER_DB.taxi is left as it was and no longer read.
+F.CONTINENTS = { 1414, 1415 }   -- Kalimdor, Eastern Kingdoms
+
+local function charTaxi()
+    local d = db()
+    if type(d) ~= "table" then return nil end
+    local key = QM.characterKey and QM.characterKey() or "?"
+    if type(d.taxiChars) ~= "table" then d.taxiChars = {} end
+    local t = d.taxiChars[key]
+    if type(t) ~= "table" then
+        t = { nodes = {}, at = {}, v = 2 }
+        d.taxiChars[key] = t
+    end
+    if type(t.nodes) ~= "table" then t.nodes = {} end
+    if type(t.at) ~= "table" then t.at = {} end
+    return t
+end
+F.charTaxi = charTaxi
+
+local function countKnown(t)
+    local n = 0
+    for _ in pairs(t.nodes) do n = n + 1 end
+    return n
+end
+
+-- Reads every continent through C_TaxiMap and the open flight map, and merges what this
+-- character knows. Returns the number of known flight points after the merge, and how many
+-- were new.
+function F.Refresh()
+    local t = charTaxi()
+    if not t then return 0, 0 end
+    local before = countKnown(t)
+    local api = C_TaxiMap
+    if type(api) == "table" and type(api.GetTaxiNodesForMap) == "function" then
+        for _, map in ipairs(F.CONTINENTS) do
+            local ok, list = pcall(api.GetTaxiNodesForMap, map)
+            if ok and type(list) == "table" then
+                for _, n in ipairs(list) do
+                    local name = type(n) == "table" and public(n.name) or nil
+                    if type(name) == "string" and name ~= "" and n.isUndiscovered == false then
+                        t.nodes[name] = t.nodes[name] or "KNOWN"
+                        local pos = n.position
+                        local x = type(pos) == "table" and (pos.x or (pos.GetXY and select(1, pos:GetXY()))) or nil
+                        local y = type(pos) == "table" and (pos.y or (pos.GetXY and select(2, pos:GetXY()))) or nil
+                        if type(x) == "number" and type(y) == "number" and not t.at[name] then
+                            t.at[name] = { map = map, x = x, y = y }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local n = NumTaxiNodes and tonumber(public(pcallVal(NumTaxiNodes))) or 0
+    for i = 1, n do
+        local ntype = TaxiNodeGetType and public(pcallVal(TaxiNodeGetType, i))
+        local name = TaxiNodeName and public(pcallVal(TaxiNodeName, i))
+        if type(name) == "string" and name ~= "" and F.KNOWN[ntype] then
+            t.nodes[name] = ntype
+            if ntype == "CURRENT" then
+                local here = NAV.playerPos()
+                if here then
+                    t.at[name] = { map = here.map, x = here.x, y = here.y }
+                end
+            end
+        end
+    end
+    local after = countKnown(t)
+    return after, after - before
+end
+
+-- Kept for callers of the old name: merges the open flight map into this character's set.
 function F.Record()
     local n = NumTaxiNodes and tonumber(public(pcallVal(NumTaxiNodes))) or 0
     if n <= 0 then
         return false
     end
-    local nodes, at = {}, {}
-    local keep = db().taxi
-    if type(keep) == "table" and type(keep.at) == "table" then
-        for name, p in pairs(keep.at) do
-            at[name] = p
-        end
-    end
-    for i = 1, n do
-        local ntype = TaxiNodeGetType and public(pcallVal(TaxiNodeGetType, i))
-        local name = TaxiNodeName and public(pcallVal(TaxiNodeName, i))
-        if type(name) == "string" and name ~= "" and F.KNOWN[ntype] then
-            nodes[name] = ntype
-            if ntype == "CURRENT" then
-                local here = NAV.playerPos()
-                if here then
-                    at[name] = { map = here.map, x = here.x, y = here.y }
-                end
-            end
-        end
-    end
-    db().taxi = { nodes = nodes, at = at, v = 1 }
+    F.Refresh()
     return true
 end
 
 -- The taxi node name a master belongs to when the player knows it, else nil.
 function F.knownName(p)
-    local t = db().taxi
+    local t = charTaxi()
     if type(t) ~= "table" then
         return nil
     end
@@ -239,6 +289,9 @@ end
 -- ------------------------------------------------------------------ events
 F.ev = CreateFrame("Frame")
 F.ev:RegisterEvent("TAXIMAP_OPENED")
+F.ev:RegisterEvent("PLAYER_LOGIN")
+F.ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 F.ev:SetScript("OnEvent", function()
-    pcall(F.Record)
+    -- Every continent is read at login and whenever the flight map opens.
+    pcall(F.Refresh)
 end)

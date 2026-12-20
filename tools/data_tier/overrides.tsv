@@ -1,0 +1,636 @@
+# Reviewed data decisions for the data-tier generator. Tab separated.
+# questId	field	value	reviewed	date	reason
+1179	available	yes	yes	2026-12-17	Verified offered in game at level 29-30 to Alliance players
+1179	level	30	yes	2026-12-17	Verified in-game quest level
+1179	reqLevel	28	yes	2026-12-17	Verified in-game required level
+1179	giverZone	1455	yes	2026-12-17	Giver Pilot Longbeard in Ironforge
+1179	turnInZone	1441	yes	2026-12-17	Turn-in Wizzle Brassbolts in Thousand Needles
+1179	questZone	1441	yes	2026-12-17	Quest zone Thousand Needles
+1179	giverNpc	2092	yes	2026-12-17	Giver NPC Pilot Longbeard
+1179	turnInNpc	4453	yes	2026-12-17	Turn-in NPC Wizzle Brassbolts
+88756	tag	elite	yes	2026-12-18	Confirmed in game as an elite quest: Bring Back a Bang
+87491	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Spark of Freedom
+98216	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Understanding Our Present
+98283	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Carnage
+98291	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Death to the Dragonmaw
+98293	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Forced Disarmament
+98297	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Stopping the Cycle
+98310	tag	elite	yes	2026-12-18	Elite quest in the Wetlands: Gleaning Our Future
+1301	available	no	yes	2026-12-18	Quest is no longer available in the game: James Hyal
+81730	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission I: Defeat Worgen
+81731	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission II: Defeat Ogres
+81732	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission III: Defeat Dragonkin
+81733	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission IV: Ogre Intelligence
+81734	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission V: Worgen Intelligence
+81735	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission VI: Dragon Intelligence
+81736	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission VII: Recover Shadowscythe
+81737	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission VIII: Recover Ogre Magi text
+81738	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission IX: Recover Dragon Egg
+81739	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission X: Nightmare Moss
+81740	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XI: Cold Iron Ore
+81741	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XII: Dream-Touched Dragonscale
+81742	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XIII: Defeat Ylanthrius
+81743	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XIV: Defeat Vvarc'zul
+81744	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XV: Defeat Amokarok
+81745	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XVI: Rescue Kroll Mountainshade
+81746	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XVII: Rescue Alara Grovemender
+81747	available	no	yes	2026-12-18	Quest is no longer available in the game: Duskwood Mission XVIII: Rescue Elenora Marshwalker
+81786	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission I: Defeat Moonkin
+81787	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission II: Defeat Giant Turtles
+81788	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission III: Defeat Dragonkin
+81789	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission IV: Dragon Intelligence
+81817	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission V: Turtle Intelligence
+81820	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission VI: Moonkin Intelligence
+81826	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission VII: Recover Star-Touched Dragonegg
+81830	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission VIII: Recover Elunar Relic
+81832	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission IX: Recover Dreampearl
+81833	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission X: Star Lotus
+81834	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XI: Starsilver Ore
+81835	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XII: Starshells
+81837	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XIII: Defeat Florius
+81838	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XIV: Defeat Doomkin
+81839	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XV: Defeat Ghamoo-Raja
+81850	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XVI: Rescue Elianar Shadowdrinker
+81851	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XVII: Rescue Serlina Starbright
+81852	available	no	yes	2026-12-18	Quest is no longer available in the game: Hinterlands Mission XVIII: Rescue Veanna Cloudsleeper
+81855	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission I: Defeat Children of Cenarius
+81856	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission II: Defeat Harpies
+81857	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission III: Defeat Dragonkin
+81858	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission IV: Dragon Intelligence
+81859	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission V: Cenarion Intelligence
+81860	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission VI: Harpy Intelligence
+81861	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission VII: Recover Moonglow Dragonegg
+81863	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission VIII: Recover Keeper's Notes
+81864	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission IX: Recover Harpy Screed
+81865	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission X: Moonroot
+81866	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XI: Greater Moonstone
+81867	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XII: Greater Moondragon Scales
+81868	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XIII: Defeat Tyrannikus
+81870	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XIV: Defeat Alondrius
+81871	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XV: Defeat Slirena
+81872	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XVI: Rescue Mellias Earthtender
+81873	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XVII: Rescue Nerene Brooksinger
+81874	available	no	yes	2026-12-18	Quest is no longer available in the game: Feralas Mission XVIII: Rescue Jamniss Treemender
+1193	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): A Broken Trap
+4295	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 230): Rocknot's Ale
+5122	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 329): The Medallion of Faith
+5519	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): The Gordok Ogre Suit
+6642	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 409): Favor Amongst the Brotherhood, Dark Iron Ore
+6643	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 409): Favor Amongst the Brotherhood, Fiery Core
+6644	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 409): Favor Amongst the Brotherhood, Lava Core
+6645	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 409): Favor Amongst the Brotherhood, Core Leather
+6646	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 409): Favor Amongst the Brotherhood, Blood of the Mountain
+7429	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): Free Knot!
+7484	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): Libram of Focus
+7485	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): Libram of Protection
+8184	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Presence of Might
+8185	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Syncretist's Sigil
+8186	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Death's Embrace
+8187	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Falcon's Call
+8188	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Vodouisant's Vigilant Embrace
+8189	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Presence of Sight
+8190	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Hoodoo Hex
+8191	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Prophetic Aura
+8192	tag	raid		2026-12-18	Confirmed raid quest (instance 309): Animist's Caress
+84555	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 429): Nostro's Compendium
+93422	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Blackthorne Blackout
+95273	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Water of Hyjal
+96876	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Ukor's Lost Pack
+99052	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Threat from Below
+96261	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Broodmother
+96775	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 209): Zum'rah's Head
+96776	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 349): An'she's Radiance
+97196	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 129): The Coldbringer's Eye
+97197	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 230): Fragment of the Firelands
+98427	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Ceasing Operations
+98477	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Unstable Magic
+1489	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 43): Hamuul Runetotem
+92706	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Bruuz
+97003	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Chol'aruk the Ravener
+97005	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Chol'aruk the Ravener
+6981	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 43): The Glowing Shard
+7181	available	no	yes	2026-12-18	Removed in 1.8.0 (no giver in game): The Legend of Korrak
+7202	available	no	yes	2026-12-18	Removed in 1.8.0 (no giver in game): Korrak the Bloodrager
+96603	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Unstable Magic
+96770	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 209): The Witch Doctor's Head
+96773	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 129): The Coldbringer's Eye
+96800	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 189): Past Due
+92867	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Ground to Keep
+96135	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Heed My Call
+97821	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Mirage Mirror
+98325	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 229): Blood and Thunder
+81919	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Brought to Heel
+95885	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Offering of Blood
+9034	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Breastplate
+9036	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Legplates
+9037	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Helmet
+9038	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Pauldrons
+9039	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Sabatons
+9040	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Gauntlets
+9041	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Waistguard
+9042	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreadnaught Bracers
+9043	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Tunic
+9044	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Legguards
+9045	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Headpiece
+9046	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Spaulders
+9047	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Boots
+9048	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Handguards
+9049	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Girdle
+9050	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Redemption Wristguards
+9054	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Tunic
+9055	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Legguards
+9056	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Headpiece
+9057	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Spaulders
+9058	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Boots
+9059	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Handguards
+9060	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Girdle
+9061	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Cryptstalker Wristguards
+9068	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Tunic
+9069	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Legguards
+9070	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Headpiece
+9071	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Spaulders
+9072	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Boots
+9073	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Handguards
+9074	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Girdle
+9075	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Earthshatter Wristguards
+9077	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Breastplate
+9078	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Legplates
+9079	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Helmet
+9080	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Pauldrons
+9081	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Sabatons
+9082	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Gauntlets
+9083	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Waistguard
+9084	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Bonescythe Bracers
+9086	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Tunic
+9087	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Legguards
+9088	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Headpiece
+9089	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Spaulders
+9090	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Boots
+9091	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Handguards
+9092	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Girdle
+9093	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Dreamwalker Wristguards
+9095	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Robe
+9096	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Leggings
+9097	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Circlet
+9098	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Shoulderpads
+9099	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Sandals
+9100	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Gloves
+9101	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Frostfire Belt
+9102	tag	raid		2026-12-18	Confirmed raid quest (instance 533): quest 9102
+9103	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Robe
+9104	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Leggings
+9105	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Circlet
+9106	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Shoulderpads
+9107	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Sandals
+9108	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Gloves
+9109	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Plagueheart Belt
+9110	tag	raid		2026-12-18	Confirmed raid quest (instance 533): quest 9110
+9111	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Robe of Faith
+9112	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Leggings of Faith
+9113	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Circlet of Faith
+9114	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Shoulderpads of Faith
+9115	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Sandals of Faith
+9116	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Gloves of Faith
+9117	tag	raid		2026-12-18	Confirmed raid quest (instance 533): Belt of Faith
+9118	tag	raid		2026-12-18	Confirmed raid quest (instance 533): quest 9118
+82068	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Fight the Nightmare Incursions
+7704	tag	elite		2026-12-18	Confirmed elite in game database: Look at the Size of It!
+91752	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Big Picture
+91775	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Book Return
+91777	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Rare Books
+95999	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Incinerator Gar'im
+97386	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Offense of Grom'gol
+97405	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Noise Complaints
+98815	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 2998): Highland Hides
+98403	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Twisted Hatred
+95042	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Seeking the Kor Gem
+95737	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 2998): Seeking Caitlin
+79366	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Heed My Call
+1090	tag	elite		2026-12-18	Confirmed elite in game database: Gerenzo's Orders
+96222	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Khan Hratha
+92858	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Ohk'zi
+92878	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Lost for Words
+95284	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Elite of the Elite
+84213	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Rift Away
+89015	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Deadliest Catch
+91611	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Deadliest Catch
+91685	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Ley of the Land
+7636	tag	elite		2026-12-18	Confirmed elite in game database: Stave of the Ancients
+7741	available	no	yes	2026-12-18	Removed from beta/alpha/ptr (not in game database): Praise from the Emerald Circle
+86814	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Blackmaw Counter-Offensive
+8302	tag	elite		2026-12-18	Confirmed elite in game database: The Hand of the Righteous
+8362	tag	elite		2026-12-18	Confirmed elite in game database: Abyssal Crests
+8363	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Abyssal Signets
+8498	tag	elite		2026-12-18	Confirmed elite in game database: Twilight Battle Orders
+8501	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Ashi Stingers
+8502	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Ashi Workers
+8507	tag	elite		2026-12-18	Confirmed elite in game database: Field Duty
+8534	tag	elite		2026-12-18	Confirmed elite in game database: Hive'Zora Scout Report
+8535	tag	elite		2026-12-18	Confirmed elite in game database: Hoary Templar
+8536	tag	elite		2026-12-18	Confirmed elite in game database: Earthen Templar
+8537	tag	elite		2026-12-18	Confirmed elite in game database: Crimson Templar
+8538	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Four Dukes
+8539	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Zora Hive Sisters
+8687	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Zora Tunnelers
+8731	tag	elite		2026-12-18	Confirmed elite in game database: Field Duty
+8737	tag	elite		2026-12-18	Confirmed elite in game database: Azure Templar
+8738	tag	elite		2026-12-18	Confirmed elite in game database: Hive'Regal Scout Report
+8739	tag	elite		2026-12-18	Confirmed elite in game database: Hive'Ashi Scout Report
+8740	tag	elite		2026-12-18	Confirmed elite in game database: Twilight Marauders
+8770	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Ashi Defenders
+8771	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Ashi Sandstalkers
+8772	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Zora Waywatchers
+8773	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Zora Reavers
+8774	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Regal Ambushers
+8775	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Regal Spitfires
+8776	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Regal Slavemakers
+8777	tag	elite		2026-12-18	Confirmed elite in game database: Target: Hive'Regal Burrowers
+8829	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Ultimate Deception
+5063	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Cap of the Scarlet Savant
+5067	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Leggings of Arcana
+5068	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Breastplate of Bloodthirst
+5981	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Rampaging Giants
+97490	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Halt the Hail
+80325	tag	raid		2026-12-18	Confirmed raid quest (instance 90): The Mad King
+91548	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Vek'zol
+80324	tag	raid		2026-12-18	Confirmed raid quest (instance 90): The Mad King
+962	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 43): Serpentbloom
+1490	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 43): Nara Wildmane
+91794	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Flags of Our Forebears
+91923	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Celastrus the Bitter
+92169	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Paying Back the Pact
+92329	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Drum Up Trouble
+92446	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Head Scratcher
+92833	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Ve'han's Fall
+92959	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: The Dying Ancients
+93444	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bait the Beast
+96255	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Amalgamated Marrow
+96558	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Soldier's Solace
+96983	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: quest 96983
+93318	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Vulgara the Insatiable
+94533	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Snargl's Snout
+94670	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+94679	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Snargl's Snout
+94739	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+94768	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bring Me His Head
+94890	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bring Me His Head
+94926	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Drop the Hammer
+94962	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+94964	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+94965	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+95063	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Bloodmaster's Ring
+95120	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Old Rot-Chum
+95427	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Twilight No More!
+95433	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Death to the Executioner
+95562	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Cut Off the Heads
+95882	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Scoutmaster Vargas
+95912	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Blademaster Kaijo
+95935	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Hail the Dragonslayer
+95936	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Hail the Dragonslayer
+95986	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: King of the Wild Plains
+95991	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Ghostmaw
+95992	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: WANTED: Ghostmaw
+96085	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Upstream Contamination
+96105	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: King of the Wild Plains
+93404	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 349): Rot and Regret
+93604	tag	dungeon		2026-12-18	Confirmed dungeon quest (instance 129): Agamaggan's Blood
+99258	tag	elite		2026-12-18	Confirmed elite in game database and quest tag corrections: Mana Mania
+84124	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Legacy of Valor
+84135	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Beach Bot
+84198	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Saving the Best for Last
+84332	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: A Thane's Gratitude
+97270	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Brawl at the Maul
+98910	tag	pvp		2026-12-18	Battleground reputation care package quest: Darkspear's Basic Care Package
+98912	tag	pvp		2026-12-18	Battleground reputation care package quest: Darkspear's Advanced Care Package
+98913	tag	pvp		2026-12-18	Battleground reputation care package quest: Theramore Basic Care Package
+98914	tag	pvp		2026-12-18	Battleground reputation care package quest: Theramore Standard Care Package
+98915	tag	pvp		2026-12-18	Battleground reputation care package quest: Darkspear's Advanced Care Package
+98919	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering the Island
+99233	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Brawl at the Maul
+99234	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Brawl at the Maul
+7866	tag	pvp		2026-12-18	Battleground reputation care package quest: Outrider Basic Care Package
+7867	tag	pvp		2026-12-18	Battleground reputation care package quest: Outrider Standard Care Package
+7868	tag	pvp		2026-12-18	Battleground reputation care package quest: Outrider Advanced Care Package
+8367	tag	pvp		2026-12-18	Confirmed PvP quest in game database: For Great Honor
+8387	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Invaders of Alterac Valley
+8388	tag	pvp		2026-12-18	Confirmed PvP quest in game database: For Great Honor
+8389	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8390	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8426	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8427	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8428	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8429	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8430	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8431	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8432	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8433	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8434	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8435	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+8437	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8438	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8439	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8440	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8441	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8442	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+8443	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+79007	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: ... and that note you found
+98888	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98889	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98890	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98891	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98892	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98893	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98894	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+98903	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98904	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98905	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98906	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98907	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98908	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Darkspear Islands!
+98911	tag	pvp		2026-12-18	Battleground reputation care package quest: Darkspear's Standard Care Package
+7081	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Alterac Valley Graveyards
+7082	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Graveyards of Alterac
+7101	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Towers and Bunkers
+7102	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Towers and Bunkers
+7122	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Capture a Mine
+7124	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Capture a Mine
+7141	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle of Alterac
+7142	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Alterac
+8271	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Hero of the Stormpike
+8272	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Hero of the Frostwolf
+8369	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Invaders of Alterac Valley
+8371	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Concerted Efforts
+8375	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Remember Alterac Valley!
+8383	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Remember Alterac Valley!
+8384	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8385	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Concerted Efforts
+8386	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8391	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8392	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8393	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8394	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8395	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8396	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8397	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8398	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8400	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8401	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8402	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8403	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8407	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+8436	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+80453	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Best Laid Plans
+80454	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: One Last Drop
+80455	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Biding Our Time
+98895	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98896	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98897	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98898	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98899	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98900	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98901	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+98902	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Darkspear Islands Clash
+8105	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8114	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Control Four Bases
+8115	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Control Five Bases
+8120	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8121	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Take Four Bases
+8122	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Take Five Bases
+8166	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8167	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8168	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8169	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8170	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8171	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Battle for Arathi Basin!
+8260	tag	pvp		2026-12-18	Battleground reputation care package quest: Arathor Basic Care Package
+8261	tag	pvp		2026-12-18	Battleground reputation care package quest: Arathor Standard Care Package
+8262	tag	pvp		2026-12-18	Battleground reputation care package quest: Arathor Advanced Care Package
+8263	tag	pvp		2026-12-18	Battleground reputation care package quest: Defiler's Basic Care Package
+8264	tag	pvp		2026-12-18	Battleground reputation care package quest: Defiler's Standard Care Package
+8265	tag	pvp		2026-12-18	Battleground reputation care package quest: Defiler's Advanced Care Package
+79624	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anyone Can Cook
+98887	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conflict at Darkspear Islands
+78261	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Horn of Xelthos
+78307	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Horn of Xelthos
+78676	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Eye of Bhossca
+78699	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Eye of Bhossca
+9664	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Establishing New Outposts
+9665	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Bolstering Our Defenses
+84179	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84180	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84181	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84182	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84183	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84184	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84186	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84187	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84188	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84189	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84190	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84191	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84192	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84193	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84194	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Anthion's Parting Words
+84318	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Oi!
+84319	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Oh No Ye Don't!
+84330	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: A Wee Bit O' Necromancy
+84414	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Send Me On Me Way
+7841	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Message to the Wildhammer
+7842	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Another Message to the Wildhammer
+7843	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Final Message to the Wildhammer
+82068	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Fight the Nightmare Incursions
+84147	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84148	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84149	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84150	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84151	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84152	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84153	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84154	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84163	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84164	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84165	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84166	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84167	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84168	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84169	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84170	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Just Compensation
+84195	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Saving the Best for Last
+84196	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Saving the Best for Last
+84200	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Saving the Best for Last
+84202	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Saving the Best for Last
+81900	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Burning Beast
+82062	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Ever After
+7810	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Arena Master
+79731	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Troll Scroll
+7863	tag	pvp		2026-12-18	Battleground reputation care package quest: Sentinel Basic Care Package
+7864	tag	pvp		2026-12-18	Battleground reputation care package quest: Sentinel Standard Care Package
+7865	tag	pvp		2026-12-18	Battleground reputation care package quest: Sentinel Advanced Care Package
+78088	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: A Strange Artifact
+78093	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Return to Delgren
+78132	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Dragonslayer's Helm
+78133	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Dragonslayer's Shield
+78134	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Dragonslayer's Lance
+79090	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Repelling Invaders
+79098	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Clear the Forest!
+79229	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Highway Robbery
+81765	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Elrick, Paladin of the Silver Hand
+84137	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Mechanical Romance
+9419	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Scouring the Desert
+9422	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Scouring the Desert
+8374	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Claiming Arathi Basin
+8399	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+79939	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Broken Hammer
+79945	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Orders from the Grand Crusader
+81762	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Some Good News
+81764	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Mysterious Merchant
+81766	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Bloody Missive
+84377	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: End of the Dark Horde
+84394	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Greater Friend of the Library
+7241	tag	pvp		2026-12-18	Confirmed PvP quest in game database: In Defense of Frostwolf
+80325	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Mad King
+84155	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84156	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84157	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84158	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84160	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84161	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+84162	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: An Earnest Proposition
+7261	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Sovereign Imperative
+8372	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fight for Warsong Gulch
+80324	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Mad King
+8370	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Conquering Arathi Basin
+78917	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Heart of the Void
+78916	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Heart of the Void
+8368	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Battle of Warsong Gulch
+78127	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Dalaran Digest
+78148	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Runes of the Sorcerer-Kings
+78149	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Fury of the Land
+79535	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Basilisks: Should Petrification be Feared?
+79949	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: A Web of Lies: Debunking Myths and Legends
+79951	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Mummies: A Guide to the Unsavory Undead
+79953	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: A Ludite's Guide to Caring for Your Demonic Pet
+81949	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Legends of the Tidesages
+81951	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: The Liminal and the Arcane
+81953	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: Stonewrought Design
+81955	available	no	yes	2026-12-18	Season of Discovery quest with no giver in game: quest 81955
+5892	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Irondeep Supplies
+5893	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Coldtooth Supplies
+6781	tag	pvp		2026-12-18	Confirmed PvP quest in game database: More Armor Scraps
+6801	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Lokholar the Ice Lord
+6825	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Guse's Fleet
+6826	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Jeztor's Fleet
+6827	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Mulverick's Fleet
+6881	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Ivus the Forest Lord
+6941	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Vipore's Fleet
+6942	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Slidore's Fleet
+6943	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Call of Air - Ichman's Fleet
+6982	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Coldtooth Supplies
+6985	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Irondeep Supplies
+7002	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Ram Hide Harnesses
+7026	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Ram Riding Harnesses
+7121	tag	pvp		2026-12-18	Confirmed PvP quest in game database: The Quartermaster
+7123	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Speak with our Quartermaster
+7223	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Armor Scraps
+7224	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Enemy Booty
+7281	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Brotherly Love
+7282	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Brotherly Love
+7301	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fallen Sky Lords
+7302	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Fallen Sky Lords
+7385	tag	pvp		2026-12-18	Confirmed PvP quest in game database: A Gallon of Blood
+7386	tag	pvp		2026-12-18	Confirmed PvP quest in game database: Crystal Cluster
+46	prereqsAll	39	yes	2026-12-18	Chain prerequisite: Bounty on Murlocs
+349	prereqsAll	348	yes	2026-12-18	Chain prerequisite: Stranglethorn Fever
+410	prereqsAll	366	yes	2026-12-18	Chain prerequisite: The Dormant Shade
+431	prereqsAll	366	yes	2026-12-18	Chain prerequisite: Candles of Beckoning
+473	prereqsAll	455	yes	2026-12-18	Chain prerequisite: Report to Captain Stoutfist
+813	prereqsAll	812	yes	2026-12-18	Chain prerequisite: Finding the Antidote
+972	prereqsAll	220	yes	2026-12-18	Chain prerequisite: Water Sapta
+1464	prereqsAll	1525	yes	2026-12-18	Chain prerequisite: Fire Sapta
+1642	prereqsAll	1641	yes	2026-12-18	Chain prerequisite: The Tome of Divinity
+1646	prereqsAll	1645	yes	2026-12-18	Chain prerequisite: The Tome of Divinity
+1649	prereqsAny	1793,1794	yes	2026-12-18	Chain prerequisite: The Tome of Valor
+2764	prereqsAny	2761,2762,2763	yes	2026-12-18	Chain prerequisite: Galvan's Finest Pupil
+3321	prereqsAll	2771,2772,2773	yes	2026-12-18	Chain prerequisite: Did You Lose This?
+3375	prereqsAll	2201	yes	2026-12-18	Chain prerequisite: Replacement Phial
+4281	prereqsAll	4131	yes	2026-12-18	Chain prerequisite: Thalanaar Delivery
+4882	prereqsAll	4741	yes	2026-12-18	Chain prerequisite: Guarding Secrets
+5125	prereqsAll	5122	yes	2026-12-18	Chain prerequisite: Aurius' Reckoning
+5143	prereqsAny	2853,5141,5144	yes	2026-12-18	Chain prerequisite: Tribal Leatherworking
+5148	prereqsAny	2860,5145,5146	yes	2026-12-18	Chain prerequisite: Tribal Leatherworking
+5517	prereqsAll	5513	yes	2026-12-18	Chain prerequisite: Chromatic Mantle of the Dawn
+5521	prereqsAll	5507	yes	2026-12-18	Chain prerequisite: Chromatic Mantle of the Dawn
+5524	prereqsAll	5504	yes	2026-12-18	Chain prerequisite: Chromatic Mantle of the Dawn
+6383	prereqsAll	6382	yes	2026-12-18	Chain prerequisite: The Ashenvale Hunt
+7483	prereqsAny	7481,7482	yes	2026-12-18	Chain prerequisite: Libram of Rapidity
+79963	prereqsAll	79946	yes	2026-12-18	Chain prerequisite: By The Light's Grace
+79970	prereqsAll	79963	yes	2026-12-18	Chain prerequisite: Aeonas the Vindicated
+80001	prereqsAll	79192	yes	2026-12-18	Chain prerequisite: Rekindle
+81885	prereqsAll	81790	yes	2026-12-18	Chain prerequisite: The Ritual
+81919	prereqsAll	81917	yes	2026-12-18	Chain prerequisite: Brought to Heel
+82135	prereqsAll	81885	yes	2026-12-18	Chain prerequisite: The Price of Hope
+84146	prereqsAll	84138	yes	2026-12-18	Chain prerequisite: Red Bag Blues
+84211	prereqsAll	84146	yes	2026-12-18	Chain prerequisite: Poacher's Den
+84212	prereqsAll	84211	yes	2026-12-18	Chain prerequisite: Bookin' it Back
+84213	prereqsAll	84212	yes	2026-12-18	Chain prerequisite: Rift Away
+86791	prereqsAll	86752	yes	2026-12-18	Chain prerequisite: Missing Blackmaw Scouts
+86797	prereqsAll	86777	yes	2026-12-18	Chain prerequisite: Return to Rageroar
+86798	prereqsAll	86797	yes	2026-12-18	Chain prerequisite: Timbermaw Reinforcements
+86804	prereqsAll	86799	yes	2026-12-18	Chain prerequisite: An Unlikely Source
+86812	prereqsAll	86927	yes	2026-12-18	Chain prerequisite: Transmuted Tincture
+86813	prereqsAll	86812	yes	2026-12-18	Chain prerequisite: Potential Panacea
+86814	prereqsAll	87346	yes	2026-12-18	Chain prerequisite: Blackmaw Counter-Offensive
+86925	prereqsAll	86804	yes	2026-12-18	Chain prerequisite: Toil and Trouble
+86926	prereqsAll	86925	yes	2026-12-18	Chain prerequisite: Felfire Burn, Cauldron Bubble
+86927	prereqsAll	86926	yes	2026-12-18	Chain prerequisite: Running Firewater
+87346	prereqsAll	86798	yes	2026-12-18	Chain prerequisite: Chieftain Bloodmaw
+91209	prereqsAll	91208	yes	2026-12-18	Chain prerequisite: Continue Your Training
+91738	prereqsAll	91736	yes	2026-12-18	Chain prerequisite: An Apple Treat
+92008	prereqsAll	96796	yes	2026-12-18	Chain prerequisite: Premiere Parts
+92065	prereqsAll	86814	yes	2026-12-18	Chain prerequisite: Blackmaw Reclamation
+92464	prereqsAll	92461	yes	2026-12-18	Chain prerequisite: Elemental Unrest
+92596	prereqsAll	92472	yes	2026-12-18	Chain prerequisite: The High Order
+92702	prereqsAll	92094	yes	2026-12-18	Chain prerequisite: Branch Out
+92744	prereqsAll	92742	yes	2026-12-18	Chain prerequisite: Murloc Gills
+93125	prereqsAny	93058,93062	yes	2026-12-18	Chain prerequisite: Going Home
+93686	prereqsAll	93685	yes	2026-12-18	Chain prerequisite: Kum'isha's Endeavors
+93787	prereqsAll	93786	yes	2026-12-18	Chain prerequisite: Food for the Taking
+94373	prereqsAny	96243,98581	yes	2026-12-18	Chain prerequisite: Call of Earth
+94465	prereqsAll	94449	yes	2026-12-18	Chain prerequisite: Call of Fire
+94792	prereqsAny	6084,6063,94007	yes	2026-12-18	Chain prerequisite: Taming the Beast
+94971	prereqsAll	97022	yes	2026-12-18	Chain prerequisite: A Paladin's Steed
+95284	prereqsAll	95283	yes	2026-12-18	Chain prerequisite: The Elite of the Elite
+95350	prereqsAll	95349	yes	2026-12-18	Chain prerequisite: Welcome to Azeroth
+95809	prereqsAll	95647	yes	2026-12-18	Chain prerequisite: Heartwoven
+95817	prereqsAll	95816	yes	2026-12-18	Chain prerequisite: Rotgath Stonebeard
+96913	prereqsAll	96912	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 2
+96914	prereqsAll	96913	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 3
+96915	prereqsAll	96914	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 4
+96916	prereqsAll	96915	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 5
+96917	prereqsAll	96916	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 6
+96918	prereqsAll	96917	yes	2026-12-18	Chain prerequisite: Field of Honor: Week 7
+96919	prereqsAll	96918	yes	2026-12-18	Chain prerequisite: PvP Season Journey (part 8)
+96920	prereqsAll	96919	yes	2026-12-18	Chain prerequisite: PvP Season Journey (part 9)
+96921	prereqsAll	96920	yes	2026-12-18	Chain prerequisite: PvP Season Journey (part 10)
+97169	prereqsAll	97168	yes	2026-12-18	Chain prerequisite: The Darkreaver Menace
+97175	prereqsAll	97174	yes	2026-12-18	Chain prerequisite: Due Sacrifice
+97176	prereqsAll	97177	yes	2026-12-18	Chain prerequisite: Exorcising Terrordale
+97177	prereqsAll	97175	yes	2026-12-18	Chain prerequisite: Acts of Mercy
+97179	prereqsAll	97178	yes	2026-12-18	Chain prerequisite: Collection of Goods
+97180	prereqsAll	97179	yes	2026-12-18	Chain prerequisite: Ott's Finest Work
+97182	prereqsAll	97176	yes	2026-12-18	Chain prerequisite: An Offering of Vengeance
+97184	prereqsAll	97183	yes	2026-12-18	Chain prerequisite: The Divination Scryer
+97185	prereqsAll	97184	yes	2026-12-18	Chain prerequisite: Justice and Retribution
+97242	prereqsAll	97246	yes	2026-12-18	Chain prerequisite: Yelmak's Medley
+98322	prereqsAll	420	yes	2026-12-18	Chain prerequisite: Secure the Mountain
+99187	prereqsAll	93030	yes	2026-12-18	Chain prerequisite: The Reliquary of Tyr
+96912	tag	pvp		2026-12-18	PvP Season Journey quest
+96913	tag	pvp		2026-12-18	PvP Season Journey quest
+96914	tag	pvp		2026-12-18	PvP Season Journey quest
+96915	tag	pvp		2026-12-18	PvP Season Journey quest
+96916	tag	pvp		2026-12-18	PvP Season Journey quest
+96917	tag	pvp		2026-12-18	PvP Season Journey quest
+96918	tag	pvp		2026-12-18	PvP Season Journey quest
+96919	tag	pvp		2026-12-18	PvP Season Journey quest
+96920	tag	pvp		2026-12-18	PvP Season Journey quest
+96921	tag	pvp		2026-12-18	PvP Season Journey quest

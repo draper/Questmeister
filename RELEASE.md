@@ -1,75 +1,65 @@
 # Releasing Questmeister
 
-Merge the release workflow onto `main` before the first tag. GitHub reads the workflow from the tagged commit, so the tag has to sit on a commit that already contains `.github/workflows/release.yml`.
-
-Nothing in a normal tag push is sent to CurseForge.
+Merging to `main` publishes a release when the toc version is new. There is no manual tag step.
 
 ## Steps
 
-1. Bump `## Version` in `Questmeister/Questmeister.toc` to the new number, for example `0.2.7.0`. Commit that and push it to `main`.
-2. Create a tag named `v` plus the same number, and push only that tag:
+1. On a branch, bump `## Version` in `Questmeister/Questmeister.toc` to the new four-number version, for example `0.3.0.1`.
+2. Add a section to `CHANGELOG.md` titled `## Questmeister 0.3.0.1` with the release notes (see the notes rules below).
+3. Open a pull request. Merge it into `main`.
+4. Watch the Release workflow in Actions. When it is green, the GitHub release, the tag and the CurseForge file all exist.
 
-   ```
-   git tag v0.2.7.0
-   git push origin v0.2.7.0
-   ```
+## What the workflow does on a push to main
 
-3. Wait for the Release workflow. It stops if the tag and the toc version differ. `v0.2.7.0` matches `## Version: 0.2.7.0`.
-4. Open the GitHub Release for that tag and download `Questmeister-<version>.zip`. The top folder inside the zip is `Questmeister/`. Unpack it into `World of Warcraft/_forever_/Interface/AddOns`, so the toc path is `AddOns/Questmeister/Questmeister.toc`.
-5. Put that same zip on CurseForge (project 1859668). Do it by hand, or use the optional workflow switch once a token is stored (see below).
+1. Reads `## Version` from the toc and looks for the tag `v<version>`.
+2. If the tag already exists, it stops and the run is green. Ordinary commits therefore never upload twice.
+3. If the tag is new, it first stops when the repository secret `CURSEFORGE_TOKEN` is empty, so nothing is tagged or released without a way to upload.
+4. Runs `tools/precheck.py` and every `tools/test_*.lua` check with Lua 5.1. Any failure stops the run before anything is published.
+5. Reads the section for this version from `CHANGELOG.md` and stops if it is missing or empty.
+6. Builds `Questmeister-<version>.zip` and checks it: top folder `Questmeister/`, the toc and the player readme present, exactly one key-assignment xml, no tools, backups, nested zips, cache folders or developer readme.
+7. Looks up the CurseForge game version for toc Interface 16001, which is `1.60.1`, and requires the single WoW Forever row (type `88568`, id `17053`). It refuses Retail (type `517`, version `12.2.0`) and stops if the id has changed.
+8. Creates the annotated tag `v<version>` on the pushed commit and the GitHub release with the zip attached and the changelog section as its notes. A tag made by the workflow does not start another run.
+9. Uploads the zip to CurseForge project `1859668` and fails unless the response is JSON with a file `id`.
 
-You can also run the workflow by hand: Actions, Release, Run workflow. Type an existing tag. Leave the CurseForge switch off unless you mean to publish. A manual run does not create a tag.
+## CurseForge upload
 
-## What the workflow does
+The request is a multipart POST to `https://wow.curseforge.com/api/projects/1859668/upload-file` with the header `X-Api-Token` and two fields:
 
-1. Checks out the tag.
-2. Compares the tag with `## Version` and stops with both numbers if they differ.
-3. Runs `tools/precheck.py` when that file exists. It is not in the repo today, so the step says so and moves on.
-4. Runs every `tools/test_*.lua` check with Lua 5.1. The other Python files under `tools/` build data or art, so they are not release checks.
-5. Builds `Questmeister-<version>.zip`.
-6. Opens a GitHub Release for the tag, or refreshes the zip on that release if one is already there. It will not create a tag.
-7. Uploads to CurseForge only for a manual run with the CurseForge switch on. A tag push skips that step.
+- `file`: the zip
+- `metadata`: JSON with `changelog` (the changelog section), `changelogType` `markdown`, `displayName` `Questmeister <version>`, `releaseType` (`release` by default; `beta` or `alpha` on a manual run) and `gameVersions` `[17053]`
+
+CurseForge can still hold a new file for its own review after a successful upload. Check the Files tab once after the first upload.
+
+## Customer release label
+
+A push to main is a customer release:
+
+- The annotated tag message is "Questmeister v[version] - Customer Release (CurseForge)".
+- The GitHub release is titled "Questmeister [version] (Customer Release)", is not a prerelease and is marked latest.
+- The CurseForge upload uses releaseType release. Only a manual run that picks beta or alpha changes that, and then the GitHub release is a prerelease.
+
+## Changelog rules
+
+CurseForge shows raw html and angle brackets as text, and turns a text line followed by a line of dashes into a big heading. The precheck enforces these:
+
+- No angle brackets and no html. Write placeholders as `[faction]`.
+- No divider lines made of dashes or equals signs directly under text.
+- No third-party addon names, no internal tool names and no wording about how the addon was made.
+
+## Manual fallback
+
+Actions, Release, Run workflow.
+
+- Leave `tag` empty to release the toc version of the chosen branch.
+- Enter an existing tag, such as `v0.3.0.0`, to rebuild it and upload again. The tag must match the toc version in that tag's tree.
+- `curseforge` turns the CurseForge upload on or off. `release_type` picks release, beta or alpha.
+
+The workflow never moves or recreates an existing tag. If the CurseForge upload fails after the tag and GitHub release were made, fix the cause and run the workflow by hand with that tag.
+
+## One-time setup
+
+Add a repository secret named `CURSEFORGE_TOKEN` holding the CurseForge author upload token (the upload API token sent as `X-Api-Token`, not a Core API key).
 
 ## What goes in the zip
 
-The archive's top folder is `Questmeister/`. At 0.2.6.8 that folder holds these player files:
-
-- `Questmeister.toc`
-- `README-public.md`
-- `qm-icon-64.tga`
-- the key-assignment XML (one `.xml` beside the toc; the client loads it on its own)
-- Lua files: `About.lua`, `Buttons.lua`, `Chrome.lua`, `Core.lua`, `Flight.lua`, `FlightData.lua`, `Guide.lua`, `Lanes.lua`, `Lodestar.lua`, `Minimap.lua`, `NavBar.lua`, `Navigation.lua`, `Panel.lua`, `PickList.lua`, `Picker.lua`, `Popup.lua`, `QuestLog.lua`, `QuestTimes.lua`, `RoadData.lua`, `Routing.lua`, `SeenData.lua`, `Slash.lua`, `TurnIns.lua`, `ZoneFeed.lua`
-- `media/fill.tga`, `media/glyph-pick.tga`, `media/glyph-quest.tga`, `media/glyph-turn.tga`, `media/inset.tga`, `media/neon-glow.tga`, `media/neon-rim.tga`, `media/qm-circle.tga`, `media/qm-diamond.tga`, `media/qm-dot.tga`, `media/qm-ring.tga`, `media/scroll-thumb.tga`, `media/scroll-thumb-hot.tga`, `media/scroll-track.tga`, `media/underline.tga`, `media/wash.tga`
-
-A later file under `Questmeister/` is packed too, except the items below.
-
-## What stays out
-
-- `README.md` (dev notes)
-- `tools/` (checks and generators)
-- backups whose names contain `.bak`
-- `*.zip`
-- cache folders, if any are added later
-- this guide and the workflow files
-
-## CurseForge
-
-The live project page currently files `Questmeister-0.2.6.7.zip` under WoW Retail, game version `12.2.0`. The addon targets WoW Forever, interface `16001`, which is game version `1.60.1`. Upload the new zip for Forever `1.60.1`, not Retail `12.2.0`.
-
-By hand: on the project, upload `Questmeister-<version>.zip` and choose the Forever game version `1.60.1`.
-
-Optional workflow upload:
-
-1. On CurseForge, create an author API token (the upload API token, sent as `X-Api-Token`). This is not a Core API key.
-2. In the GitHub repo, add a secret named `CURSEFORGE_TOKEN` with that token.
-3. Run the workflow by hand, enter the tag, and turn the CurseForge switch on.
-
-The step does nothing on a tag push. If the switch is off, it does not run. If the switch is on and the secret is missing, it stops before any upload. When it runs, it:
-
-- reads `## Interface` from the toc (`16001` becomes `1.60.1`)
-- loads `https://wow.curseforge.com/api/game/versions`
-- keeps the single row named `1.60.1` whose type id is `88568` (Forever)
-- refuses Retail type `517` and refuses game version `12.2.0`
-- posts the zip to `https://wow.curseforge.com/api/projects/1859668/upload-file`
-
-CurseForge can still hold a new file for its own review after a successful upload.
+Everything under `Questmeister/` except `README.md` (developer notes), dotfiles, `.bak` files, nested zips and cache folders. The top folder inside the zip is `Questmeister/`. Unpack it into `World of Warcraft/_forever_/Interface/AddOns`.

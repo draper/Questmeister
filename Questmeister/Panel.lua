@@ -1,4 +1,4 @@
--- Questmeister Panel.lua
+-- Questmeister Panel.lua.
 local _, QM = ...
 local NAV, QUESTLOG_BUTTON_CAP, ZF, currentZoneCandidates, db, eliteQuestsShown = QM.NAV, QM.QUESTLOG_BUTTON_CAP, QM.ZF, QM.currentZoneCandidates, QM.db, QM.eliteQuestsShown
 local log, questLogButtons, questLogHeaders, questLogNotes, questLogPickByID, questLogRowText = QM.log, QM.questLogButtons, QM.questLogHeaders, QM.questLogNotes, QM.questLogPickByID, QM.questLogRowText
@@ -201,7 +201,7 @@ local function ensureQuestLogFrame()
     local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetPoint("BOTTOM", f, "BOTTOM", 0, 14)
     hint:SetWidth(600)
-    hint:SetText("Click quests to build one trip: the last one clicked goes first, the rest follow by travel. Click the first stop again or right-click to remove. Boxes on turn-ins count XP for the strip only. Routing needs Shortest Path Forever integration on. /questmeister trip, strip, options.")
+    hint:SetText("Click quests to build one trip: the last one clicked goes first, the rest follow by travel. Click the first stop again or right-click to remove. Boxes on turn-ins count XP for the strip only. /questmeister trip, strip, options.")
     f.hint = hint
 
     f:SetScript("OnShow", function()
@@ -220,7 +220,7 @@ local function questLogHeaderText(g)
     return head
 end
 
--- Click highlights the row and, when Shortest Path Forever integration is on,
+-- Click highlights the row and routes natively.
 -- routes to the quest giver. No route is invented if no verified giver (or
 -- fallback objective/turn-in) location exists.
 local function clickQuestLogButton(self, mouseButton)
@@ -268,8 +268,14 @@ end
 -- NAV.TL.shiftText); every other click is clickQuestLogButton, unchanged.
 local function panelRowClick(self, mouseButton)
     local T = NAV.TL
-    if T and T.shiftText and T.shiftText(mouseButton, self.questRow) then
+    if T and T.rightDetails and T.rightDetails(mouseButton, self.questRow) then
         return
+    end
+    if T and T.shiftHide then
+        local row = self.questRow
+        if T.shiftHide(mouseButton, row, not (type(row) == "table" and row.turnin)) then
+            return
+        end
     end
     return clickQuestLogButton(self, mouseButton)
 end

@@ -1,16 +1,16 @@
 ## Interface: 16001
 ## Title: Questmeister
-## Notes: Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one; Shortest Path Forever walks it. Reads Questie read-only. /questmeister
-## Author: Questmeister
-## Version: 0.2.7.6
+## Notes: Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one. /questmeister
+## Author: Ed Draper
+## Version: 0.3.0.0
 ## SavedVariables: QUESTMEISTER_DB
-## OptionalDeps: Questie, QuestieDB, ShortestPathForever
 
 Core.lua
 Chrome.lua
 Routing.lua
-SeenData.lua
 TurnIns.lua
+Attunements.lua
+Hero.lua
 PickList.lua
 QuestLog.lua
 ZoneFeed.lua
@@ -22,13 +22,93 @@ Buttons.lua
 Picker.lua
 NavBar.lua
 RoadData.lua
-TerrainGate.lua
 Guide.lua
-Terrain.lua
 FlightData.lua
 Flight.lua
+RoadGraphData.lua
+RoadRoute.lua
 Minimap.lua
 Popup.lua
 Lodestar.lua
-About.lua
 Slash.lua
+Core/Events.lua
+Core/Bus.lua
+Data/Entities.lua
+Data/AreaMaps.lua
+Data/Rates.lua
+Data/History.lua
+Data/GuideFavorData.lua
+Data/Sources/GuideFavor.lua
+Data/Gen/Manifest.lua
+Data/Gen/Lookups.lua
+Data/Gen/Zone_0.lua
+Data/Gen/Zone_1411.lua
+Data/Gen/Zone_1412.lua
+Data/Gen/Zone_1413.lua
+Data/Gen/Zone_1414.lua
+Data/Gen/Zone_1415.lua
+Data/Gen/Zone_1416.lua
+Data/Gen/Zone_1417.lua
+Data/Gen/Zone_1418.lua
+Data/Gen/Zone_1419.lua
+Data/Gen/Zone_1420.lua
+Data/Gen/Zone_1421.lua
+Data/Gen/Zone_1422.lua
+Data/Gen/Zone_1423.lua
+Data/Gen/Zone_1424.lua
+Data/Gen/Zone_1425.lua
+Data/Gen/Zone_1426.lua
+Data/Gen/Zone_1427.lua
+Data/Gen/Zone_1428.lua
+Data/Gen/Zone_1429.lua
+Data/Gen/Zone_1430.lua
+Data/Gen/Zone_1431.lua
+Data/Gen/Zone_1432.lua
+Data/Gen/Zone_1433.lua
+Data/Gen/Zone_1434.lua
+Data/Gen/Zone_1435.lua
+Data/Gen/Zone_1436.lua
+Data/Gen/Zone_1437.lua
+Data/Gen/Zone_1438.lua
+Data/Gen/Zone_1439.lua
+Data/Gen/Zone_1440.lua
+Data/Gen/Zone_1441.lua
+Data/Gen/Zone_1442.lua
+Data/Gen/Zone_1443.lua
+Data/Gen/Zone_1444.lua
+Data/Gen/Zone_1445.lua
+Data/Gen/Zone_1446.lua
+Data/Gen/Zone_1447.lua
+Data/Gen/Zone_1448.lua
+Data/Gen/Zone_1449.lua
+Data/Gen/Zone_1450.lua
+Data/Gen/Zone_1451.lua
+Data/Gen/Zone_1452.lua
+Data/Gen/Zone_1453.lua
+Data/Gen/Zone_1454.lua
+Data/Gen/Zone_1455.lua
+Data/Gen/Zone_1456.lua
+Data/Gen/Zone_1457.lua
+Data/Gen/Zone_1458.lua
+Data/Gen/Zone_1459.lua
+Data/Gen/Zone_1460.lua
+Data/Gen/Zone_1461.lua
+Data/Gen/Zone_2482.lua
+Data/Gen/Zone_2521.lua
+Data/Gen/Zone_2548.lua
+Data/Gen/Zone_2652.lua
+Data/Sources/Own.lua
+Data/Sources/Player.lua
+Data/Data.lua
+Data/Game.lua
+Logic/Ask.lua
+Logic/Settings.lua
+Logic/Eligible.lua
+Logic/Rules.lua
+Logic/Learn.lua
+Logic/Estimate.lua
+Logic/Bundles.lua
+Logic/Stall.lua
+Logic/Explain.lua
+Logic/Optimizer.lua
+Core/Boot.lua
