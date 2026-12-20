@@ -10,6 +10,7 @@ Chrome.lua
 Routing.lua
 TurnIns.lua
 Attunements.lua
+ZoneClear.lua
 Hero.lua
 PickList.lua
 QuestLog.lua
