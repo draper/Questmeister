@@ -463,6 +463,10 @@ function NAV.TL.place(r, y, h)
         r.zoneFs:Hide()
         r.zoneFs:SetText("")
     end
+    if r.qmClear then
+        r.qmClear:Hide()
+        r.qmClear.qmZone = nil
+    end
     if r.wash then
         r.wash:Hide()
     end
@@ -3605,6 +3609,9 @@ function NAV.TL.paintQuest(groups)
         local h = T.row("quest", n)
         T.place(h, y, 22)
         local open = T.paintOpenHead(h, z.key, z.label, z.current, #z.list, z.key == openKey)
+        if QM.ZoneClearUI then
+            QM.ZoneClearUI.attach(h, z)
+        end
         y = y - 25
         if open then
             for _, row in ipairs(z.list) do

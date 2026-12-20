@@ -25,7 +25,9 @@
 --   Only drop reasons: Drop when the quest is grey or has two or more; one weak reason alone: Your call.
 --   No reasons at all: Your call.
 --   Irreversible quests (attunement, event, started by an item or object, or flagged) always carry a
---   warning and start unchecked, whatever the verdict.
+--   warning and start unchecked. One that would be a Drop is shown as Your call.
+--   Each item also has shortText (one concise reason line) and line (the row text: the warning first
+--   for an irreversible quest), for the review panel.
 local _, QM = ...
 
 local ZC = {}
@@ -302,28 +304,40 @@ local function irreversibleWarning(q, f, ctx)
     local entry = AT and AT.entry and AT.entry(q.questID)
     if entry then
         local chain = AT.chainName and AT.chainName(entry.chain) or tostring(entry.chain)
-        return "Part of the " .. chain .. " attunement. Abandoning it can set the whole chain back."
+        return "Part of the " .. chain .. " attunement. Abandoning it can set the whole chain back.",
+            "Attunement quest · abandoning sets the chain back"
     end
     if q.irreversible or isSet(ctx and ctx.irreversible, q.questID) then
-        return "This quest cannot be picked up again. Abandoning it may lose it for good."
+        return "This quest cannot be picked up again. Abandoning it may lose it for good.",
+            "Cannot be re-accepted from the field"
     end
     if q.startedByItem or q.itemStarted then
-        return "Started by an item. Once abandoned, you may not be able to start it again."
+        return "Started by an item. Once abandoned, you may not be able to start it again.",
+            "Started by an item · cannot re-accept"
     end
     if q.oneTime or q.unique then
-        return "A one-time quest. Once abandoned, you may not get it back."
+        return "A one-time quest. Once abandoned, you may not get it back.",
+            "One-time quest · cannot re-accept"
     end
     if q.isEvent or q.event then
-        return "A seasonal event quest. Abandoning it may mean waiting for the event to return."
+        return "A seasonal event quest. Abandoning it may mean waiting for the event to return.",
+            "Event quest · may not return"
     end
     if f and f.giver == nil and f.questId then
-        return "Started by an item or object, not a quest giver. Abandoning it may lose it."
+        return "Started by an item or object, not a quest giver. Abandoning it may lose it.",
+            "Started by an item or object · cannot re-accept"
     end
     return nil
 end
 
-local function reasonRow(tag, text)
-    return { tag = tag, text = text }
+local function reasonRow(tag, text, short)
+    return { tag = tag, text = text, short = short or text }
+end
+
+local function thousands(n)
+    local s = tostring(floor(n))
+    local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    return (out:gsub("^,", ""))
 end
 
 -- Classifies one quest. quest: a quest log row ({ questID, title, level, isComplete, objectives,
@@ -350,22 +364,27 @@ function ZC.classify(quest, ctx)
         if AT.isStep and AT.isStep(qid) and stepNum then
             text = "Attunement step " .. stepNum .. " for " .. chain
         end
-        keep[#keep + 1] = reasonRow("attunement", text)
+        local short = stepNum and AT.isStep and AT.isStep(qid) and ("Attunement step " .. stepNum .. " · " .. AT.chainName(entry.chain)) or ("Attunement · " .. chain)
+        keep[#keep + 1] = reasonRow("attunement", text, short)
     end
     if qid then
         local list = ZC.downstream(qid, ctx)
         if #list > 0 then
             keep[#keep + 1] = reasonRow("chain",
-                "Finishing it unlocks " .. #list .. (#list == 1 and " more quest" or " more quests") .. " in its chain")
+                "Finishing it unlocks " .. #list .. (#list == 1 and " more quest" or " more quests") .. " in its chain",
+                "Chain step · unlocks " .. #list .. " later")
         end
     end
 
     -- Keep: nearly done.
     local prog = progress(q)
     if prog and prog >= 1 then
-        keep[#keep + 1] = reasonRow("nearly_done", "Ready to turn in")
+        local xpGain = num(q.xp) or (f and num(f.xp))
+        keep[#keep + 1] = reasonRow("nearly_done", "Ready to turn in",
+            "Ready to turn in" .. (xpGain and xpGain > 0 and (" · +" .. thousands(xpGain) .. " XP") or ""))
     elseif prog and prog >= lim.nearly then
-        keep[#keep + 1] = reasonRow("nearly_done", "Nearly done (" .. floor(prog * 100) .. "% of the objectives)")
+        keep[#keep + 1] = reasonRow("nearly_done", "Nearly done (" .. floor(prog * 100) .. "% of the objectives)",
+            "Nearly done · " .. floor(prog * 100) .. "%")
     end
 
     -- Rewards (from the row, or ctx.rewardFor).
@@ -379,13 +398,13 @@ function ZC.classify(quest, ctx)
         if reward.upgrade then
             upgradeName = type(reward.upgrade) == "string" and reward.upgrade or nil
             keep[#keep + 1] = reasonRow("reward_upgrade",
-                "Reward is a gear upgrade for you" .. (upgradeName and (": " .. upgradeName) or ""))
+                "Reward is a gear upgrade for you" .. (upgradeName and (": " .. upgradeName) or ""), "Gear upgrade reward")
         else
             for _, list in ipairs({ reward.items or {}, reward.choices or {} }) do
                 for _, it in ipairs(list) do
                     if type(it) == "table" and it.upgrade and not upgradeName then
                         upgradeName = it.name or "item"
-                        keep[#keep + 1] = reasonRow("reward_upgrade", "Reward is a gear upgrade for you: " .. upgradeName)
+                        keep[#keep + 1] = reasonRow("reward_upgrade", "Reward is a gear upgrade for you: " .. upgradeName, "Gear upgrade reward")
                     end
                 end
             end
@@ -397,7 +416,7 @@ function ZC.classify(quest, ctx)
             end
         end
         if plevel and value >= lim.goldCopper * plevel then
-            keep[#keep + 1] = reasonRow("gold_value", "Pays or sells for about " .. ZC.money(value))
+            keep[#keep + 1] = reasonRow("gold_value", "Pays or sells for about " .. ZC.money(value), "Pays " .. ZC.money(value))
         end
     end
 
@@ -405,7 +424,7 @@ function ZC.classify(quest, ctx)
     local gap = ZC.greyGap(plevel, ctx)
     if plevel and qlevel and qlevel <= plevel - gap then
         drop[#drop + 1] = reasonRow("grey",
-            "Grey quest: level " .. qlevel .. " is well below your level " .. plevel)
+            "Grey quest: level " .. qlevel .. " is well below your level " .. plevel, "Gray level")
     end
     local xp = num(q.xp) or (type(reward) == "table" and num(reward.xp)) or (f and num(f.xp))
     if xp and plevel then
@@ -417,19 +436,19 @@ function ZC.classify(quest, ctx)
             low = xp < lim.lowXpPerLevel * plevel
         end
         if low then
-            drop[#drop + 1] = reasonRow("low_xp", "Low XP: " .. xp .. " is little at your level")
+            drop[#drop + 1] = reasonRow("low_xp", "Low XP: " .. xp .. " is little at your level", "low XP")
         end
     end
     if type(reward) == "table" and plevel then
         local hasItem = (#(reward.items or {}) > 0) or (#(reward.choices or {}) > 0)
         local value = num(reward.copper) or 0
         if not hasItem and value < lim.poorCopper * plevel then
-            drop[#drop + 1] = reasonRow("poor_reward", "Poor reward: no gear and only " .. ZC.money(value))
+            drop[#drop + 1] = reasonRow("poor_reward", "Poor reward: no gear and only " .. ZC.money(value), "poor reward")
         end
     end
     local isFar, farText = farCheck(q, f, ctx, lim)
     if isFar then
-        drop[#drop + 1] = reasonRow("far", farText or "Far from where you are")
+        drop[#drop + 1] = reasonRow("far", farText or "Far from where you are", "far from you")
     end
 
     -- Verdict.
@@ -448,17 +467,39 @@ function ZC.classify(quest, ctx)
         verdict = (hasTag.grey or #drop >= 2) and DROP or CALL
     else
         verdict = CALL
-        reasons[#reasons + 1] = reasonRow("mixed", "No strong reason to keep or drop it")
+        reasons[#reasons + 1] = reasonRow("mixed", "No strong reason to keep or drop it", "No strong signal either way")
     end
     if verdict == CALL and #keep > 0 and #drop > 0 then
-        reasons[#reasons + 1] = reasonRow("mixed", "Mixed signals, so it is your call")
+        reasons[#reasons + 1] = reasonRow("mixed", "Mixed signals, so it is your call", "mixed signals")
     elseif verdict == CALL and #drop == 1 and #keep == 0 then
-        reasons[#reasons + 1] = reasonRow("mixed", "Only one weak reason to drop it")
+        reasons[#reasons + 1] = reasonRow("mixed", "Only one weak reason to drop it", "one weak reason to drop")
     end
 
-    local warning = irreversibleWarning(q, f, ctx)
-    local texts = {}
-    for _, r in ipairs(reasons) do texts[#texts + 1] = r.text end
+    local warning, warningShort = irreversibleWarning(q, f, ctx)
+    if warning and verdict == DROP then
+        -- Never offered as a drop: the review shows it as Your call, unchecked, with the warning.
+        verdict = CALL
+    end
+    local texts, shorts = {}, {}
+    for _, r in ipairs(reasons) do
+        texts[#texts + 1] = r.text
+        if r.tag ~= "mixed" then shorts[#shorts + 1] = r.short end
+    end
+    if prog and prog < 1 and not hasTag.nearly_done and q.objectives and #q.objectives > 0 then
+        local have, need = 0, 0
+        for _, o in ipairs(q.objectives) do
+            have, need = have + (num(o.have) or 0), need + (num(o.need) or 0)
+        end
+        if need > 0 then
+            table.insert(shorts, min(#shorts + 1, 2), have .. "/" .. need .. " progress")
+        end
+    end
+    if #shorts == 0 then shorts[1] = reasons[1] and reasons[1].short or "" end
+    local shortText = concat(shorts, " · ")
+    local line = shortText
+    if warningShort then
+        line = hasTag.attunement and shortText or (warningShort .. " · " .. shortText)
+    end
     local checked = (verdict == DROP) and not warning
     return {
         questID = qid,
@@ -469,9 +510,12 @@ function ZC.classify(quest, ctx)
         verdict = verdict,
         reasons = reasons,
         reasonText = concat(texts, ". "),
+        shortText = shortText,
+        line = line,
         tags = hasTag,
         irreversible = warning ~= nil,
         warning = warning,
+        warningShort = warningShort,
         checked = checked,
     }
 end
@@ -588,6 +632,35 @@ end
 function S:buttonLabel()
     local n = self:selectedCount()
     return "Abandon " .. n .. (n == 1 and " quest" or " quests")
+end
+
+-- Button text for the review panel. Before the first abandon it is the plain label; while the
+-- countdown runs it reads "Abandon 1 quest left"; when nothing is left after at least one abandon, "Done".
+function S:countdownLabel()
+    local n = self:selectedCount()
+    if self.abandonedCount > 0 then
+        if n == 0 then
+            return "Done"
+        end
+        return "Abandon " .. n .. (n == 1 and " quest left" or " quests left")
+    end
+    return self:buttonLabel()
+end
+
+function S:isDone()
+    return self.abandonedCount > 0 and self:selectedCount() == 0
+end
+
+-- The quest the next click abandons (reversible ones first, then list order), or nil.
+function S:nextQuestID()
+    for pass = 1, 2 do
+        for _, it in ipairs(self.items) do
+            if it.checked and not it.abandoned and (it.irreversible == (pass == 2)) then
+                return it.questID
+            end
+        end
+    end
+    return nil
 end
 
 -- Returns ok, reason. inCombat may be nil: the live lock is read then. Combat blocks either way.
@@ -710,6 +783,7 @@ function ZC.liveContext()
     if type(cl) == "table" and cl.GetLogIndexForQuestID then
         ctx.inLog = function(qid) return call(cl.GetLogIndexForQuestID, qid) ~= nil end
     end
+    ctx.log = ctx.inLog
     ctx.inCombat = liveCombat()
     return ctx
 end

@@ -18,6 +18,7 @@ ZoneFeed.lua
 Panel.lua
 QuestTimes.lua
 Lanes.lua
+ZoneClearUI.lua
 Navigation.lua
 Buttons.lua
 Picker.lua

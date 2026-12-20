@@ -152,8 +152,8 @@ local flagged = {
 }
 for _, c in ipairs(flagged) do
     it = ZC.classify(quest(900040, { level = 5, zone = "Westfall", irreversible = c[2].irreversible, startedByItem = c[2].startedByItem, oneTime = c[2].oneTime, isEvent = c[2].isEvent }), player())
-    ok(it.verdict == "Drop" and it.irreversible and it.checked == false and type(it.warning) == "string" and #it.warning > 10,
-        c[1] .. ": grey and far, still Drop but warns and starts unchecked")
+    ok(it.verdict == "Your call" and has(it, "grey") and it.irreversible and it.checked == false and type(it.warning) == "string" and #it.warning > 10,
+        c[1] .. ": grey and far, shown as Your call, warns and starts unchecked")
 end
 it = ZC.classify(quest(900041, { level = 5 }), player({ irreversible = { [900041] = true } }))
 ok(it.irreversible and it.checked == false, "ctx.irreversible set marks a quest")
@@ -163,6 +163,16 @@ it = ZC.classify(quest(900042, { level = 5 }), player({ facts = function() retur
 ok(it.irreversible and it.warning:find("item or object", 1, true), "compiled facts with no quest giver warn (started by an item or object)")
 it = ZC.classify(quest(900042, { level = 5 }), player({ facts = function() return { questId = 900042, level = 5, giver = { actor = "npc:1" } } end }))
 ok(not it.irreversible and it.checked == true, "a quest with a giver is not flagged irreversible")
+
+-- Short lines for the review panel.
+it = ZC.classify(quest(900060, { level = 10, objectives = { { have = 0, need = 1 } } }), player())
+ok(it.shortText == "Gray level · 0/1 progress", "short text: 'Gray level · 0/1 progress' (" .. it.shortText .. ")")
+ok(it.line == it.shortText, "a normal quest's row line is its short text")
+it = ZC.classify(quest(900061, { isComplete = true, xp = 2450 }), player())
+ok(it.shortText == "Ready to turn in · +2,450 XP", "ready to turn in shows its XP (" .. it.shortText .. ")")
+it = ZC.classify(quest(900062, { startedByItem = true, level = 25 }), player())
+ok(it.line:find("^Started by an item · cannot re%-accept") and it.warningShort == "Started by an item · cannot re-accept", "irreversible row line leads with the warning (" .. it.line .. ")")
+ok(ZC.classify(quest(900063, { irreversible = true, level = 30 }), player()).verdict == "Your call", "irreversible with no other signal stays Your call")
 
 -- ===== Real compiled attunements =====
 local rctx = { level = 55, faction = "Alliance", xpMax = 100000, uiMapId = nil, zone = nil, completed = {}, log = {} }
@@ -332,6 +342,20 @@ for i = 1, 12 do
     ok(calls == before2 + 1, "click " .. i .. " of 12 makes exactly one abandon call")
 end
 ok(s:selectedCount() == 0 and calls == 12, "12 clicks cleared 12 quests, never more than one per click")
+
+-- countdown wording and next quest
+s = sessionItems()
+ok(s:countdownLabel() == "Abandon 3 quests" and s:nextQuestID() == 1001 and not s:isDone(), "before any abandon: plain label, next quest is the first checked")
+s:stepAbandon(false, fn)
+ok(s:countdownLabel() == "Abandon 2 quests left" and s:nextQuestID() == 1002, "after one: 'Abandon 2 quests left', next is 1002")
+s:stepAbandon(false, fn)
+ok(s:countdownLabel() == "Abandon 1 quest left" and s:nextQuestID() == 1003, "'Abandon 1 quest left' (singular)")
+s:stepAbandon(false, fn)
+ok(s:countdownLabel() == "Done" and s:isDone() and s:nextQuestID() == nil, "after the last: 'Done'")
+s = sessionItems()
+ok(not s:isDone() and s:nextQuestID() == 1001, "a fresh session is not done")
+s:setChecked(1001, false) s:setChecked(1002, false) s:setChecked(1003, false)
+ok(s:countdownLabel() == "Abandon 0 quests" and not s:isDone() and s:nextQuestID() == nil, "nothing selected and nothing abandoned: 'Abandon 0 quests', not Done")
 
 -- failure handling
 s = sessionItems()
