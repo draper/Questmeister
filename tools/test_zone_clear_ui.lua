@@ -444,7 +444,10 @@ T.paint()
 local function zoneHeaders()
     local out = {}
     for _, r in ipairs(T.pools.quest or {}) do
-        if r._shown and r.tlHeader then out[#out + 1] = r end
+        local key = tostring(r.tlHeader or "")
+        if r._shown and r.tlHeader and key ~= "quest:attunements" and not key:match("^quest:dungeons") then
+            out[#out + 1] = r
+        end
     end
     return out
 end
