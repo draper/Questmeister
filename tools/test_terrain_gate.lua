@@ -1,5 +1,5 @@
 -- Stubbed Lua 5.1 test for the terrain gate (Terrain.lua, TerrainGate.lua): elevation only allows or
--- blocks a crossing. Real UiMapAssignment regions (wago.tools, build 1.60.1.71139) stand in for the
+-- blocks a crossing. Real UiMapAssignment regions (the game data export, build 1.60.1.71139) stand in for the
 -- game's map to world conversion, so the generated cliff mask is checked at real world spots.
 -- Usage: lua5.1 tools/test_terrain_gate.lua <repo>   (repo holds Questmeister/)
 
@@ -425,7 +425,9 @@ end
 -- ---------------------------------------------------------------- 1. gate on, the known spots agree
 reset()
 ok(G.terrain() ~= nil, "the terrain gate turns on when the game's map to world conversion matches the known spots")
-ok(T.count == 9, "nine terrain tiles are read (" .. tostring(T.count) .. ")")
+local shipped = 0
+for _, list in pairs(qm0.TERRAIN_GATE.tiles) do shipped = shipped + #list end
+ok(T.count == shipped and shipped > 9, "every shipped terrain tile is read (" .. tostring(T.count) .. " of " .. shipped .. ")")
 
 -- ---------------------------------------------------------------- 2. cliff lookups
 local gate, voh = G.graph().byKey.sw_gate, G.graph().byKey.sw_voh
@@ -441,13 +443,13 @@ end
 ok(G.cliffAt(ds.wi, ds.wx, ds.wy) == nil, "Darkshore has no terrain read: unknown")
 local ir = { map = 1453, x = 0.5, y = 0.5 }
 G.world(ir)
-ok(G.cliffAt(0, -4900, -980) == nil, "the Ironforge area has no terrain read: unknown")
+ok(G.cliffAt(0, -4900, -980) ~= nil, "the Ironforge area is read terrain now (shipped tiles cover it)")
 
 -- ---------------------------------------------------------------- 3. road edges
 reset()
 local g = G.graph()
-ok(g.edges == 306, "all 306 road edges stay (" .. tostring(g.edges) .. ")")
-ok(g.cliffKept == 1 and g.cliffClosed == 0, "the bridge over the moat is kept as a structure, nothing closed")
+ok(g.edges == 315, "all 315 road edges stay (" .. tostring(g.edges) .. ")")
+ok(g.cliffClosed == nil and g.edges == 315, "the gate never closes a road edge, the bridge over the moat stays")
 ok(G.crossing(gate, voh) == "cliff", "the terrain under that bridge reads as a cliff, so the keep list matters")
 
 -- an approximate edge the terrain shows a cliff on, with no structure known: closed
@@ -457,12 +459,12 @@ R.nodes.t_b = { 1453, 69.5, 82.2, "test b" }
 R.edges[#R.edges + 1] = "t_a t_b"
 reset()
 g = G.graph()
-ok(g.cliffClosed == 1 and g.closed[1] == "t_a t_b" and #g.adj[g.byKey.t_a] == 0, "an approximate edge over a cliff with no known structure is closed")
-ok(g.bad == 0, "a closed edge is not counted as a bad entry")
+ok(#g.adj[g.byKey.t_a] == 1, "an approximate edge over a cliff stays on the graph, the gate only blocks straight walks")
+ok(g.bad == 0, "a cliff edge is not counted as a bad entry")
 R.zones[1453] = "recorded"
 reset()
 g = G.graph()
-ok(g.cliffClosed == 0 and #g.adj[g.byKey.t_a] == 1, "the same edge in a walked (recorded) zone is trusted and kept")
+ok(#g.adj[g.byKey.t_a] == 1, "the same edge in a walked (recorded) zone is kept too")
 R.zones[1453] = "approximate (guard posts)"
 R.nodes.t_a, R.nodes.t_b = nil, nil
 R.edges[#R.edges] = nil
@@ -504,7 +506,7 @@ ok(same, "routes along the roads and in zones with no terrain read are the same 
 
 -- ---------------------------------------------------------------- 7. status and a conversion mismatch
 reset()
-ok(G.terrainStatus():match("^terrain gate on: 9 terrain tiles") ~= nil, "status: " .. G.terrainStatus())
+ok(G.terrainStatus():match("^terrain gate on: %d+ terrain tiles") ~= nil, "status: " .. G.terrainStatus())
 shift = 200
 reset()
 ok(G.terrain() == nil and tostring(T.why):match("in the game but") ~= nil, "a map to world mismatch leaves the gate off")
@@ -514,6 +516,39 @@ reset()
 ok(G.terrain() ~= nil, "the gate comes back once the conversion matches")
 ok(qm0.NAV_ROADS.clientBuild == 71309 and qm0.NAV_ROADS.version == 2, "road data stamps unchanged (71309, version 2)")
 
+-- ---------------------------------------------------------------- 0.2.7.28: Thelgen Rock entrance and road detours
+do
+    local g = G.graph and G.graph()
+    if not g then
+        -- graph accessor
+    end
+    local function pl(fx, fy, tx, ty)
+        if G.g ~= nil then G.g = nil end
+        return G.plan({ map = 1437, x = fx / 100, y = fy / 100 }, { map = 1437, x = tx / 100, y = ty / 100, title = "t" })
+    end
+    local function ks(path)
+        local o = {}
+        for _, q in ipairs(path) do o[#o + 1] = q.label or "goal" end
+        return table.concat(o, " > ")
+    end
+    local function has(path, label)
+        for _, q in ipairs(path) do if q.label == label then return true end end
+        return false
+    end
+    local rd = qm.NAV_ROADS
+    ok(rd and rd.nodes.wl_thel and rd.nodes.wl_thel[2] == 53.2 and rd.nodes.wl_thel[3] == 62.9, "0.2.7.28: Thelgen Rock entrance node is at Wetlands 53.2, 62.9")
+    local path, how, total = pl(53.2, 62.9, 56, 66)
+    ok(how == "direct" and #path == 1, "0.2.7.28: from the entrance to 56,66 the clear short walk is straight, no road detour (" .. ks(path) .. ", " .. tostring(how) .. ")")
+    path, how, total = pl(53.2, 62.9, 54, 68)
+    ok(has(path, "Thelgen Rock") and not has(path, "Road to Dun Algaz"), "0.2.7.28: to 54,68, past a cliff face, the route goes through the Thelgen Rock spot, not the Dun Algaz road (" .. ks(path) .. ")")
+    path, how, total = pl(61.5, 64.8, 56, 66)
+    ok(how == "direct", "0.2.7.28: from the Dun Algaz road to 56,66 a clear straight walk is not sent round by the entrance (" .. ks(path) .. ")")
+    path, how, total = pl(40.4, 65.0, 42.9, 69.0)
+    ok(has(path, "Whelgar's Excavation"), "0.2.7.28: inside the Whelgar hills, where the straight walk is blocked, the route still joins the roads (" .. ks(path) .. ")")
+    local a = { map = 1437, x = 0.532, y = 0.629 }
+    local b = { map = 1437, x = 0.54, y = 0.68 }
+    ok(G.crossing(a, b) == "cliff", "0.2.7.28: the walk from the entrance to 54,68 crosses a cliff face (" .. tostring(G.crossing(a, b)) .. ")")
+end
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then
     os.exit(1)

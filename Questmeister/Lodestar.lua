@@ -20,14 +20,21 @@ NAV.LS = LS
 QM.LS = LS
 
 LS.W = 256
-LS.TOP_H = 56
+LS.TOP_H = 56         -- 0.2.7.27: hero height, from the approved Lodestar v2 mockup
+LS.HERO_PAD = 6
+LS.HERO_DISC = 44     -- dark disc under the hero arrow
+LS.HERO_ARROW = 25    -- arrow inside the disc (mockup: smaller inside the ring)
+LS.HERO_TEXT_X = 58   -- hero text starts here
+LS.LIST_H = 26        -- compact rows under the hero
+LS.THEN_H = 16        -- the "Then:" line under the hero
+LS.BAR_GAP = 6        -- least gap between the panel and a side action bar
 LS.ROW_H = 26
-LS.BOTTOM_PAD = 6     -- extra wrap height so the last row sits clear of the rim
+LS.BOTTOM_PAD = 10    -- 0.2.7.28: less empty space under the last row (was 15)
 LS.TOGGLE_W = 22      -- list toggle, sits just left of the wrap
 LS.TOGGLE_GAP = 4
 LS.GAP = 18           -- pixels under the minimap cluster
 LS.LANES_GAP = -12    -- Three Lanes TOPRIGHT to this panel's TOPLEFT
-LS.TICK = 0.1
+LS.TICK = 0.2
 LS.CAP = 3            -- default; settings.lodestarRows may be 1-4
 LS.MEDIA = "Interface\\AddOns\\Questmeister\\media\\"
 LS.FRIZ = "Fonts\\FRIZQT__.TTF"
@@ -39,7 +46,14 @@ LS.LANE = {
     quest = { key = "quest", rgb = { 0.72156863, 0.65098039, 1.00000000 }, word = "QUESTING", verb = "Quest", glyph = "glyph-quest" },
     turn = { key = "turn", rgb = { 0.49411765, 0.83137255, 0.62745098 }, word = "TURN IN", verb = "Turn in", glyph = "glyph-turn" },
 }
-LS.STAR_COL = { 0.957, 0.773, 0.259 } -- #F4C542
+LS.MOCK_STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:10:10|t" -- 10 px star, as in the mockup
+LS.MOCK_PALE = { 0.784, 0.831, 1.000 }   -- #C8D4FF hero and row arrows
+LS.MOCK_CHIP = { 0.784, 0.863, 0.941 }   -- #C8DCF0 chip word and glyph
+LS.MOCK_STEEL = { 0.725, 0.765, 0.812 }  -- steel ring, row rings
+LS.ROW_RING_COL = { 0.529, 0.800, 1.000 } -- 0.2.7.29: #87CCFF row rings, matching the rim
+LS.ROW_ARROW = 11                         -- 0.2.7.29: between 9 and 14, as chosen
+LS.ROW_ARROW_COL = { 0.659, 0.863, 1.000 } -- 0.2.7.29: #A8DCFF row arrows, lighter so they read brighter
+LS.STAR_COL = { 0.941, 0.627, 0.314 } -- #F0A050, the small top-pick star in the approved mockup
 LS.ELITE = " |cffff8000+|r"
 LS.MUTE = { 0.84, 0.90, 0.96 }
 
@@ -157,9 +171,73 @@ local function playerFacing()
     return public(pcallVal(GetPlayerFacing))
 end
 
+-- 0.2.7.12: on a flight-master or flight leg, the leg line of the active
+-- row: "Flight master N yd \194\183 trip ~M min". The trip uses the route's own
+-- travel-time rate (NAV.minutes: yards at the run speed). When no time can be
+-- worked out, the trip yards are shown instead. nil when not on a flight leg.
+local function flightLegText(entry)
+    local G = NAV.G
+    if not (G and G.st and G.st.qid and asNumber(G.st.qid) == entry.qid and G.BarInfo) then
+        return nil
+    end
+    local st = G.st
+    local stop = st.stops and st.stops[st.idx]
+    if not (stop and stop.fly and not st.reached) then
+        return nil
+    end
+    local info = G.BarInfo()
+    local n = info and type(info.dist) == "string" and tonumber(info.dist:match("^(%d+) yd"))
+    local dot = " \194\183 "
+    local text = "Flight master"
+    if not n then
+        return text
+    end
+    text = text .. " " .. n .. " yd"
+    local land, goal
+    for k = st.idx, #st.stops do
+        local q = st.stops[k]
+        if q.verb == "fly" then
+            land = q
+        elseif land and not q.fly then
+            goal = q
+            break
+        end
+    end
+    local here = NAV.playerPos and NAV.playerPos()
+    local rest = land and goal and NAV.yards and NAV.yards(land, goal)
+    if type(rest) ~= "number" then
+        return text
+    end
+    local mins
+    if NAV.minutes and here and land then
+        local m1
+        if stop.verb == "fly" then
+            m1 = 0   -- aboard: the flight itself has no time estimate
+        else
+            m1 = NAV.minutes(here, stop)
+        end
+        local m2 = NAV.minutes(land, goal)
+        if type(m1) == "number" and type(m2) == "number" then
+            mins = m1 + m2
+        end
+    end
+    if mins then
+        text = text .. dot .. "trip ~" .. math.max(1, math.floor(mins + 0.5)) .. " min"
+    else
+        text = text .. dot .. "trip ~" .. math.floor(n + rest + 0.5) .. " yd"
+    end
+    return text
+end
+
 local function yardsText(entry, here)
     local G = NAV.G
     if G and G.st and G.st.qid and asNumber(G.st.qid) == entry.qid and G.BarInfo then
+        -- 0.2.7.12: on a flight leg the bar distance is the walk to the flight
+        -- master (or the flight itself), not the distance to the quest.
+        local leg = flightLegText(entry)
+        if leg then
+            return leg
+        end
         local info = G.BarInfo()
         if info and type(info.dist) == "string" and info.dist ~= "" then
             -- Keep the leading "N yd" when BarInfo also adds a compass word.
@@ -359,17 +437,81 @@ function LS.collect(here)
         end
     end
 
-    -- Sort: guided first, then nearest. Cap after the sort.
+    -- Sort: guided first, then steps in this zone, then other zones, then other
+    -- continents; nearest first within each group. Cap after the sort.
+    local G0 = NAV.G
     local function yardsOf(e)
         return type(e.yards) == "number" and e.yards or 1e9
     end
+    -- 0.2.7.12: steps in another zone, then another continent, go below the
+    -- steps in the player's zone. The guided or chosen quest keeps the top slot.
+    local function awayRank(e)
+        local d = e.dest
+        if not (d and d.map) then
+            -- No known spot: below every step with a spot, so an unknown distance
+            -- never outranks a known one nearby.
+            return 3
+        end
+        if not (here and here.map) then
+            return 0
+        end
+        if NAV.fillWorld then
+            NAV.fillWorld(here)
+            NAV.fillWorld(d)
+        end
+        if here.wi and d.wi and here.wi ~= d.wi then
+            return 2
+        end
+        if G0 and G0.sameZone then
+            return G0.sameZone(here, d) and 0 or 1
+        end
+        return here.map == d.map and 0 or 1
+    end
+    for _, e in ipairs(list) do
+        e.away = awayRank(e)
+    end
+    -- 0.2.7.40: with the optimizer engine switched on (/qm engine on), its order comes next;
+    -- quests it did not rank keep today's order below the ranked ones.
+    local engineOrder = QM.EngineOrder
+    local engineSunk = QM.EngineSunk
     table.sort(list, function(a, b)
         local ag = guidedQid and a.qid == guidedQid
         local bg = guidedQid and b.qid == guidedQid
         if ag ~= bg then
             return ag
         end
-        return yardsOf(a) < yardsOf(b)
+        if engineSunk then
+            local as_, bs = engineSunk[a.qid] and true or false, engineSunk[b.qid] and true or false
+            if as_ ~= bs then
+                return bs
+            end
+        end
+        if engineOrder then
+            local ar, br = engineOrder[a.qid], engineOrder[b.qid]
+            if ar ~= br then
+                if ar == nil then
+                    return false
+                end
+                if br == nil then
+                    return true
+                end
+                return ar < br
+            end
+        end
+        if a.away ~= b.away then
+            return a.away < b.away
+        end
+        if yardsOf(a) ~= yardsOf(b) then
+            return yardsOf(a) < yardsOf(b)
+        end
+        -- 0.2.7.17: on a tie, an attunement step goes first.
+        if QM.Attune and QM.Attune.isStep then
+            local aa, ba = QM.Attune.isStep(a.qid), QM.Attune.isStep(b.qid)
+            if aa ~= ba then
+                return aa
+            end
+        end
+        return false
     end)
 
     if LS.chosen then
@@ -415,6 +557,71 @@ function LS.anchor(f)
         local parent = rawget(_G, "UIParent") or f:GetParent()
         f:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -24, -160)
     end
+    LS.clearSideBars(f)
+end
+
+-- 0.2.7.27: keep the panel's right edge at least LS.BAR_GAP px left of any visible
+-- side action bar. Reads those frames only; never moves, hooks or writes them.
+LS.SIDE_BARS = { "MultiBarRight", "MultiBarLeft", "MultiBar5", "MultiBar6", "MultiBar7" }
+function LS.clearSideBars(f)
+    f = f or LS.frame
+    local ui = rawget(_G, "UIParent")
+    if not (f and ui and f.GetRight and f.GetLeft and f.GetTop and f.GetBottom) then
+        return 0
+    end
+    local ok, shift = pcall(function()
+        local right, left, top, bottom = f:GetRight(), f:GetLeft(), f:GetTop(), f:GetBottom()
+        if not (right and left and top and bottom) then
+            return 0
+        end
+        local fs = (f.GetEffectiveScale and f:GetEffectiveScale()) or 1
+        local us = (ui.GetEffectiveScale and ui:GetEffectiveScale()) or 1
+        if fs <= 0 or us <= 0 then
+            return 0
+        end
+        right, left, top, bottom = right * fs / us, left * fs / us, top * fs / us, bottom * fs / us
+        local limit
+        for _, name in ipairs(LS.SIDE_BARS) do
+            local b = rawget(_G, name)
+            if b and b.IsVisible and b:IsVisible() and b.GetLeft then
+                local bl, br, bt, bb = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
+                if bl and br and bt and bb then
+                    local bs = (b.GetEffectiveScale and b:GetEffectiveScale()) or us
+                    bl, br, bt, bb = bl * bs / us, br * bs / us, bt * bs / us, bb * bs / us
+                    local overlapsY = bt > bottom and bb < top
+                    -- A bar that covers the right edge, or sits just right of it.
+                    if overlapsY and br > right - 40 and bl < right + LS.BAR_GAP and bl > left then
+                        local want = bl - LS.BAR_GAP
+                        if not limit or want < limit then
+                            limit = want
+                        end
+                    end
+                end
+            end
+        end
+        if limit and limit < right then
+            return right - limit
+        end
+        return 0
+    end)
+    if not ok or type(shift) ~= "number" or shift <= 0 then
+        return 0
+    end
+    local pt = f.GetPoint and f:GetPoint(1)
+    if type(pt) == "string" then
+        -- Re-anchor with the same points, shifted left by shift (in the panel's own scale).
+        local pts = {}
+        for i = 1, (f.GetNumPoints and f:GetNumPoints() or 1) do
+            pts[i] = { f:GetPoint(i) }
+        end
+        f:ClearAllPoints()
+        for _, q in ipairs(pts) do
+            local point, rel, relPoint, x, y = q[1], q[2], q[3], q[4] or 0, q[5] or 0
+            f:SetPoint(point, rel, relPoint, x - shift, y)
+        end
+    end
+    LS.barShift = shift
+    return shift
 end
 
 local function makeRow(parent, i)
@@ -443,15 +650,18 @@ local function makeRow(parent, i)
 
     r.div = r:CreateTexture(nil, "ARTWORK")
     r.div:SetHeight(1)
-    r.div:SetPoint("TOPLEFT", r, "TOPLEFT", 8, 0)
-    r.div:SetPoint("TOPRIGHT", r, "TOPRIGHT", -8, 0)
+    r.div:SetPoint("TOPLEFT", r, "TOPLEFT", 0, 0)
+    r.div:SetPoint("TOPRIGHT", r, "TOPRIGHT", 0, 0)
     if r.div.SetColorTexture then
         r.div:SetColorTexture(0.52941176, 0.80000000, 1.00000000, 0.16)
     end
     r.div:Hide()
 
     r.ring = r:CreateTexture(nil, "ARTWORK")
-    r.ring:SetTexture(LS.MEDIA .. "qm-ring")
+    r.ring:SetTexture(LS.MEDIA .. "qm-circle")
+    r.disc = r:CreateTexture(nil, "ARTWORK", nil, 1)
+    r.disc:SetTexture(LS.MEDIA .. "qm-circle")
+    pcall(r.disc.SetVertexColor, r.disc, 0.055, 0.075, 0.095, 0.95)
 
     r.arrow = r:CreateTexture(nil, "OVERLAY")
     r.arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
@@ -485,11 +695,17 @@ local function makeRow(parent, i)
     r.chip:SetJustifyV("MIDDLE")
     shadow(r.chip)
 
+    r.num = r:CreateFontString(nil, "OVERLAY")
+    setFont(r.num, LS.ARIAL, 12)
+    r.num:SetJustifyH("LEFT")
+    r.num:SetTextColor(0.561, 0.663, 0.761)
+    r.num:Hide()
+
     r.star = r:CreateFontString(nil, "OVERLAY")
     r.star:SetJustifyH("CENTER")
     pcall(r.star.SetTextColor, r.star, LS.STAR_COL[1], LS.STAR_COL[2], LS.STAR_COL[3])
     setFont(r.star, LS.ARIAL, 11) -- font before text: SetText errors on a fontless string
-    r.star:SetText((NAV.STAR) or "\226\152\133") -- U+2605 when NAV.STAR is not yet set
+    r.star:SetText(NAV.STAR or "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:14:14|t") -- star texture when NAV.STAR is not yet set
     r.star:Hide()
 
     r:SetScript("OnEnter", function(self)
@@ -498,7 +714,7 @@ local function makeRow(parent, i)
         LS.syncWrapState()
         if GameTooltip then
             pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click to open Three Lanes on this quest. Right-click: suppress.", 1, 1, 1)
+            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: hide", 1, 1, 1)
             pcall(GameTooltip.Show, GameTooltip)
         end
     end)
@@ -513,17 +729,18 @@ local function makeRow(parent, i)
         end
     end)
     r:SetScript("OnClick", function(self, mouseButton)
+        local e0 = self.entry
         if mouseButton == "RightButton" then
-            -- 0.2.6.1: right-click opens the Suppress menu on pick-up and questing rows.
-            local e = self.entry
-            if e and e.row and e.lane ~= "turn" and QM.OpenSuppressMenu then
-                QM.OpenSuppressMenu(e.row)
+            -- 0.2.7.32: right-click opens the quest detail card.
+            local T = NAV.TL
+            if e0 and T and T.rightDetails then
+                T.rightDetails(mouseButton, e0.row)
             end
             return
         end
-        -- 0.2.7.4 (FR-2): shift + left click shows the quest's full text, no route change.
+        -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
         local T = NAV.TL
-        if self.entry and T and T.shiftText and T.shiftText(mouseButton, self.entry.row) then
+        if e0 and T and T.shiftHide and T.shiftHide(mouseButton, e0.row, e0.lane ~= "turn") then
             return
         end
         if self.entry then
@@ -538,59 +755,95 @@ local function makeRow(parent, i)
     return r
 end
 
-local function layoutRow(r, guided)
-    r._guided = guided
-    r:SetHeight(guided and LS.TOP_H or LS.ROW_H)
+-- 0.2.7.27: one line that never cuts a word in half. When the text is wider than
+-- maxW, drop whole words from the end and close with "...".
+function LS.fitText(fs, text, maxW)
+    text = tostring(text or "")
+    fs:SetText(text)
+    if not (fs.GetStringWidth and maxW and maxW > 0) then
+        return text
+    end
+    local ok, w = pcall(fs.GetStringWidth, fs)
+    if not ok or type(w) ~= "number" or w <= maxW then
+        return text
+    end
+    local words = {}
+    for word in text:gmatch("%S+") do
+        words[#words + 1] = word
+    end
+    while #words > 1 do
+        words[#words] = nil
+        local t = table.concat(words, " ") .. "..."
+        fs:SetText(t)
+        local ok2, w2 = pcall(fs.GetStringWidth, fs)
+        if ok2 and type(w2) == "number" and w2 <= maxW then
+            return t
+        end
+    end
+    return fs:GetText()
+end
+
+-- mode "list": a 36 tall row under the hero (number, lane glyph, action, place,
+-- yards). Any other mode: the one quiet line of the empty state.
+local function layoutRow(r, mode)
+    r._guided = nil
+    r._mode = mode
     r:SetWidth(LS.W)
-    if guided then
-        r.ring:SetSize(44, 44)
-        r.ring:ClearAllPoints()
-        r.ring:SetPoint("LEFT", r, "LEFT", 6, 0)
-        r.arrow:SetSize(28, 28)
-        r.arrow:ClearAllPoints()
-        r.arrow:SetPoint("CENTER", r.ring, "CENTER", 0, 0)
-        r.glyph:Hide()
-        setFont(r.line1, LS.FRIZ, 13)
-        setFont(r.line2, LS.ARIAL, 12)
-        setFont(r.yards, LS.ARIAL, 12)
-        setFont(r.chip, LS.ARIAL, 9)
-        r.line1:ClearAllPoints()
-        r.line1:SetPoint("TOPLEFT", r.ring, "TOPRIGHT", 8, -6)
-        r.line1:SetPoint("RIGHT", r, "RIGHT", -10, 0)
-        r.chip:ClearAllPoints()
-        r.chip:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -10, 8)
-        r.chip:Show()
-        r.yards:ClearAllPoints()
-        r.yards:SetPoint("BOTTOMLEFT", r.ring, "BOTTOMRIGHT", 8, 8)
-        r.line2:ClearAllPoints()
-        r.line2:SetPoint("LEFT", r.yards, "RIGHT", 8, 0)
-        r.line2:SetPoint("RIGHT", r.chip, "LEFT", -6, 0)
-        r.line2:Show()
-        r.star:ClearAllPoints()
-        r.star:SetPoint("LEFT", r.line1, "LEFT", 0, 0)
-    else
+    if mode == "list" then
+        -- 0.2.7.27: compact mockup row: small ring + arrow, lane glyph, one line, yards at right.
+        r:SetHeight(LS.LIST_H)
         r.ring:SetSize(20, 20)
         r.ring:ClearAllPoints()
-        r.ring:SetPoint("LEFT", r, "LEFT", 8, 0)
-        r.arrow:SetSize(16, 16)
+        r.ring:SetPoint("LEFT", r, "LEFT", 14, 0)
+        r.ring:Show()
+        r.disc:SetSize(17, 17)
+        r.disc:ClearAllPoints()
+        r.disc:SetPoint("CENTER", r.ring, "CENTER", 0, 0)
+        r.disc:Show()
+        r.arrow:SetSize(LS.ROW_ARROW, LS.ROW_ARROW)
         r.arrow:ClearAllPoints()
         r.arrow:SetPoint("CENTER", r.ring, "CENTER", 0, 0)
+        r.arrow:Show()
+        r.num:Hide()
         r.glyph:ClearAllPoints()
-        r.glyph:SetPoint("LEFT", r.ring, "RIGHT", 6, 0)
-        r.glyph:SetSize(12, 12)
+        r.glyph:SetPoint("LEFT", r, "LEFT", 41, 0)
+        r.glyph:SetSize(11, 11)
         r.glyph:Show()
         setFont(r.line1, LS.ARIAL, 12)
         setFont(r.yards, LS.ARIAL, 12)
         r.chip:Hide()
-        r.line2:Hide()
+        r.star:Hide()
         r.yards:ClearAllPoints()
-        r.yards:SetPoint("RIGHT", r, "RIGHT", -10, 0)
+        r.yards:SetPoint("RIGHT", r, "RIGHT", -12, 0)
         r.line1:ClearAllPoints()
-        r.line1:SetPoint("LEFT", r.glyph, "RIGHT", 6, 0)
+        r.line1:SetPoint("LEFT", r, "LEFT", 58, 0)
         r.line1:SetPoint("RIGHT", r.yards, "LEFT", -8, 0)
-        r.star:ClearAllPoints()
-        r.star:SetPoint("RIGHT", r.yards, "LEFT", -4, 0)
+        r.line2:Hide()
+        return
     end
+    r:SetHeight(LS.ROW_H)
+    r.num:Hide()
+    r.ring:SetSize(20, 20)
+    r.ring:ClearAllPoints()
+    r.ring:SetPoint("LEFT", r, "LEFT", 8, 0)
+    r.arrow:SetSize(16, 16)
+    r.arrow:ClearAllPoints()
+    r.arrow:SetPoint("CENTER", r.ring, "CENTER", 0, 0)
+    r.glyph:ClearAllPoints()
+    r.glyph:SetPoint("LEFT", r.ring, "RIGHT", 6, 0)
+    r.glyph:SetSize(12, 12)
+    r.glyph:Show()
+    setFont(r.line1, LS.ARIAL, 12)
+    setFont(r.yards, LS.ARIAL, 12)
+    r.chip:Hide()
+    r.line2:Hide()
+    r.yards:ClearAllPoints()
+    r.yards:SetPoint("RIGHT", r, "RIGHT", -10, 0)
+    r.line1:ClearAllPoints()
+    r.line1:SetPoint("LEFT", r.glyph, "RIGHT", 6, 0)
+    r.line1:SetPoint("RIGHT", r.yards, "LEFT", -8, 0)
+    r.star:ClearAllPoints()
+    r.star:SetPoint("RIGHT", r.yards, "LEFT", -4, 0)
 end
 
 local function lanesOpen()
@@ -628,9 +881,106 @@ function LS.paintRowState(r)
     end
 end
 
-function LS.paintEntry(r, entry, guided, showDiv)
+-- The selection mark: a red right-pointing arrow in place of the ring icon on the
+-- row (or the hero medallion) of the selected quest, the planned next step the route
+-- line follows. Lodestar Dart texture (media\\SelectArrow), drawn untinted.
+-- 0.2.7.36: the hero keeps its disc, drawn like a row ring (dark navy well, #87CCFF
+-- rim), with a 26 px dart centred on it; a step row keeps its ring, with a 14 px
+-- dart centred on it. Only the minimap arrow under the dart is hidden.
+LS.SEL_ARROW = NAV.SEL_ARROW
+LS.SEL_HERO = 26
+LS.SEL_ROW = 14
+LS.SEL_WELL = { 0x0B / 255, 0x17 / 255, 0x30 / 255 } -- #0B1730
+
+function LS.selMarkOn(r)
+    local PK = NAV.PK
+    local sq = PK and PK.selectedQid and PK.selectedQid()
+    local e = r and r.entry
+    return sq ~= nil and e ~= nil and asNumber(e.qid) == sq
+end
+
+function LS.applySelMark(r, isHero)
+    if not r then
+        return
+    end
+    local parts = { r.arrow }
+    local on = LS.selMarkOn(r) and (isHero or r._mode == "list")
+    if on and not r.selMark then
+        r.selMark = r:CreateTexture(nil, "OVERLAY", nil, 7)
+        r.selMark:SetTexture(LS.SEL_ARROW)
+        pcall(r.selMark.SetVertexColor, r.selMark, 1, 1, 1, 1)
+    end
+    if on then
+        local anchor = isHero and r.disc or r.ring
+        local size = isHero and LS.SEL_HERO or LS.SEL_ROW
+        r.selMark:SetSize(size, size)
+        r.selMark:ClearAllPoints()
+        r.selMark:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+        r.selMark:Show()
+        -- The arrow's own alpha follows the aim (dimmed or not); keep it for later.
+        r._selArrowA = (r.arrow.GetAlpha and r.arrow:GetAlpha()) or 1
+        for _, p in ipairs(parts) do
+            if p then pcall(p.SetAlpha, p, 0) end
+        end
+        if isHero then
+            LS.heroSelWell(r, true)
+        end
+        r._selMarked = true
+    elseif r._selMarked then
+        r.selMark:Hide()
+        for _, p in ipairs(parts) do
+            if p then pcall(p.SetAlpha, p, (p == r.arrow) and (r._selArrowA or 1) or 1) end
+        end
+        if isHero then
+            LS.heroSelWell(r, false)
+        end
+        r._selMarked = nil
+    end
+end
+
+-- The hero disc while it carries the dart: the row-ring look. The outer steel pill
+-- becomes the thin #87CCFF rim (flat, no steel gradient), and the lane ring and the
+-- well take the dark navy. Off restores the steel medallion.
+function LS.heroSelWell(h, on)
+    local rim = LS.ROW_RING_COL
+    local well = LS.SEL_WELL
+    if on then
+        if h.pill then
+            pcall(h.pill.SetVertexColor, h.pill, rim[1], rim[2], rim[3], 1)
+            if h.pill.SetGradientAlpha then
+                pcall(h.pill.SetGradientAlpha, h.pill, "VERTICAL", 1, 1, 1, 1, 1, 1, 1, 1)
+            elseif h.pill.SetGradient and CreateColor then
+                pcall(h.pill.SetGradient, h.pill, "VERTICAL", CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1))
+            end
+        end
+        if h.laneRing then pcall(h.laneRing.SetVertexColor, h.laneRing, well[1], well[2], well[3], 1) end
+        if h.disc then pcall(h.disc.SetVertexColor, h.disc, well[1], well[2], well[3], 0.95) end
+    else
+        if h.pill then
+            pcall(h.pill.SetVertexColor, h.pill, 0.50, 0.55, 0.62, 1)
+            if h.pill.SetGradientAlpha then
+                pcall(h.pill.SetGradientAlpha, h.pill, "VERTICAL", 0.36, 0.40, 0.46, 1, 0.66, 0.72, 0.80, 1)
+            elseif h.pill.SetGradient and CreateColor then
+                pcall(h.pill.SetGradient, h.pill, "VERTICAL", CreateColor(0.36, 0.40, 0.46, 1), CreateColor(0.66, 0.72, 0.80, 1))
+            end
+        end
+        if h.laneRing then pcall(h.laneRing.SetVertexColor, h.laneRing, 0.60, 0.64, 0.69, 0.9) end
+        if h.disc then pcall(h.disc.SetVertexColor, h.disc, 0.055, 0.075, 0.095, 0.95) end
+    end
+end
+
+function LS.applySelMarks()
+    for _, r in ipairs(LS.rows or {}) do
+        LS.applySelMark(r, false)
+    end
+    if LS.hero then
+        LS.applySelMark(LS.hero, true)
+    end
+end
+
+function LS.paintEntry(r, entry, mode, showDiv, number)
     r.entry = entry
-    layoutRow(r, guided)
+    layoutRow(r, mode)
     if showDiv then
         r.div:Show()
     else
@@ -642,49 +992,74 @@ function LS.paintEntry(r, entry, guided, showDiv)
     end
     local L = LS.LANE[entry.lane] or LS.LANE.quest
     local cr, cg, cb = L.rgb[1], L.rgb[2], L.rgb[3]
-    pcall(r.ring.SetVertexColor, r.ring, cr, cg, cb, 1)
-    pcall(r.arrow.SetVertexColor, r.arrow, cr, cg, cb, 1)
-    if not guided then
-        r.glyph:SetTexture(LS.MEDIA .. L.glyph)
-        pcall(r.glyph.SetVertexColor, r.glyph, cr, cg, cb, 1)
-        r.glyph:Show()
-    end
-    local title = entry.title or ""
-    if entry.elite then
-        title = title .. LS.ELITE
-    end
-    if guided then
-        local head = (entry.verb and (entry.verb .. " ") or "") .. title
-        if entry.count then
-            head = head .. " " .. entry.count
-        end
-        r.line1:SetText(head)
-        pcall(r.line1.SetTextColor, r.line1, cr, cg, cb)
-        r.line2:SetText(entry.place or "")
-        pcall(r.line2.SetTextColor, r.line2, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
-        r.chip:SetText(L.word)
-        pcall(r.chip.SetTextColor, r.chip, cr, cg, cb)
-        r.chip:Show()
+    if mode == "list" then
+        -- 0.2.7.27: mockup rows have steel rings and pale arrows; only the verb is coloured.
+        -- 0.2.7.29: row rings are thin #87CCFF, matching the rim; the hero ring stays steel.
+        pcall(r.ring.SetVertexColor, r.ring, LS.ROW_RING_COL[1], LS.ROW_RING_COL[2], LS.ROW_RING_COL[3], 1)
+        pcall(r.arrow.SetVertexColor, r.arrow, LS.ROW_ARROW_COL[1], LS.ROW_ARROW_COL[2], LS.ROW_ARROW_COL[3], 1)
+        -- 0.2.7.29: full strength, no desaturation.
+        pcall(r.arrow.SetAlpha, r.arrow, 1)
+        if r.arrow.SetDesaturated then pcall(r.arrow.SetDesaturated, r.arrow, false) end
     else
-        local line = (entry.verb and (entry.verb .. " ") or "") .. title
-        r.line1:SetText(line)
+        pcall(r.ring.SetVertexColor, r.ring, cr, cg, cb, 1)
+        pcall(r.arrow.SetVertexColor, r.arrow, cr, cg, cb, 1)
+    end
+    r.glyph:SetTexture(LS.MEDIA .. L.glyph)
+    pcall(r.glyph.SetVertexColor, r.glyph, cr, cg, cb, 1)
+    r.glyph:Show()
+    local here = NAV.playerPos and NAV.playerPos()
+    if mode == "list" then
+        local Hh = QM.Hero
+        local place = Hh.placeName(entry)
+        local action, role = Hh.action(entry, place)
+        if entry.elite then
+            action = action .. LS.ELITE
+        end
+        r.num:SetText(tostring(number or ""))
+        -- 0.2.7.27: mockup rows: the verb in the lane colour, the quest name light.
+        local verb, rest
+        local vr, vg, vb = cr, cg, cb
+        if entry.lane == "pick" or entry.lane == "turn" then
+            verb, rest = action:match("^(%a+ %a+) (.+)$")
+        else
+            -- 0.2.7.28: objective rows colour their verb too (Kill, Collect, Use, Talk to, ...),
+            -- in the questing cyan #87CCFF.
+            verb, rest = action:match("^(Talk to) (.+)$")
+            if not verb then
+                verb, rest = action:match("^(Stay with) (.+)$")
+            end
+            if not verb then
+                verb, rest = action:match("^(%a+) (.+)$")
+            end
+            vr, vg, vb = 0.529, 0.800, 1.000
+            -- The objective name can already start with the verb ("Kill Bluegill Murloc").
+            if verb and rest and rest:sub(1, #verb + 1):lower() == (verb .. " "):lower() then
+                rest = rest:sub(#verb + 2)
+            end
+        end
+        if verb then
+            action = ("|cff%02x%02x%02x%s|r |cffdfe3e8%s|r"):format(
+                math.floor(vr * 255 + 0.5), math.floor(vg * 255 + 0.5), math.floor(vb * 255 + 0.5), verb, rest)
+        end
+        LS.fitText(r.line1, action, LS.W - 58 - 62)
+        pcall(r.line1.SetTextColor, r.line1, 0.875, 0.890, 0.910) -- #DFE3E8
+        if entry.lane == "quest" then
+            r.glyph:Hide() -- the questing glyph is a half disc; the mockup rows show ! or a check
+        end
+    else
+        local title = entry.title or ""
+        if entry.elite then
+            title = title .. LS.ELITE
+        end
+        r.line1:SetText((entry.verb and (entry.verb .. " ") or "") .. title)
         pcall(r.line1.SetTextColor, r.line1, cr, cg, cb)
     end
-    r.yards:SetText(yardsText(entry, NAV.playerPos and NAV.playerPos()))
-    pcall(r.yards.SetTextColor, r.yards, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
-    if entry.starred then
-        if guided then
-            -- Star sits after the title; a simple suffix on line 1 would
-            -- steal the lane colour, so a gold fontstring is used instead.
-            r.star:ClearAllPoints()
-            r.star:SetPoint("RIGHT", r, "RIGHT", -10, 10)
-        end
-        r.star:Show()
-    else
-        r.star:Hide()
-    end
+    r.yards:SetText(yardsText(entry, here))
+    pcall(r.yards.SetTextColor, r.yards, 0.765, 0.792, 0.824) -- #C3CAD2
+    r.star:Hide()
     r:Show()
     LS.paintRowState(r)
+    LS.applySelMark(r, false)
 end
 
 function LS.syncWrapState()
@@ -699,36 +1074,70 @@ function LS.syncWrapState()
         state = "hover"
     end
     QM.SetNeonState(f, state)
+    if LS.softGlow then
+        LS.softGlow(f)
+    end
 end
 
 -- ------------------------------------------------------------------ ticker (never OnUpdate)
 function LS.cancelTicker()
+    if QM.RoadRoute then
+        QM.RoadRoute.watch(false)
+    end
     if LS.ticker then
         LS.ticker:Cancel()
         LS.ticker = nil
     end
 end
 
+-- The hero's target: the top entry, when it has a spot to point at.
+function LS.hasTarget()
+    local e = LS.entries and LS.entries[1]
+    return (e and e.dest) and true or false
+end
+
 function LS.aimAll()
-    local here = NAV.playerPos and NAV.playerPos()
-    local facing = playerFacing()
     for _, r in ipairs(LS.rows or {}) do
         if r:IsShown() and r.entry then
             r.yards:SetText(yardsText(r.entry, here))
-            if here and r.entry.dest then
+            -- 0.2.7.27: the small row arrow points at that row's spot.
+            if r._mode == "list" and here and r.entry.dest then
                 local L = LS.LANE[r.entry.lane] or LS.LANE.quest
-                LS.aimTexture(r.arrow, here, r.entry.dest, facing, L.rgb)
+                LS.aimTexture(r.arrow, here, r.entry.dest, playerFacing(), r._mode == "list" and LS.ROW_ARROW_COL or L.rgb)
+                pcall(r.arrow.SetAlpha, r.arrow, 1)
             end
         end
     end
+    local here = NAV.playerPos and NAV.playerPos()
+    local e, info = LS.heroEntry, LS.heroInfo
+    if LS.hero and LS.hero:IsShown() and e and info then
+        local Hh = QM.Hero
+        -- An escort starts when the player stands at its giver.
+        if here and e.dest and NAV.yards and Hh.isEscort(e.row, Hh.objective(e.row)) then
+            Hh.noteEscort(e.qid, NAV.yards(here, e.dest))
+            local text = Hh.action(e, info.where)
+            if text ~= info.action then
+                info.action = text
+                if not LS.wasFlying then
+                    LS.fitHeroTitle(text, e)
+                end
+            end
+        end
+        LS.paintHeroLine2(here)
+        LS.aimHero(here)
+    end
+    LS.applySelMarks() -- after the aim, which sets the arrows' alpha
 end
 
 function LS.startTicker()
-    if LS.ticker or not (C_Timer and C_Timer.NewTicker) then
+    if LS.ticker or not (C_Timer and C_Timer.NewTicker) or not LS.hasTarget() then
         return
     end
+    if QM.RoadRoute then
+        QM.RoadRoute.watch(true)
+    end
     LS.ticker = C_Timer.NewTicker(LS.TICK, function()
-        if not (LS.frame and LS.frame:IsShown()) then
+        if not (LS.frame and LS.frame:IsShown()) or not LS.hasTarget() then
             LS.cancelTicker()
             return
         end
@@ -779,7 +1188,11 @@ function LS.click(entry)
     if not entry or not entry.qid then
         return
     end
-    LS.chosen = entry.qid
+    -- In picker mode the chosen quest follows the selection (PK.setSelection), so a
+    -- quest with no location does not take the top slot from the routed one.
+    if not (NAV.on("pickerMode") and NAV.PK and NAV.PK.Open) then
+        LS.chosen = entry.qid
+    end
     LS.placeLanes()
     local T = NAV.TL
     if T and T.Select then
@@ -838,6 +1251,464 @@ local function rowsReady()
 end
 LS.rowsReady = rowsReady
 
+-- ------------------------------------------------------------------ hero (0.2.7.18)
+LS.HERO_BLUE = { 0.529, 0.800, 1.000 }   -- #87CCFF
+LS.MOCK_TEXT = { 0.949, 0.929, 0.886 }   -- #F2EDE2
+LS.MOCK_PLACE = { 0.604, 0.643, 0.686 }  -- #9AA4AF
+LS.HERO_TEXT = { 0.910, 0.957, 1.000 }   -- #E8F4FF
+LS.HERO_WHY = { 0.561, 0.663, 0.761 }    -- #8FA9C2
+LS.HERO_NO_TARGET_ALPHA = 0.4            -- 0.2.7.31: hero arrow with no target, shown dimmed
+LS.HERO_DIM_ALPHA = 0.6                  -- arrow when the straight line is flagged
+
+local function heroFs(h, path, size, col)
+    local fs = h:CreateFontString(nil, "OVERLAY")
+    setFont(fs, path, size)
+    fs:SetJustifyH("LEFT")
+    fs:SetJustifyV("TOP")
+    pcall(fs.SetWordWrap, fs, true)
+    pcall(fs.SetTextColor, fs, col[1], col[2], col[3])
+    shadow(fs)
+    return fs
+end
+
+local function makeHero(f)
+    local h = CreateFrame("Button", "QuestmeisterLodestarHero", f)
+    local pad, a = LS.HERO_PAD, LS.HERO_ARROW
+    h:SetWidth(LS.W)
+    h:SetHeight(LS.TOP_H)
+    h:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    h:EnableMouse(true)
+    h:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    -- 0.2.7.27: approved mockup medallion; the arrow keeps the lane colour
+    -- (pale violet for questing), as the mockup README says.
+    local d = LS.HERO_DISC
+    h.disc = h:CreateTexture(nil, "BORDER")
+    h.disc:SetTexture(LS.MEDIA .. "qm-circle")
+    h.disc:SetSize(d - 5, d - 5)
+    h.disc:SetPoint("LEFT", h, "LEFT", LS.HERO_PAD + 2, 0)
+    pcall(h.disc.SetVertexColor, h.disc, 0.055, 0.075, 0.095, 0.95)
+    -- 0.2.7.27: the mockup medallion is a steel ring (light grey at the top, dark at
+    -- the bottom) with a thin lane-colour ring inside it, around the dark well.
+    h.pill = h:CreateTexture(nil, "BACKGROUND")
+    h.pill:SetTexture(LS.MEDIA .. "qm-circle")
+    h.pill:SetSize(d, d)
+    h.pill:SetPoint("CENTER", h.disc, "CENTER", 0, 0)
+    -- 0.2.7.27: mockup ring is thinner, dimmer steel
+    pcall(h.pill.SetVertexColor, h.pill, 0.50, 0.55, 0.62, 1)
+    if h.pill.SetGradientAlpha then
+        pcall(h.pill.SetGradientAlpha, h.pill, "VERTICAL", 0.36, 0.40, 0.46, 1, 0.66, 0.72, 0.80, 1)
+    elseif h.pill.SetGradient and CreateColor then
+        pcall(h.pill.SetGradient, h.pill, "VERTICAL", CreateColor(0.36, 0.40, 0.46, 1), CreateColor(0.66, 0.72, 0.80, 1))
+    end
+    h.laneRing = h:CreateTexture(nil, "BACKGROUND")
+    h.laneRing:SetTexture(LS.MEDIA .. "qm-circle")
+    h.laneRing:SetSize(d - 3, d - 3)
+    h.laneRing:SetPoint("CENTER", h.disc, "CENTER", 0, 0)
+    pcall(h.pill.SetDrawLayer, h.pill, "BACKGROUND", 1)
+    pcall(h.laneRing.SetDrawLayer, h.laneRing, "BACKGROUND", 2)
+    pcall(h.disc.SetDrawLayer, h.disc, "BACKGROUND", 3)
+    h.arrow = h:CreateTexture(nil, "OVERLAY")
+    h.arrow:SetTexture("Interface\\Minimap\\MinimapArrow") -- 0.2.7.28: escaped backslashes; the old string lost them and the arrow had no texture
+    h.arrow:SetSize(a, a)
+    h.arrow:SetPoint("CENTER", h.disc, "CENTER", 0, 0)
+    pcall(h.arrow.SetVertexColor, h.arrow, LS.MOCK_PALE[1], LS.MOCK_PALE[2], LS.MOCK_PALE[3], 1)
+    local x = LS.HERO_TEXT_X
+    local w = LS.W - x - 9
+    h.line1 = heroFs(h, LS.FRIZ, 13, LS.MOCK_TEXT)
+    pcall(h.line1.SetWordWrap, h.line1, false)
+    h.line1:SetPoint("TOPLEFT", h, "TOPLEFT", x, -11)
+    h.elite = h:CreateFontString(nil, "OVERLAY")
+    setFont(h.elite, LS.ARIAL, 13)
+    h.elite:SetText("+")
+    pcall(h.elite.SetTextColor, h.elite, 1.0, 0.541, 0.239) -- #FF8A3D
+    shadow(h.elite)
+    h.elite:Hide()
+    h.star = h:CreateFontString(nil, "OVERLAY")
+    setFont(h.star, LS.ARIAL, 11)
+    h.star:SetText(LS.MOCK_STAR)
+    pcall(h.star.SetTextColor, h.star, LS.STAR_COL[1], LS.STAR_COL[2], LS.STAR_COL[3])
+    h.star:Hide()
+    h.line2 = heroFs(h, LS.ARIAL, 12, LS.MOCK_PLACE)
+    pcall(h.line2.SetWordWrap, h.line2, false)
+    h.line2:SetPoint("TOPLEFT", h, "TOPLEFT", x, -30)
+    h.chipGlyph = h:CreateTexture(nil, "OVERLAY")
+    h.chipGlyph:SetSize(9, 9)
+    h.chipGlyph:SetPoint("RIGHT", h.chip, "LEFT", -3, 0)
+    h.chip = h:CreateFontString(nil, "OVERLAY")
+    setFont(h.chip, LS.ARIAL, 9)
+    h.chip:SetJustifyH("RIGHT")
+    h.chip:SetPoint("RIGHT", h.line2, "RIGHT", 0, 0)
+    -- 0.2.7.30: the hero lane chip is gone, so line 2 runs to 6 px from the right edge.
+    h.chip:Hide()
+    h.chipGlyph:Hide()
+    h.line2:SetPoint("RIGHT", h, "RIGHT", -LS.LINE2_RIGHT, 0)
+    shadow(h.chip)
+    -- line 3 (the why line) is kept for callers but never shown in the mockup layout.
+    h.line3 = heroFs(h, LS.ARIAL, 11, LS.HERO_WHY)
+    h.line3:SetWidth(w)
+    h.line3:SetPoint("TOPLEFT", h.line2, "BOTTOMLEFT", 0, -3)
+    h.line3:Hide()
+    h._textW = w
+    h:SetScript("OnEnter", function(self)
+        LS.hover = self
+        LS.syncWrapState()
+        if GameTooltip then
+            pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
+            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: hide", 1, 1, 1)
+            pcall(GameTooltip.Show, GameTooltip)
+        end
+    end)
+    h:SetScript("OnLeave", function(self)
+        if LS.hover == self then
+            LS.hover = nil
+        end
+        LS.syncWrapState()
+        if GameTooltip and GameTooltip.Hide then
+            GameTooltip:Hide()
+        end
+    end)
+    h:SetScript("OnClick", function(self, mouseButton)
+        local e = self.entry
+        if not e then
+            return
+        end
+        if mouseButton == "RightButton" then
+            -- 0.2.7.32: right-click opens the quest detail card.
+            local T = NAV.TL
+            if e.row and T and T.rightDetails then
+                T.rightDetails(mouseButton, e.row)
+            end
+            return
+        end
+        local T = NAV.TL
+        if T and T.shiftHide and T.shiftHide(mouseButton, e.row, e.lane ~= "turn") then
+            return
+        end
+        LS.click(e)
+    end)
+    if QM.allowSessionDrag then
+        QM.allowSessionDrag(h, f)
+    end
+    h:Hide()
+    return h
+end
+
+local zoneCount
+local function turnGroupSize(e)
+    local TG = QM.TurnGroups
+    if not (TG and TG.place and QM.readLiveQuestLog) then
+        return 1
+    end
+    if not zoneCount then
+        zoneCount = {}
+        local ok, rows = pcall(QM.readLiveQuestLog)
+        if ok and type(rows) == "table" then
+            for _, row in ipairs(rows) do
+                if QM.questReadyForTurnIn and QM.questReadyForTurnIn(row) then
+                    local okp, p = pcall(TG.place, row, nil)
+                    local z = okp and type(p) == "table" and p.zone
+                    if z then
+                        zoneCount[z] = (zoneCount[z] or 0) + 1
+                    end
+                end
+            end
+        end
+    end
+    local okp, p = pcall(TG.place, e.row or {}, nil)
+    return okp and type(p) == "table" and zoneCount[p.zone] or 1
+end
+
+function LS.heroContext()
+    zoneCount = nil
+    local nearest, best
+    for _, e in ipairs(LS.entries or {}) do
+        if type(e.yards) == "number" and (not best or e.yards < best) then
+            nearest, best = e.qid, e.yards
+        end
+    end
+    return { chosen = LS.chosen, nearest = nearest, turnGroupSize = turnGroupSize }
+end
+
+-- 0.2.7.31: hero title width: from the title start to 6 px from the right edge, less the
+-- room taken by the orange + and the gold star when they are shown.
+function LS.heroTitleMaxW(e)
+    local reserve = 0
+    if e and e.elite then reserve = reserve + 12 end
+    if e and e.starred then reserve = reserve + 16 end
+    return LS.W - LS.HERO_TEXT_X - 6 - reserve
+end
+
+function LS.fitHeroTitle(text, e)
+    local h = LS.hero
+    if not (h and h.line1) then
+        return
+    end
+    LS.fitLine2Chars(h.line1, text or "", LS.heroTitleMaxW(e or LS.heroEntry))
+end
+
+-- 0.2.7.25: while on a taxi flight, line 1 says where the flight goes and line 2 is the
+-- dim "Then:" step after landing. Returns true while flying.
+function LS.paintFlying(here)
+    local h, e, info = LS.hero, LS.heroEntry, LS.heroInfo
+    local RR = QM.RoadRoute
+    if not (h and e and info and RR and RR.checkFlight) then
+        return false
+    end
+    local changed = RR.checkFlight(e, here)
+    if not RR.flying() then
+        if LS.wasFlying then
+            LS.wasFlying = false
+            LS.fitHeroTitle(info.action, e)
+            h.arrow:Show()
+            h.line3:Hide() -- 0.2.7.27: the why line is not in the mockup
+        end
+        return false
+    end
+    LS.wasFlying = true
+    local place = info.where
+    local view = RR.flightView(e, here, info.next, info.action, place)
+    if view then
+        -- 0.2.7.31: both flight lines are cut to the inner width on every refresh,
+        -- the countdown ticks too.
+        LS.fitHeroTitle(view.line1, e)
+        h.line2:SetText(view.line2)
+        pcall(h.line2.SetTextColor, h.line2, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
+        LS.fitHeroLine2()
+    end
+    h.line3:Hide()
+    if LS.thenFs then
+        LS.thenFs:Hide()
+    end
+    return true
+end
+
+function LS.paintHeroLine2(here)
+    local h, e, info = LS.hero, LS.heroEntry, LS.heroInfo
+    if not (h and e and info) then
+        return
+    end
+    if LS.paintFlying(here) then
+        return
+    end
+    local leg = flightLegText(e)
+    local RR = QM.RoadRoute
+    if RR and RR.describe then
+        -- 0.2.7.20: the route tag and numbers follow the road route, when there is one.
+        local Hh = QM.Hero
+        info.mode = Hh.routeMode(e)
+        local okd, R = pcall(RR.describe, e, here)
+        info.route = okd and R or nil
+        local sig = tostring(info.mode) .. ":" .. tostring(info.route and info.route.saferSecs)
+        if sig ~= info.routeSig then
+            info.routeSig = sig
+            info.why = Hh.why(e, LS.heroCtx or {})
+            h.line3:SetText(info.why)
+        end
+    end
+    h.line2:SetText(QM.Hero.line2(info, here, leg))
+    pcall(h.line2.SetTextColor, h.line2, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
+    -- 0.2.7.28: the live update rewrites line 2, so trim it here too; otherwise the place
+    -- text runs under the lane chip.
+    LS.fitHeroLine2()
+end
+
+-- 0.2.7.28: line 2 ends at least LS.CHIP_GAP px before the left edge of the lane chip
+-- (its glyph, which sits left of the chip word).
+-- 0.2.7.30: no hero lane chip; line 2 ends LS.LINE2_RIGHT px from the panel's right edge.
+LS.CHIP_GAP = 6
+LS.LINE2_RIGHT = 6
+function LS.fitHeroLine2()
+    local h = LS.hero
+    if not (h and h.line2 and h.line2.GetText) then
+        return
+    end
+    local text = h.line2:GetText() or ""
+    -- 0.2.7.30: the full width of line 2, up to 6 px from the right edge.
+    local maxW = LS.W - LS.HERO_TEXT_X - LS.LINE2_RIGHT
+    LS.fitLine2Chars(h.line2, text, maxW)
+end
+
+-- 0.2.7.29: line 2 keeps as much of its text as fits. It is cut only when the real
+-- FontString width (GetStringWidth, word wrap off) passes maxW, and then character by
+-- character from the end, closing with "...", so the place name uses all the room up to
+-- the gap before the chip glyph. Colour codes are kept whole and closed with |r.
+function LS.fitLine2Chars(fs, text, maxW)
+    text = tostring(text or "")
+    fs:SetText(text)
+    pcall(fs.SetWordWrap, fs, false)
+    if not (fs.GetStringWidth and maxW and maxW > 0) then
+        return text
+    end
+    local ok, w = pcall(fs.GetStringWidth, fs)
+    if not ok or type(w) ~= "number" or w <= maxW then
+        return text
+    end
+    -- Split into colour codes and visible characters (UTF-8 sequences stay whole).
+    local parts, i, n = {}, 1, #text
+    while i <= n do
+        local c = text:sub(i, i)
+        if text:sub(i, i + 1) == "|c" and n >= i + 9 then
+            parts[#parts + 1] = { code = text:sub(i, i + 9) }
+            i = i + 10
+        elseif text:sub(i, i + 1) == "|r" then
+            parts[#parts + 1] = { code = "|r" }
+            i = i + 2
+        else
+            local b = c:byte()
+            local len = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+            parts[#parts + 1] = { ch = text:sub(i, i + len - 1) }
+            i = i + len
+        end
+    end
+    local visible = {}
+    for k = 1, #parts do
+        if parts[k].ch then visible[#visible + 1] = k end
+    end
+    for keep = #visible - 1, 0, -1 do
+        local last = keep > 0 and visible[keep] or 0
+        local out, open = {}, false
+        for k = 1, last do
+            local p = parts[k]
+            if p.code then
+                out[#out + 1] = p.code
+                open = p.code ~= "|r"
+            else
+                out[#out + 1] = p.ch
+            end
+        end
+        local t = table.concat(out):gsub("%s+$", "") .. "..."
+        if open then t = t .. "|r" end
+        fs:SetText(t)
+        local ok2, w2 = pcall(fs.GetStringWidth, fs)
+        if ok2 and type(w2) == "number" and w2 <= maxW then
+            return t
+        end
+    end
+    return fs:GetText()
+end
+
+-- Point the arrow at the target (straight line from the player) and dim it when
+-- the terrain gate flags that line.
+function LS.aimHero(here)
+    local h, e, info = LS.hero, LS.heroEntry, LS.heroInfo
+    if not (h and e and info) then
+        return
+    end
+    -- 0.2.7.31: the hero arrow is never hidden while the panel shows.
+    h.arrow:Show()
+    h.arrow:SetSize(LS.HERO_ARROW, LS.HERO_ARROW)
+    if QM.RoadRoute and QM.RoadRoute.flying and QM.RoadRoute.flying() then
+        -- In flight: point at the flight destination, or the next objective when the
+        -- destination is not known; dimmed only when there is no target at all.
+        local RR = QM.RoadRoute
+        local aim = RR.flightDestPoint and RR.flightDestPoint() or nil
+        aim = aim or e.dest
+        if here and aim then
+            LS.aimTexture(h.arrow, here, aim, playerFacing(), LS.MOCK_PALE)
+            pcall(h.arrow.SetAlpha, h.arrow, 1)
+            h.dimmed = false
+        else
+            pcall(h.arrow.SetVertexColor, h.arrow, LS.MOCK_PALE[1], LS.MOCK_PALE[2], LS.MOCK_PALE[3], 1)
+            pcall(h.arrow.SetAlpha, h.arrow, LS.HERO_NO_TARGET_ALPHA)
+            h.dimmed = true
+        end
+        return
+    end
+    local dim = false
+    if here and e.dest then
+        -- 0.2.7.20: on a road route the arrow points at the next node and stays bright.
+        local aim = e.dest
+        local RR = QM.RoadRoute
+        if RR and RR.advance then
+            RR.advance(e, here)
+            aim = RR.aimPoint(e, here) or e.dest
+        end
+        local L = LS.LANE[e.lane] or LS.LANE.quest
+        LS.aimTexture(h.arrow, here, aim, playerFacing(), LS.MOCK_PALE)
+        if info.mode == "straight" then
+            -- No road route: dim when the straight line is flagged or on another map.
+            dim = QM.Hero.flagged(here, e.dest, e.qid) or (here.map ~= e.dest.map) or false
+        end
+    end
+    -- 0.2.7.19: a turn-in or pick-up whose NPC spot is unknown dims the arrow too.
+    if QM.Hero.whoUnknown and QM.Hero.whoUnknown(info, here) then
+        dim = true
+    end
+    -- 0.2.7.27: a quest step with no known spot dims the arrow too.
+    if not e.dest or (QM.Hero.questUnknown and QM.Hero.questUnknown(info, here)) then
+        dim = true
+    end
+    local alpha = dim and LS.HERO_DIM_ALPHA or 1
+    if not e.dest then
+        -- 0.2.7.31: no target at all: shown, dimmed to 0.4.
+        alpha = LS.HERO_NO_TARGET_ALPHA
+    end
+    pcall(h.arrow.SetAlpha, h.arrow, alpha)
+    h.dimmed = dim
+end
+
+local function textHeight(fs, default)
+    local v = fs.GetStringHeight and fs:GetStringHeight()
+    if type(v) ~= "number" or v <= 0 then
+        return default
+    end
+    return v
+end
+
+function LS.paintHero(e, nextE, here)
+    local h = LS.hero
+    LS.heroCtx = LS.heroContext()
+    local info = QM.Hero.build(e, nextE, here, LS.heroCtx)
+    LS.heroEntry, LS.heroInfo = e, info
+    h.entry = e
+    h.line3:SetText(info.why or "")
+    h.line3:Hide()
+    LS.paintHeroLine2(here)
+    local L = LS.LANE[e.lane] or LS.LANE.quest
+    local rgb = L.rgb -- kept for callers of the lane colour
+    pcall(h.laneRing.SetVertexColor, h.laneRing, 0.60, 0.64, 0.69, 0.9) -- thin steel inner ring, not lane colour
+    h.pillGreen = (info.role == "turn") and true or false
+    -- 0.2.7.30: no lane chip (word or glyph) at the right of line 2; keep both hidden.
+    h.chip:Hide()
+    h.chipGlyph:Hide()
+    -- Title: one line, 13 px, with the orange + (elite) and gold star (top pick) after it.
+    local reserve = 0
+    if e.elite then reserve = reserve + 12 end
+    if e.starred then reserve = reserve + 16 end
+    -- 0.2.7.31: the title is cut by characters with "..." at 6 px from the right edge.
+    if LS.wasFlying and QM.RoadRoute and QM.RoadRoute.flying and QM.RoadRoute.flying() then
+        local view = QM.RoadRoute.flightView and QM.RoadRoute.flightView(e, here, info.next, info.action, info.where)
+        LS.fitHeroTitle(view and view.line1 or h.line1:GetText(), e)
+    else
+        LS.fitHeroTitle(info.action, e)
+    end
+    pcall(h.line1.SetTextColor, h.line1, LS.MOCK_TEXT[1], LS.MOCK_TEXT[2], LS.MOCK_TEXT[3])
+    local tw = (h.line1.GetStringWidth and h.line1:GetStringWidth()) or 0
+    local mx = LS.HERO_TEXT_X + tw + 4
+    h.elite:ClearAllPoints()
+    h.star:ClearAllPoints()
+    if e.elite then
+        h.elite:SetPoint("LEFT", h, "TOPLEFT", mx, -18)
+        h.elite:Show()
+        mx = mx + 10
+    else
+        h.elite:Hide()
+    end
+    if e.starred then
+        h.star:SetPoint("LEFT", h, "TOPLEFT", mx, -18)
+        h.star:Show()
+    else
+        h.star:Hide()
+    end
+    LS.fitHeroLine2()
+    LS.heroH = LS.TOP_H
+    h:SetHeight(LS.heroH)
+    h:Show()
+    LS.aimHero(here)
+    LS.applySelMark(h, true)
+    return info
+end
+
 function LS.ensure()
     if LS.frame then
         if not rowsReady() then
@@ -852,6 +1723,9 @@ function LS.ensure()
                     end
                 end
             end
+        end
+        if not LS.hero then
+            LS.hero = makeHero(LS.frame)
         end
         LS.ensureToggle(LS.frame)
         return LS.frame
@@ -880,6 +1754,7 @@ function LS.ensure()
         LS.rows[i] = r
         r:Hide()
     end
+    LS.hero = makeHero(f)
     f:SetScript("OnShow", function()
         LS.startTicker()
         if NAV.Bar and NAV.Bar.anchor then
@@ -903,7 +1778,10 @@ function LS.ensure()
         if ev == "PLAYER_ENTERING_WORLD" then
             LS.anchor()
         end
-        LS.queueRebuild()
+        if QM.RoadRoute and (ev == "PLAYER_ENTERING_WORLD" or ev == "ZONE_CHANGED_NEW_AREA") then
+            QM.RoadRoute.invalidate()
+        end
+        LS.queueRebuild(ev)
     end)
     LS.ensureToggle(f)
     return f
@@ -917,16 +1795,25 @@ function LS.paint(entries)
     entries = entries or LS.entries or {}
     LS.entries = entries
     local n = #entries
+    local here = NAV.playerPos and NAV.playerPos()
     local h = 0
     if n == 0 then
         h = LS.ROW_H
+        LS.heroEntry, LS.heroInfo, LS.heroH = nil, nil, nil
+        LS.hero:Hide()
+        if LS.thenFs then
+            LS.thenFs:Hide()
+        end
         -- Empty state: one quiet line so the wrap still has a body.
         local r = LS.rows[1]
         r.entry = nil
-        layoutRow(r, false)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+        layoutRow(r, nil)
         r.div:Hide()
         r.glyph:Hide()
         r.ring:Hide()
+        r.disc:Hide()
         r.arrow:Hide()
         r.star:Hide()
         r.chip:Hide()
@@ -946,32 +1833,223 @@ function LS.paint(entries)
             LS.rows[i].entry = nil
         end
     else
-        h = LS.TOP_H + LS.ROW_H * math.max(0, n - 1)
-        local y = 0
+        LS.paintHero(entries[1], entries[2], here)
+        local y = LS.heroH
+        if not LS.thenFs then
+            local t = f:CreateFontString(nil, "OVERLAY")
+            setFont(t, LS.ARIAL, 11)
+            t:SetJustifyH("LEFT")
+            t:SetJustifyV("MIDDLE")
+            pcall(t.SetWordWrap, t, false)
+            pcall(t.SetTextColor, t, LS.HERO_WHY[1], LS.HERO_WHY[2], LS.HERO_WHY[3])
+            shadow(t)
+            LS.thenFs = t
+        end
+        -- 0.2.7.27: faint 1 px divider between the hero and the list.
+        if not LS.heroDiv then
+            local dv = f:CreateTexture(nil, "ARTWORK")
+            dv:SetHeight(1)
+            dv:SetColorTexture(0.529, 0.800, 1.0, 0.16)
+            LS.heroDiv = dv
+        end
+        LS.heroDiv:ClearAllPoints()
+        LS.heroDiv:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -LS.heroH)
+        LS.heroDiv:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -LS.heroH)
+        if n > 1 then LS.heroDiv:Show() else LS.heroDiv:Hide() end
+        -- Light band under the list rows.
+        if not LS.listBand then
+            local bd = f:CreateTexture(nil, "BACKGROUND", nil, 2)
+            bd:SetColorTexture(0.529, 0.800, 1.0, 0.05)
+            LS.listBand = bd
+        end
+        LS.listBand:ClearAllPoints()
+        LS.listBand:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -LS.heroH)
+        LS.listBand:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 3)
+        if n > 1 then LS.listBand:Show() else LS.listBand:Hide() end
+        -- 0.2.7.27: the mockup has no Then line; the list rows are the next steps.
+        if LS.thenFs then
+            LS.thenFs:SetText("")
+            LS.thenFs:Hide()
+        end
+        local first = 2
         for i = 1, 4 do
             local r = LS.rows[i]
-            local e = entries[i]
+            local e = entries[i + first - 1]
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -y)
             if e then
-                r.ring:Show()
-                r.arrow:Show()
-                LS.paintEntry(r, e, i == 1, i > 1)
+                LS.paintEntry(r, e, "list", i > 1, i + first - 1)
                 y = y + r:GetHeight()
             else
                 r.entry = nil
                 r:Hide()
             end
         end
+        h = y
     end
     h = h + (LS.BOTTOM_PAD or 0)
     f:SetHeight(h)
     f:SetWidth(LS.W)
     LS.applyHeaderBand(f)
+    LS.singleRim(f)
     LS.ensureToggle(f)
     LS.syncWrapState()
+    if not LS.hasTarget() then
+        LS.cancelTicker()
+    elseif f:IsShown() then
+        LS.startTicker()
+    end
     LS.aimAll()
     return f
+end
+
+-- 0.2.7.27: the approved mockup frame is one clean rim with an even glow. The shared
+-- rim art also draws a 1 px inner light line, separated from the rim by a dark gap,
+-- which reads as a doubled edge. Trimming the pieces with texture coordinates cut the
+-- rounded corners away and left straight strips, so the Lodestar rim pieces use
+-- media/neon-rim-single.tga instead: the same rim art with only the inner light line
+-- removed, drawn with the shared 9-slice coordinates and anchors. All four edges and
+-- corners then come from the same art and join cleanly. Other frames keep the shared
+-- chrome unchanged.
+LS.RIM_SINGLE = LS.MEDIA .. "neon-rim-single"
+
+function LS.singleRim(f)
+    local neo = QM.NeonInfo and QM.NeonInfo(f)
+    if not neo or type(neo.rim) ~= "table" then
+        return
+    end
+    if not neo._singleRim then
+        neo._singleRim = true
+        -- piece order: TL, T, TR, L, R, BL, B, BR
+        local u = { 0, 32 / 128, 68 / 128, 100 / 128 }
+        local cells = { { 1, 1 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 2, 3 }, { 3, 1 }, { 3, 2 }, { 3, 3 } }
+        local o, l = 5, 16
+        -- same placement as the shared chrome 9-slice: outset 5, 16 px corners
+        local xe = { { "LEFT", -o }, { "LEFT", l - o }, { "RIGHT", o - l }, { "RIGHT", o } }
+        local ye = { { "TOP", o }, { "TOP", o - l }, { "BOTTOM", l - o }, { "BOTTOM", -o } }
+        for n, rc in ipairs(cells) do
+            local row, col = rc[1], rc[2]
+            local tx = neo.rim[n]
+            if tx then
+                pcall(tx.SetTexture, tx, LS.RIM_SINGLE)
+                pcall(tx.SetTexCoord, tx, u[col], u[col + 1], u[row], u[row + 1])
+                tx:ClearAllPoints()
+                local x0, x1, y0, y1 = xe[col], xe[col + 1], ye[row], ye[row + 1]
+                tx:SetPoint("TOPLEFT", f, y0[1] .. x0[1], x0[2], y0[2])
+                tx:SetPoint("BOTTOMRIGHT", f, y1[1] .. x1[1], x1[2], y1[2])
+            end
+        end
+    end
+    LS.softGlow(f)
+    LS.mockFill(f)
+end
+
+-- 0.2.7.27: mockup fill, dark navy #141C26 at about 94 percent, on the Lodestar only.
+LS.FILL_NAVY = LS.MEDIA .. "fill-navy"
+LS.FILL_RGB = { 20 / 255, 28 / 255, 38 / 255 }
+LS.FILL_A = 0.94
+LS.HEADER_A = 0.92
+
+-- 9-slice navy fill, corners LS.FILL_CORNER px, art corners 10 px of 64.
+LS.FILL_CORNER = 10
+
+function LS.navyFill(f, neo)
+    if not neo.fillParts then
+        local parts = {}
+        for i = 1, 9 do
+            local tx = f:CreateTexture(nil, "BACKGROUND", nil, 0)
+            tx:SetTexture(LS.FILL_NAVY)
+            parts[i] = tx
+        end
+        neo.fillParts = parts
+    end
+    local c = LS.FILL_CORNER
+    local u = { 0, 10 / 64, 54 / 64, 1 }
+    local n = 0
+    for row = 1, 3 do
+        for col = 1, 3 do
+            n = n + 1
+            local tx = neo.fillParts[n]
+            pcall(tx.SetTexCoord, tx, u[col], u[col + 1], u[row], u[row + 1])
+            tx:ClearAllPoints()
+            local xs, ys
+            if col == 1 then xs = { "TOPLEFT", 0, "TOPLEFT", c }
+            elseif col == 2 then xs = { "TOPLEFT", c, "TOPRIGHT", -c }
+            else xs = { "TOPRIGHT", -c, "TOPRIGHT", 0 } end
+            if row == 1 then ys = { 0, -c }
+            elseif row == 2 then ys = { -c, c }
+            else ys = { c, 0 } end
+            local topAnchor = (row == 3) and "BOTTOM" or "TOP"
+            local botAnchor = (row == 1) and "TOP" or "BOTTOM"
+            local function side(pt)
+                return pt:gsub("TOP", ""):gsub("BOTTOM", "")
+            end
+            tx:SetPoint("TOPLEFT", f, topAnchor .. side(xs[1]), xs[2], ys[1])
+            tx:SetPoint("BOTTOMRIGHT", f, botAnchor .. side(xs[3]), xs[4], ys[2])
+            pcall(tx.SetVertexColor, tx, 1, 1, 1, LS.FILL_A)
+            tx:Show()
+        end
+    end
+end
+
+function LS.mockFill(f)
+    local neo = QM.NeonInfo and QM.NeonInfo(f)
+    if not neo then
+        return
+    end
+    local r, g, b = LS.FILL_RGB[1], LS.FILL_RGB[2], LS.FILL_RGB[3]
+    -- Body fill: the shared fill texture stretched over the panel turns its rounded
+    -- corners into large arcs and leaves the corners clear, so the Lodestar draws its
+    -- own 9-slice fill from media/fill-navy.tga (64x64, 10 px rounded corners) with
+    -- fixed-size corners. The shared body fill and header band are hidden.
+    if neo.fill then
+        pcall(neo.fill.SetVertexColor, neo.fill, 1, 1, 1, 0)
+    end
+    for _, key in ipairs({ "headerFill", "headerFade", "headerFadeA", "headerFadeB" }) do
+        if neo[key] then
+            pcall(neo[key].Hide, neo[key])
+        end
+    end
+    LS.navyFill(f, neo)
+    neo.lodestarFillAlpha = LS.FILL_A
+end
+
+function LS.softGlow(f)
+    local neo = QM.NeonInfo and QM.NeonInfo(f)
+    if neo and type(neo.glow) == "table" then
+        for _, tx in ipairs(neo.glow) do
+            pcall(tx.SetVertexColor, tx, 0.53, 0.80, 1.00, LS.GLOW_A)
+        end
+        LS.placeGlow(neo, f)
+    end
+    -- 0.2.7.27: mockup rim core is pale cyan-white; the art core (215,243,255) tinted
+    -- with #E8F6FF lands near #C4EAFF. The glow stays #87CCFF.
+    if neo and type(neo.rim) == "table" then
+        for _, tx in ipairs(neo.rim) do
+            pcall(tx.SetVertexColor, tx, LS.RIM_PALE[1], LS.RIM_PALE[2], LS.RIM_PALE[3], 1)
+        end
+    end
+end
+
+LS.GLOW_A = 0.55
+LS.GLOW_OUT = 18      -- mockup glow is soft and a little wider than 12; shared chrome uses 24
+LS.RIM_PALE = { 232 / 255, 246 / 255, 255 / 255 }
+
+-- Same 9-slice placement as the shared chrome, with the Lodestar glow outset.
+function LS.placeGlow(neo, f)
+    local o = LS.GLOW_OUT
+    local xe = { { "LEFT", -o }, { "LEFT", 32 - o }, { "RIGHT", o - 32 }, { "RIGHT", o } }
+    local ye = { { "TOP", o }, { "TOP", o - 32 }, { "BOTTOM", 32 - o }, { "BOTTOM", -o } }
+    local cells = { { 1, 1 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 2, 3 }, { 3, 1 }, { 3, 2 }, { 3, 3 } }
+    for n, rc in ipairs(cells) do
+        local tx = neo.glow[n]
+        if tx then
+            local x0, x1, y0, y1 = xe[rc[2]], xe[rc[2] + 1], ye[rc[1]], ye[rc[1] + 1]
+            tx:ClearAllPoints()
+            tx:SetPoint("TOPLEFT", f, y0[1] .. x0[1], x0[2], y0[2])
+            tx:SetPoint("BOTTOMRIGHT", f, y1[1] .. x1[1], x1[2], y1[2])
+        end
+    end
 end
 
 function LS.rebuild(keepList)
@@ -997,25 +2075,77 @@ function LS.rebuild(keepList)
     LS.anchor(f)
     f:Show()
     LS.startTicker()
+    LS.lastRebuild = GetTime and GetTime() or LS.lastRebuild
 end
 
-function LS.queueRebuild()
-    if LS._pending or not (C_Timer and C_Timer.After) then
-        if not (C_Timer and C_Timer.After) then
-            LS.rebuild()
+-- 0.2.7.15: quests that left the log (turned in, abandoned) are dropped from
+-- a kept list, so a failed rebuild can never leave a stale row on screen.
+function LS.dropGone(entries)
+    local live = {}
+    if QM.readLiveQuestLog then
+        local ok, rows = pcall(QM.readLiveQuestLog)
+        if ok and type(rows) == "table" then
+            for _, row in ipairs(rows) do
+                local q = asNumber(row.questID)
+                if q then live[q] = true end
+            end
+        else
+            return entries
         end
+    end
+    local out = {}
+    for _, e in ipairs(entries or {}) do
+        if e.lane == "pick" or live[e.qid] then out[#out + 1] = e end
+    end
+    return out
+end
+
+-- Rebuild under pcall. The first failure of the session is printed once to
+-- chat; later ones are only counted.
+function LS.safeRebuild(keepList)
+    local ok, err = pcall(LS.rebuild, keepList)
+    if ok then return true end
+    LS.rebuildFailures = (LS.rebuildFailures or 0) + 1
+    LS.lastRebuildError = tostring(err)
+    if not LS.rebuildErrorShown then
+        LS.rebuildErrorShown = true
+        print("|cff88ccffQuestmeister|r Lodestar could not refresh: " .. tostring(err))
+    end
+    if LS.frame and LS.entries and LS.paint then
+        pcall(LS.paint, LS.dropGone(LS.entries))
+    end
+    return false
+end
+
+-- Quest events: the log can lag the event, so a second rebuild follows.
+LS.QUEST_EVENTS = { QUEST_ACCEPTED = true, QUEST_TURNED_IN = true, QUEST_REMOVED = true }
+LS.LATE_REBUILD = 0.6
+
+function LS.queueRebuild(ev)
+    if not (C_Timer and C_Timer.After) then
+        LS.safeRebuild()
+        return
+    end
+    if ev and LS.QUEST_EVENTS[ev] and not LS._latePending then
+        LS._latePending = true
+        C_Timer.After(LS.LATE_REBUILD, function()
+            LS._latePending = false
+            LS.safeRebuild()
+        end)
+    end
+    if LS._pending then
         return
     end
     LS._pending = true
     C_Timer.After(0.05, function()
         LS._pending = false
-        LS.rebuild()
+        LS.safeRebuild()
     end)
 end
 
 function LS.sync()
     if settingOn("lodestar") then
-        LS.rebuild()
+        LS.safeRebuild()
     else
         if LS.frame then
             LS.frame:Hide()
@@ -1035,7 +2165,7 @@ end
 function LS.applyHeaderBand(f)
     f = f or LS.frame
     if f and QM.ApplyNeonHeaderBand then
-        QM.ApplyNeonHeaderBand(f, LS.TOP_H)
+        QM.ApplyNeonHeaderBand(f, LS.heroH or LS.TOP_H)
     end
 end
 

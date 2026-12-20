@@ -1,0 +1,197 @@
+-- Data/Rates.lua: execution-speed cells and estimates for the optimizer. Pure Lua 5.1, no game calls.
+-- A RateCell keeps running sums for one key (Welford mean and spread, or a count over hours).
+-- An estimate scales the model's number by a factor held to 0.7-1.5:
+--   factor = (n * measured / model + K) / (n + K), so a few samples barely move it.
+-- Keys: kill time by mob level gap and elite rank, travel factor, deaths per hour by map and
+-- level band, and seconds per objective action by character, map, level band, talents and
+-- objective type, with coarser fallback cells (OPTIMIZER.md 3.2). Weights here are starting
+-- values.
+local _, QM = ...
+QM.Data = QM.Data or {}
+
+local R = {
+    MIN = 0.7, MAX = 1.5,  -- the clamp on every factor
+    K = 3,                 -- pseudo-samples that hold the factor near 1 (starting value)
+    KILL_GAP = 120,        -- seconds; a longer gap between kills is not combat time
+    KILL_MAX = 120,        -- seconds; a longer measured kill is left out (the active-gap rule, 8.2)
+    ACTION_MAX = 120,      -- seconds; a longer wait for one objective action is left out (8.2)
+    ACTIVE_GAP = 120,      -- seconds; a longer gap between log events is not play time
+}
+QM.Data.Rates = R
+
+function R.Clamp(f)
+    if type(f) ~= "number" or f ~= f then return 1 end
+    if f < R.MIN then return R.MIN end
+    if f > R.MAX then return R.MAX end
+    return f
+end
+
+-- "21-25" style five-level band for a level.
+function R.Band(level)
+    level = tonumber(level) or 1
+    local lo = math.floor((level - 1) / 5) * 5 + 1
+    if lo < 1 then lo = 1 end
+    return lo .. "-" .. (lo + 4)
+end
+
+function R.RankOf(rank)
+    if rank == "elite" or rank == "rareelite" or rank == "worldboss" then return "elite" end
+    return "normal"
+end
+
+function R.KillKey(mobLevel, playerLevel, rank)
+    local gap = 0
+    if type(mobLevel) == "number" and type(playerLevel) == "number" and mobLevel > 0 then
+        gap = mobLevel - playerLevel
+    end
+    if gap < -5 then gap = -5 elseif gap > 5 then gap = 5 end
+    return string.format("kill:%+d:%s", gap, R.RankOf(rank))
+end
+function R.TravelKey(uiMapId) return "travel:" .. tostring(uiMapId or 0) end
+function R.DeathKey(uiMapId, level) return "deaths:" .. tostring(uiMapId or 0) .. ":" .. R.Band(level) end
+-- Seconds per objective action, most specific first (OPTIMIZER.md 3.2):
+--   T1 "objective:<char>:<map>:<band>:<talents>:<type>"
+--   T2 "objective2:<char>:<map>:<band>"
+--   T3 "objective3:<char>:<band>"
+--   T4 "objective4:<class>:<band>"
+-- The talent build stays in T1 so a respec starts its own cell.
+function R.ObjectiveKey(char, uiMapId, level, talents, objType)
+    return table.concat({ "objective", tostring(char or "?"), tostring(uiMapId or 0), R.Band(level),
+                          tostring(talents or "?"), tostring(objType or "none") }, ":")
+end
+function R.ObjectiveKeys(char, uiMapId, level, talents, objType, class)
+    return {
+        R.ObjectiveKey(char, uiMapId, level, talents, objType),
+        table.concat({ "objective2", tostring(char or "?"), tostring(uiMapId or 0), R.Band(level) }, ":"),
+        table.concat({ "objective3", tostring(char or "?"), R.Band(level) }, ":"),
+        table.concat({ "objective4", tostring(class or "?"), R.Band(level) }, ":"),
+    }
+end
+
+function R.Cell(cells, key)
+    local c = cells[key]
+    if not c then
+        c = { key = key, n = 0, mean = 0, m2 = 0 }
+        cells[key] = c
+    end
+    return c
+end
+
+-- One measured value (Welford update).
+function R.Add(cells, key, value)
+    if type(value) ~= "number" or value ~= value then return nil end
+    local c = R.Cell(cells, key)
+    c.n = c.n + 1
+    local d = value - c.mean
+    c.mean = c.mean + d / c.n
+    c.m2 = c.m2 + d * (value - c.mean)
+    return c
+end
+
+-- A count over time (deaths per hour): add events, or add hours of exposure.
+function R.AddCount(cells, key, count, hours)
+    local c = R.Cell(cells, key)
+    c.count = (c.count or 0) + (count or 0)
+    c.hours = (c.hours or 0) + (hours or 0)
+    return c
+end
+
+function R.Spread(c)
+    if not c or c.n < 2 then return nil end
+    return math.sqrt(c.m2 / (c.n - 1))
+end
+
+-- The measured value of a cell and its sample weight.
+function R.Measured(c)
+    if not c then return nil, 0 end
+    if c.hours ~= nil then
+        if c.hours <= 0 then return nil, 0 end
+        return c.count / c.hours, math.floor(c.hours)
+    end
+    if c.n <= 0 then return nil, 0 end
+    return c.mean, c.n
+end
+
+-- A RateEstimate for key against the model's number.
+function R.Estimate(cells, key, model, k)
+    k = k or R.K
+    local measured, n = R.Measured(cells and cells[key])
+    local factor = 1
+    if measured and type(model) == "number" and model > 0 and n > 0 then
+        factor = R.Clamp((n * (measured / model) + k) / (n + k))
+    end
+    model = type(model) == "number" and model or 0
+    return { key = key, model = model, measured = measured, n = n, factor = factor, value = model * factor }
+end
+
+-- Travel: actual over modelled minutes for one leg, kept as a ratio (model is then 1).
+function R.AddTravel(cells, uiMapId, actualMinutes, modelMinutes)
+    if type(actualMinutes) ~= "number" or type(modelMinutes) ~= "number" or modelMinutes <= 0 then return nil end
+    return R.Add(cells, R.TravelKey(uiMapId), actualMinutes / modelMinutes)
+end
+
+-- Folding the play log into cells. state = R.NewState(); R.Feed(state, ev) per SessionEvent.
+function R.NewState()
+    return { cells = {}, lastT = {}, lastKill = {}, where = {} }
+end
+
+function R.Feed(state, ev)
+    if type(ev) ~= "table" or type(ev.t) ~= "number" then return end
+    local cells, who = state.cells, ev.char or "?"
+    local last = state.lastT[who]
+    local here = state.where[who]
+    if last and here then
+        local gap = ev.t - last
+        if gap > 0 and gap <= R.ACTIVE_GAP then
+            R.AddCount(cells, R.DeathKey(here.uiMapId, here.level), 0, gap / 3600)
+        end
+    end
+    state.lastT[who] = ev.t
+    if ev.uiMapId or ev.level then
+        here = here or {}
+        here.uiMapId = ev.uiMapId or here.uiMapId
+        here.level = ev.level or here.level
+        state.where[who] = here
+    end
+    local typ = ev.type
+    if typ == "kill" then
+        -- Measured by the game edge from combat start or the previous kill (killSeconds). An entry
+        -- without it has no combat time of its own, and the gap from the previous kill would
+        -- include travel, so it is left out.
+        local secs = ev.killSeconds
+        if secs and secs > 0 and secs <= R.KILL_MAX then
+            R.Add(cells, R.KillKey(ev.mobLevel, ev.level, ev.rank), secs)
+        end
+        state.lastKill[who] = ev.t
+    elseif typ == "death" then
+        R.AddCount(cells, R.DeathKey(ev.uiMapId or (here and here.uiMapId), ev.level or (here and here.level)), 1, 0)
+        state.lastKill[who] = nil
+    elseif typ == "login" or typ == "logout" then
+        state.lastKill[who] = nil
+        state.lastT[who] = nil
+    elseif typ == "progress" and type(ev.seconds) == "number" and (ev.count or 0) > 0 then
+        local per = ev.seconds / ev.count
+        if per > 0 and ev.seconds <= R.ACTION_MAX then
+            for _, key in ipairs(R.ObjectiveKeys(who, ev.uiMapId or (here and here.uiMapId),
+                                                 ev.level or (here and here.level), ev.talents, ev.objType, ev.class)) do
+                R.Add(cells, key, per)
+            end
+        end
+    elseif typ == "leg" then
+        R.AddTravel(cells, ev.uiMapId, ev.legActual, ev.legMin)
+    end
+end
+
+function R.FromEvents(events)
+    local state = R.NewState()
+    for _, ev in ipairs(events or {}) do R.Feed(state, ev) end
+    return state
+end
+
+-- The cells as a sorted list (RateTable.cells).
+function R.List(cells)
+    local list = {}
+    for _, c in pairs(cells or {}) do list[#list + 1] = c end
+    table.sort(list, function(a, b) return a.key < b.key end)
+    return list
+end

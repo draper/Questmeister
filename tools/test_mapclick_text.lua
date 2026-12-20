@@ -1,5 +1,5 @@
 -- Stubbed Lua 5.1 test for 0.2.7.4: FR-1 (shift + left click on the open world map routes to that spot)
--- and FR-2 (shift + left click on a quest row shows its full text, lookup order log, Questie, ForeverDB).
+-- and FR-2 (shift + left click on a quest row shows its full text, lookup order log, Outside, ForeverDB).
 -- Same stubs and real map regions as the other stubbed tests.
 -- Usage: lua5.1 tools/test_mapclick_text.lua <repo>   (repo holds Questmeister/)
 
@@ -644,113 +644,15 @@ pos.mx, pos.my = 0.43, 0.66
 G2.Check("test")
 ok(G2.st == nil and PK.chosen == nil and chatHas("arrived at Map spot 43.0, 66.0"), "arriving at the spot ends the route and clears it")
 
--- ---------------------------------------------------------------- FR-2: quest text lookup order
-local A = qm.QuestieFeedAdapter
-local questie = {
-    [33] = { objectivesText = { "Questie text for 33." } },
-    [999] = { name = "Questie Only Quest", objectivesText = { "Bring 6 Gooey Spider Legs." } },
-}
-A.Field = function(qid, key)
-    local q = questie[qid]
-    return q and q[key] or nil
-end
-ForeverDB = { quests = { [998] = { description = "ForeverDB story for 998.", objectivesText = "Open the box." } } }
-
+-- ---------------------------------------------------------------- quest text lookup order
+-- Shift + left click on a row opens the Suppress menu now and right click opens the details card, so
+-- only the text lookup order is checked here: the live log first, then our own tables, then a plain note.
 local body, src = T.questTextBody({ questID = 33, title = "Wolves Across the Border" })
 ok(src == "log" and has(body, "Kill the wolves that cross") and has(body, "Diseased Timber Wolf slain"),
-    "1. quest in the live log: text and objectives from the log (" .. tostring(src) .. ")")
-ok(not has(body, "Questie text"), "the log wins over Questie for a quest in the log")
-logText[2] = nil
-local baseObjs = C_QuestLog.GetQuestObjectives
-C_QuestLog.GetQuestObjectives = function() return {} end
-body, src = T.questTextBody({ questID = 33, title = "Wolves Across the Border" })
-ok(src == "Questie" and has(body, "Questie text for 33"), "in the log but the log has no text: Questie next (" .. tostring(src) .. ")")
-C_QuestLog.GetQuestObjectives = baseObjs
-logText[2] = { "Kill the wolves that cross into Elwynn.", "Kill 8 Diseased Timber Wolves." }
-body, src = T.questTextBody({ questID = 999 })
-ok(src == "Questie" and has(body, "Gooey Spider Legs") and has(body, "Questie Only Quest"), "2. not in the log: Questie text, title from Questie (" .. tostring(src) .. ")")
-body, src = T.questTextBody({ questID = 998, title = "Box Quest" })
-ok(src == "ForeverDB" and has(body, "ForeverDB story for 998"), "3. not in the log or Questie: ForeverDB (" .. tostring(src) .. ")")
-body, src = T.questTextBody({ questID = 997, title = "Nowhere Quest" })
-ok(src == "none" and has(body, "No quest text is available"), "4. no text anywhere: says so (" .. tostring(src) .. ")")
+    "quest in the live log: text and objectives from the log (" .. tostring(src) .. ")")
+body, src = T.questTextBody({ questID = 9999999, title = "Nowhere Quest" })
+ok(src == "none" and has(body, "No quest text is available"), "no text anywhere: says so (" .. tostring(src) .. ")")
 ok(selected == 0, "the quest log selection is put back after reading")
-
--- ---------------------------------------------------------------- FR-2: shift-click on quest rows
-local reader
-local function readerShown()
-    reader = rawget(_G, "QuestmeisterQuestTextFrame")
-    return reader and reader:IsShown()
-end
-keys.shift = false
-ok(T.shiftText("LeftButton", { questID = 33 }) == false, "plain click: no quest text")
-keys.shift = true
-ok(T.shiftText("RightButton", { questID = 33 }) == false, "shift + right click: no quest text")
-keys.ctrl = true
-ok(T.shiftText("LeftButton", { questID = 33 }) == false, "shift + ctrl: no quest text")
-keys.ctrl = false
-ok(T.shiftText("LeftButton", { questID = 999, title = "Questie Only Quest" }) == true and readerShown() and T.lastText.qid == 999,
-    "Three Lanes row (any lane): shift + left click shows the text panel")
-reader:Hide()
--- A ready turn-in row reads its quest log row.
-T.shiftText("LeftButton", { turnin = true, questID = 33, row = { questID = 33, title = "Wolves Across the Border" } })
-ok(T.lastText.qid == 33 and T.lastText.src == "log", "a ready turn-in row reads its quest log row")
-
--- Panel.lua quest log rows.
-local rowClicks = 0
-local baseRowClick = NAV.OnRowClick
-NAV.OnRowClick = function() rowClicks = rowClicks + 1; return true end
-reader:Hide()
-keys.shift = true
-qm.panelRowClick({ questRow = { questID = 998, title = "Box Quest" } }, "LeftButton")
-ok(readerShown() and T.lastText.qid == 998 and rowClicks == 0, "quest log row: shift + left click shows the text, no route click")
-keys.shift = false
-qm.panelRowClick({ questRow = { questID = 998, title = "Box Quest" } }, "LeftButton")
-ok(rowClicks == 1, "quest log row: a plain click is the old row click")
-NAV.OnRowClick = baseRowClick
-
--- Lodestar rows.
-local LS = NAV.LS
-local lsClicks = 0
-local baseLsClick = LS.click
-LS.click = function() lsClicks = lsClicks + 1 end
-local lsRow = rawget(_G, "QuestmeisterLodestarRow1")
-if not lsRow and LS.rebuild then
-    pcall(LS.rebuild, true)
-    lsRow = rawget(_G, "QuestmeisterLodestarRow1")
-end
-ok(lsRow ~= nil and type(lsRow._scripts.OnClick) == "function", "Lodestar row button exists")
-lsRow.entry = { qid = 999, lane = "pick", row = { questID = 999, title = "Questie Only Quest" } }
-keys.shift = true
-lsRow._scripts.OnClick(lsRow, "LeftButton")
-ok(readerShown() and T.lastText and T.lastText.qid == 999 and lsClicks == 0, "Lodestar row: shift + left click shows the text, Three Lanes and the route are not touched")
-keys.shift = false
-lsRow._scripts.OnClick(lsRow, "LeftButton")
-ok(lsClicks == 1, "Lodestar row: a plain click is the old click")
-LS.click = baseLsClick
-lsRow.entry = nil
-
--- PickList.lua rows (wrapped from Lanes.lua, PickList.lua itself unchanged).
--- PickList.lua's sort calls its dungeon tag helper before that local is defined (so it looks up a
--- global, older than 0.2.7.4); the stub gives that global so the list can be built here.
-local dungeonTag = "questPickDungeonKi" .. "nd"
-_G[dungeonTag] = _G[dungeonTag] or function() return nil end
-Questmeister.ShowQuestPickList(true)
-T.wrapPickButtons()
-local pb = rawget(_G, "QuestmeisterQuestPick1")
-ok(pb ~= nil and pb.qmTextWrapped and pb.pickRec ~= nil, "pick list row 1 is wrapped")
-if pb and pb.pickRec then
-    reader:Hide()
-    T.lastText = nil
-    keys.shift = true
-    pb._scripts.OnClick(pb, "LeftButton")
-    ok(readerShown() and T.lastText and T.lastText.qid == pb.pickRec.questID, "pick list row: shift + left click shows quest " .. tostring(pb.pickRec.questID))
-    keys.shift = false
-    T.lastText = nil
-    local okC, errC = pcall(pb._scripts.OnClick, pb, "LeftButton")
-    ok(okC and T.lastText == nil, "pick list row: a plain click runs its own click, no text (" .. tostring(errC) .. ")")
-end
-T.wrapPickButtons()
-ok(pb and pb.qmTextWrapped == true, "wrapping twice does not wrap twice")
 
 -- ---------------------------------------------------------------- the container shows up late
 local keepHost = WorldMapFrame.ScrollContainer
@@ -775,7 +677,7 @@ do
     local keep = { Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain }
     Gx.Command = function(a) seen.nav = a end
     Gx.NpcCommand = function(a) seen.npcs = a end
-    Gx.RecordCommand = function(a) seen.roadrec = a end
+    Gx.RecordCommand = function(a) seen.navrec = a end
     qm.ZF.zoneFeedExplain = function(q) seen.why = q end
     SlashCmdList.QUESTMEISTER("nav mapclick test")
     ok(seen.nav == "mapclick test", "slash: 'nav mapclick test' reaches G.Command as 'mapclick test' (got " .. tostring(seen.nav) .. ")")
@@ -785,8 +687,8 @@ do
     ok(seen.why == 12, "slash: 'feed why 12' reaches zoneFeedExplain as 12 (got " .. tostring(seen.why) .. ")")
     SlashCmdList.QUESTMEISTER("npcs clear")
     ok(seen.npcs == "clear", "slash: 'npcs clear' reaches G.NpcCommand as 'clear' (got " .. tostring(seen.npcs) .. ")")
-    SlashCmdList.QUESTMEISTER("roadrec on")
-    ok(seen.roadrec == "on", "slash: 'roadrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.roadrec) .. ")")
+    SlashCmdList.QUESTMEISTER("navrec on")
+    ok(seen.navrec == "on", "slash: 'navrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.navrec) .. ")")
     Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain = keep[1], keep[2], keep[3], keep[4]
 end
 

@@ -1,24 +1,7 @@
--- Questmeister TurnIns.lua
+-- Questmeister TurnIns.lua.
 local _, QM = ...
-local QF_SEEN, asNumber, captureQuestLog, firstId, log, normalizePoint = QM.QF_SEEN, QM.asNumber, QM.captureQuestLog, QM.firstId, QM.log, QM.normalizePoint
-local pcallVal, public, questGiverStop, settingOn, spawnStop, spfApi = QM.pcallVal, QM.public, QM.questGiverStop, QM.settingOn, QM.spawnStop, QM.spfApi
-
-local function qfUnpoint(tok)
-    if type(tok) ~= "string" or tok == "" then
-        return nil
-    end
-    tok = tok:match("%S+")
-    if not tok then
-        return nil
-    end
-    local v = tonumber(tok, 36)
-    if not v then
-        return nil
-    end
-    local m = math.floor(v / 1000000)
-    local r = v - m * 1000000
-    return normalizePoint(m, math.floor(r / 1000) / 10, (r % 1000) / 10)
-end
+local asNumber, captureQuestLog, firstId, log, normalizePoint = QM.asNumber, QM.captureQuestLog, QM.firstId, QM.log, QM.normalizePoint
+local pcallVal, public, settingOn = QM.pcallVal, QM.public, QM.settingOn
 
 local function stopFromPoint(map, x, y, title)
     map, x, y = normalizePoint(map, x, y)
@@ -43,33 +26,6 @@ local function firstIncompleteObjectiveIndex(row)
     return 1
 end
 
-local function qfSeenGiverStop(questID, title)
-    local rec = QF_SEEN[questID]
-    if type(rec) ~= "table" or type(rec.s) ~= "string" then
-        return nil
-    end
-    local map, x, y = qfUnpoint(rec.s)
-    return stopFromPoint(map, x, y, title)
-end
-
-local function qfSeenStop(questID, complete, objIndex, title)
-    local rec = QF_SEEN[questID]
-    if type(rec) ~= "table" then
-        return nil
-    end
-    local tok
-    if complete then
-        tok = rec.e
-    elseif type(rec.o) == "table" then
-        tok = rec.o[objIndex or 1] or rec.o[1]
-    end
-    if type(tok) ~= "string" then
-        return nil
-    end
-    local map, x, y = qfUnpoint(tok)
-    return stopFromPoint(map, x, y, title)
-end
-
 local function questMapPoiStop(questID, title)
     if not (C_QuestLog and C_QuestLog.GetQuestsOnMap) then
         return nil
@@ -90,56 +46,31 @@ local function questMapPoiStop(questID, title)
     return nil
 end
 
-local function companionTurnInStop(questID, title)
-    local comp = rawget(_G, "ForeverDB_Companion")
-    if type(comp) ~= "table" or type(comp.questTurnIn) ~= "function" then
-        return nil
-    end
-    local info = pcallVal(comp.questTurnIn, questID)
-    if type(info) ~= "table" then
-        return nil
-    end
-    return stopFromPoint(info.m or info.map or info.uiMapID, info.x, info.y, title)
+local function ownTurnInStop(questID, title)
+    local Own = QM.Data and QM.Data.Own
+    local stop = Own and Own.TurnInStop and Own.TurnInStop(questID, title) or nil
+    if stop then return stopFromPoint(stop.map, stop.x, stop.y, stop.title) end
+    return nil
 end
 
-local function questFinishStop(questID, title)
-    questID = asNumber(questID)
-    if not questID then
-        return nil
-    end
-    local loader = rawget(_G, "QuestieLoader")
-    if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then
-        return nil
-    end
-    local okDB, QuestieDB = pcall(loader.ImportModule, loader, "QuestieDB")
-    if not okDB or type(QuestieDB) ~= "table" then
-        return nil
-    end
-    local finishedBy = pcallVal(QuestieDB.QueryQuestSingle, questID, "finishedBy")
-    if type(finishedBy) ~= "table" then
-        return nil
-    end
-    local npcId = firstId(finishedBy[1])
-    if npcId and type(QuestieDB.QueryNPCSingle) == "function" then
-        local stop = spawnStop(pcallVal(QuestieDB.QueryNPCSingle, npcId, "spawns"), title)
-        if stop then
-            return stop
-        end
-    end
-    local objId = firstId(finishedBy[2])
-    if objId and type(QuestieDB.QueryObjectSingle) == "function" then
-        local stop = spawnStop(pcallVal(QuestieDB.QueryObjectSingle, objId, "spawns"), title)
-        if stop then
-            return stop
-        end
-    end
+local function ownGiverStop(questID, title)
+    local Own = QM.Data and QM.Data.Own
+    local stop = Own and Own.GiverStop and Own.GiverStop(questID, title) or nil
+    if stop then return stopFromPoint(stop.map, stop.x, stop.y, stop.title) end
+    return nil
+end
+
+local function ownObjectiveStop(questID, objNum, title)
+    local Own = QM.Data and QM.Data.Own
+    local pts = Own and Own.ObjectivePoints and Own.ObjectivePoints(questID, objNum) or nil
+    local pt = type(pts) == "table" and pts[1] or nil
+    if pt then return stopFromPoint(pt.map, pt.x, pt.y, title) end
     return nil
 end
 
 -- Turn-in routing (0.3.4). A quest that is in the log and is complete, or has no
 -- objectives (a talk-to or delivery quest whose only step is reaching the ender),
--- routes to its finisher instead of its giver. Questie finishedBy is tried first,
--- then ForeverDB Companion and qfSeen. Every lookup is wrapped in pcall.
+-- routes to its finisher instead of its giver. Our compiled tables are tried first. Every lookup is wrapped in pcall.
 local function questReadyForTurnIn(row)
     if type(row) ~= "table" then
         return false
@@ -159,19 +90,9 @@ local function turnInStopFor(qid, title)
         return nil
     end
     local turnTitle = tostring(title or ("Quest " .. tostring(qid))) .. " (turn-in)"
-    local ok, stop = pcall(questFinishStop, qid, turnTitle)
+    local ok, stop = pcall(ownTurnInStop, qid, turnTitle)
     if ok and stop then
-        stop.source = "QuestieDB turn-in"
-        return stop
-    end
-    ok, stop = pcall(companionTurnInStop, qid, turnTitle)
-    if ok and stop then
-        stop.source = "ForeverDB Companion turn-in"
-        return stop
-    end
-    ok, stop = pcall(qfSeenStop, qid, true, nil, turnTitle)
-    if ok and stop then
-        stop.source = "ForeverDB qfSeen turn-in"
+        stop.source = "Questmeister data"
         return stop
     end
     return nil
@@ -195,9 +116,8 @@ local function liveQuestRow(qid)
     return nil
 end
 
--- Quest giver first (Questie startedBy, then ForeverDB qfSeen s=), except a quest that
--- is ready to turn in (see questReadyForTurnIn), which goes to the turn-in first.
--- Objective or turn-in only if no verified giver. Never invents a coordinate.
+-- Resolves a quest log row to a verified spot from our own tables or the live quest map.
+-- Never invents a coordinate.
 local function resolveQuestLogStop(row)
     if type(row) ~= "table" then
         return nil, "no quest"
@@ -215,48 +135,32 @@ local function resolveQuestLogStop(row)
         end
         log("no turn-in location for quest " .. tostring(qid) .. ", falling back to the quest giver")
     end
-    local stop = questGiverStop(qid)
+    local stop = ownGiverStop(qid, giverTitle)
     if stop then
-        stop.title = giverTitle
-        stop.source = "QuestieDB quest giver"
-        return stop
-    end
-    stop = qfSeenGiverStop(qid, giverTitle)
-    if stop then
-        stop.source = "ForeverDB qfSeen quest giver"
+        stop.source = "Questmeister data"
         return stop
     end
     if row.isComplete then
         local turnTitle = title .. " (turn-in)"
-        local stop = companionTurnInStop(qid, turnTitle)
-        if stop then
-            stop.source = "ForeverDB Companion turn-in"
-            return stop
+        local endStop = ownTurnInStop(qid, turnTitle)
+        if endStop then
+            endStop.source = "Questmeister data"
+            return endStop
         end
-        stop = questFinishStop(qid, turnTitle)
-        if stop then
-            stop.source = "QuestieDB turn-in"
-            return stop
-        end
-        stop = qfSeenStop(qid, true, nil, turnTitle)
-        if stop then
-            stop.source = "ForeverDB qfSeen turn-in"
-            return stop
-        end
-        return nil, "no turn-in location in ForeverDB"
+        return nil, "no turn-in location in Questmeister data"
     end
-    local objIndex = firstIncompleteObjectiveIndex(row)
-    local stop = questMapPoiStop(qid, title)
-    if stop then
-        stop.source = "game quest map"
-        return stop
+    local objNum = firstIncompleteObjectiveIndex(row)
+    local poi = questMapPoiStop(qid, title)
+    if poi then
+        poi.source = "game quest map"
+        return poi
     end
-    stop = qfSeenStop(qid, false, objIndex, title)
-    if stop then
-        stop.source = "ForeverDB qfSeen objective"
-        return stop
+    local objStop = ownObjectiveStop(qid, objNum, title)
+    if objStop then
+        objStop.source = "Questmeister data"
+        return objStop
     end
-    return nil, "no objective location in ForeverDB"
+    return nil, "no objective location in Questmeister data"
 end
 
 local function routeQuestLogRow(row)
@@ -264,14 +168,7 @@ local function routeQuestLogRow(row)
         return nil
     end
     local title = row.title or ("Quest " .. tostring(row.questID or "?"))
-    if not settingOn("shortestPathIntegration", false) then
-        print("|cff88ccffQuestmeister|r turn on Shortest Path Forever integration on the settings panel to route.")
-        return nil
-    end
-    if not spfApi() then
-        print("|cff88ccffQuestmeister|r Shortest Path Forever is not loaded, or it has no Navigate API.")
-        return nil
-    end
+
     local stop, why = resolveQuestLogStop(row)
     if not stop then
         print(string.format(
@@ -294,7 +191,7 @@ local function routeQuestLogRow(row)
             tostring(stop.source or "verified")
         ))
     else
-        print("|cff88ccffQuestmeister|r " .. tostring(whyNav or "Shortest Path Forever did not accept that route."))
+        print("|cff88ccffQuestmeister|r " .. tostring(whyNav or "could not route to that quest."))
     end
     return accepted
 end
@@ -303,9 +200,264 @@ end
 
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
 QM.liveQuestRow = liveQuestRow
-QM.qfSeenGiverStop = qfSeenGiverStop
-QM.qfSeenStop = qfSeenStop
 QM.questMapPoiStop = questMapPoiStop
 QM.questReadyForTurnIn = questReadyForTurnIn
 QM.routeQuestLogRow = routeQuestLogRow
 QM.turnInStopFor = turnInStopFor
+
+-- 0.2.7.16: ready turn-ins grouped by where they are turned in.
+-- Each ready quest is placed at its turn-in spot from our own compiled tables. Only when
+-- our tables have no turn-in spot does the quest fall back to its quest log header zone,
+-- marked guessed.
+-- Groups: the player's zone first, then by travel minutes (flight plan, else walking, else
+-- a cached route estimate), groups with no known route last. Rows inside a group are
+-- sorted by yards to the turn-in spot. Pure data; Lanes.lua draws it.
+local TG = {
+    COLLAPSE_OVER = 3,          -- a group away from the player's zone with more rows starts closed
+    PLACE_YARDS = 350,          -- a named place this close to the ender names the town
+    FLY_YARDS_PER_MIN = 1500,   -- gryphon and wyvern legs, with the bends of the flight path
+    UNKNOWN = "Unknown zone",
+}
+QM.TurnGroups = TG
+
+local function plainName(v)
+    v = public(v)
+    if type(v) ~= "string" then
+        return nil
+    end
+    v = v:gsub("^%s+", ""):gsub("%s+$", "")
+    if v == "" then
+        return nil
+    end
+    return v
+end
+
+-- Zone name of a spawn point: its area name first, then the game map name.
+function TG.zoneOfPoint(pt)
+    local ZF = QM.ZF
+    if type(pt) ~= "table" then
+        return nil
+    end
+    local n
+    if pt.area and ZF and ZF.zoneFeedAreaName then
+        n = plainName(pcallVal(ZF.zoneFeedAreaName, pt.area))
+    end
+    if not n and pt.map and ZF and ZF.mapName then
+        n = plainName(pcallVal(ZF.mapName, pt.map))
+    end
+    return n
+end
+
+-- Zone from the quest log header (the guess).
+function TG.logZone(row)
+    local NAV = QM.NAV
+    if NAV and NAV.TL and NAV.TL.zoneOf then
+        local ok, z = pcall(NAV.TL.zoneOf, row)
+        if ok and plainName(z) then
+            return plainName(z)
+        end
+    end
+    return plainName(type(row) == "table" and row.zone) or QM.QUESTLOG_UNKNOWN_ZONE or TG.UNKNOWN
+end
+
+-- Town or subzone near a spot, from the named places of our own road graph.
+TG.townCache = {}
+function TG.townAt(pt)
+    local NAV, roads = QM.NAV, QM.NAV_ROADS
+    if type(pt) ~= "table" or not (pt.map and pt.x and pt.y) then
+        return nil
+    end
+    local key = tostring(pt.map) .. ":" .. string.format("%.3f:%.3f", pt.x, pt.y)
+    local hit = TG.townCache[key]
+    if hit ~= nil then
+        return hit or nil
+    end
+    local best, bestD
+    if roads and type(roads.nodes) == "table" and NAV and NAV.yards then
+        TG.places = TG.places or {}
+        for k, n in pairs(roads.nodes) do
+            if type(n) == "table" and n[1] == pt.map and type(n[4]) == "string" and not string.match(string.lower(n[4]), "road") then
+                local p = TG.places[k]
+                if not p then
+                    p = { map = n[1], x = (tonumber(n[2]) or 0) / 100, y = (tonumber(n[3]) or 0) / 100, label = n[4] }
+                    TG.places[k] = p
+                end
+                local d = NAV.yards(p, pt)
+                if d and d <= TG.PLACE_YARDS and (not bestD or d < bestD) then
+                    best, bestD = p.label, d
+                end
+            end
+        end
+    end
+    TG.townCache[key] = best or false
+    return best
+end
+
+-- Where one ready quest is turned in. Returns
+-- { dest, zone, who, town, yards, guessed }.
+function TG.place(row, here)
+    local NAV = QM.NAV
+    local qid = asNumber(type(row) == "table" and row.questID)
+    local pts, who = {}, nil
+    local Own = QM.Data and QM.Data.Own
+    if qid and Own and Own.TurnInStop then
+        local ok, s = pcall(Own.TurnInStop, qid)
+        if ok and type(s) == "table" and s.map and s.x and s.y then
+            pts = { { map = s.map, x = s.x, y = s.y } }
+        end
+    end
+    if #pts == 0 then
+        local z = TG.logZone(row)
+        return { zone = z, guessed = true }
+    end
+    local best, bestD = pts[1], nil
+    if here and NAV and NAV.yards then
+        for _, p in ipairs(pts) do
+            local d = NAV.yards(here, p)
+            if d and (not bestD or d < bestD) then
+                best, bestD = p, d
+            end
+        end
+        if not bestD then
+            best = pts[1]
+        end
+    end
+    local zone = TG.zoneOfPoint(best) or TG.logZone(row)
+    return {
+        dest = best, zone = zone, who = plainName(who), town = TG.townAt(best) or zone,
+        yards = bestD, guessed = false,
+    }
+end
+
+local function wholeMin(m)
+    return math.max(1, math.floor(m + 0.5))
+end
+
+local function shortLabel(s)
+    s = plainName(s)
+    if not s then
+        return nil
+    end
+    return (s:match("^([^,]+)")) or s
+end
+
+-- Travel minutes and the header note from the player to a turn-in spot.
+-- Returns minutes (nil when unknown) and note.
+function TG.travel(here, dest, isHere)
+    local NAV, ZF = QM.NAV, QM.ZF
+    local run = (ZF and ZF.RUN_YARDS_PER_MIN) or 450
+    if not (here and dest and NAV and NAV.yards) then
+        return nil, "route unknown"
+    end
+    local yd = NAV.yards(here, dest)
+    if isHere then
+        return (yd or 0) / run, "here"
+    end
+    local F = NAV.Fly
+    if F and F.plan then
+        local ok, plan = pcall(F.plan, here, dest)
+        if ok and type(plan) == "table" and plan.a and plan.b then
+            local w1 = NAV.yards(here, plan.a) or 0
+            local air = NAV.yards(plan.a, plan.b) or 0
+            local w2 = NAV.yards(plan.b, dest) or 0
+            local m = (w1 + w2) / run + air / TG.FLY_YARDS_PER_MIN
+            local from = shortLabel(F.knownName and pcallVal(F.knownName, plan.a)) or shortLabel(plan.a.label) or "a flight master"
+            return m, "fly from " .. from .. " \194\183 ~" .. wholeMin(m) .. " min"
+        end
+    end
+    if yd then
+        local m = yd / run
+        return m, "walk \194\183 ~" .. wholeMin(m) .. " min"
+    end
+    return nil, "route unknown"
+end
+
+-- entries: list of { row = quest log row, it = { qid, title, ... } }.
+-- hereKeys: set of zone keys for the player's zone. Returns ordered groups:
+-- { key, name, here, rows, minutes, note, closed } with rows sorted by yards.
+function TG.build(entries, here, hereKeys)
+    local zoneKey = QM.questZoneKey or function(n) return n and string.lower(n) or nil end
+    hereKeys = hereKeys or {}
+    local buckets, order = {}, {}
+    for _, e in ipairs(entries or {}) do
+        local p = TG.place(e.row, here)
+        e.place = p
+        e.zname = p.zone or TG.UNKNOWN
+        e.zkey = zoneKey(e.zname) or "unknown"
+        e.yards = p.yards
+        e.guessed = p.guessed
+        local isHere = hereKeys[e.zkey] and true or false
+        if not isHere and here and p.dest and here.map and p.dest.map == here.map then
+            isHere = true
+        end
+        local g = buckets[e.zkey]
+        if not g then
+            g = { key = e.zkey, name = e.zname, here = false, rows = {} }
+            buckets[e.zkey] = g
+            order[#order + 1] = g
+        end
+        if isHere then
+            g.here = true
+        end
+        g.rows[#g.rows + 1] = e
+    end
+    for _, g in ipairs(order) do
+        table.sort(g.rows, function(a, b)
+            local ya, yb = a.yards or 1e9, b.yards or 1e9
+            if ya ~= yb then
+                return ya < yb
+            end
+            return (asNumber(a.it and a.it.qid) or 0) < (asNumber(b.it and b.it.qid) or 0)
+        end)
+        local lead
+        for _, e in ipairs(g.rows) do
+            if e.place and e.place.dest then
+                lead = e
+                break
+            end
+        end
+        if lead then
+            g.minutes, g.note = TG.travel(here, lead.place.dest, g.here)
+        elseif g.here then
+            g.minutes, g.note = 0, "here"
+        else
+            g.minutes, g.note = nil, "route unknown"
+        end
+        g.closed = (not g.here) and #g.rows > TG.COLLAPSE_OVER
+    end
+    table.sort(order, function(a, b)
+        if a.here ~= b.here then
+            return a.here
+        end
+        local ka, kb = a.minutes ~= nil, b.minutes ~= nil
+        if ka ~= kb then
+            return ka
+        end
+        if ka and a.minutes ~= b.minutes then
+            return a.minutes < b.minutes
+        end
+        return string.lower(a.name or "") < string.lower(b.name or "")
+    end)
+    return order
+end
+
+-- Header text: zone in caps, then the count.
+function TG.headText(g)
+    local n = #g.rows
+    return string.upper(tostring(g.name or TG.UNKNOWN)), n .. (n == 1 and " turn-in" or " turn-ins")
+end
+
+-- Second line of a row: "<NPC> · <town>", plus "zone guessed" when the zone is a guess.
+function TG.subLine(e)
+    local p = e.place or {}
+    local parts = {}
+    if p.who then
+        parts[#parts + 1] = p.who
+    end
+    if p.town then
+        parts[#parts + 1] = p.town
+    elseif not p.guessed and p.zone then
+        parts[#parts + 1] = p.zone
+    end
+    return table.concat(parts, " \194\183 ")
+end

@@ -1,6 +1,6 @@
--- Questmeister QuestTimes.lua
+-- Questmeister QuestTimes.lua.
 local _, QM = ...
-local NAV, QuestieFeedAdapter, ZF, asNumber, characterKey, db = QM.NAV, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.characterKey, QM.db
+local NAV, ZF, asNumber, characterKey, db = QM.NAV, QM.ZF, QM.asNumber, QM.characterKey, QM.db
 local log, pcallVal, playerLevelNow, public, readLiveQuestLog = QM.log, QM.pcallVal, QM.playerLevelNow, QM.public, QM.readLiveQuestLog
 
 -- Quest timing (0.6.3). Logs how long quests really take, as logged-in play time,
@@ -11,8 +11,9 @@ local log, pcallVal, playerLevelNow, public, readLiveQuestLog = QM.log, QM.pcall
 -- Time is the sum of GetTime() deltas while logged in (capped per tick), saved at
 -- logout and reload, so days offline never count. Quests overlap, so two numbers are
 -- kept: playSeconds (every second the quest was in the log) and shareSeconds (each
--- second split across the quests that progressed in it, else across the unfinished
--- quests, else across all in the log). Rankings use shareSeconds. Questie is not touched.
+-- tick split by Data/History.lua: quests whose objective counts rose share 75%, the
+-- rest share 25%; with no progress all share evenly). Samples with split = 2 use this
+-- rule. Rankings use shareSeconds.
 NAV.QT = {
     rev = 0,
     TICK = 5,            -- seconds between time ticks
@@ -94,8 +95,42 @@ function NAV.QT.sigFor(qid)
     return total, n, complete
 end
 
--- Add the time since the last tick to every quest in the log (raw) and split it
--- across the quests that progressed (share).
+-- Per-objective counts for every quest in the log, read once per tick through the quest log
+-- reader (objective API, then the leaderboard, then the "3/10" text). A count the client did not
+-- give stays nil, and "done" is the quest's complete flag as 0 or 1.
+function NAV.QT.snapshot()
+    local out = {}
+    local okRead, rows = pcall(readLiveQuestLog)
+    if not okRead or type(rows) ~= "table" then
+        return out
+    end
+    for _, row in ipairs(rows) do
+        local objs = type(row.objectives) == "table" and row.objectives or {}
+        local counts = { n = #objs }
+        for i, o in ipairs(objs) do
+            local have = asNumber(o.have)
+            if have == nil and type(o.finished) == "boolean" then
+                have = o.finished and 1 or 0
+            end
+            counts[i] = have
+        end
+        if type(row.isComplete) == "boolean" then
+            counts.done = row.isComplete and 1 or 0
+        end
+        out[row.questID] = counts
+    end
+    return out
+end
+
+-- The split rule lives in Data/History.lua (loaded later in the toc); an even split until then.
+local function history()
+    return QM.Data and QM.Data.History
+end
+
+-- Add the time since the last tick to every quest in the log (raw) and split it (share):
+-- quests whose objective counts rose get most of the tick, the rest still get a part, and with
+-- no progress every quest in the log shares it evenly. Old versions gave time only to the
+-- quests that "moved", so a flapping read starved the others (share 0 at turn-in).
 function NAV.QT.tick()
     local Q = NAV.QT
     local nowT = Q.clock()
@@ -111,36 +146,53 @@ function NAV.QT.tick()
     if dt > Q.MAXDT then
         dt = Q.MAXDT
     end
-    local act = Q.mine()
+    local act, key, s = Q.mine()
     if not act then
         return
     end
-    local all, moved, open = {}, {}, {}
+    s.clock = type(s.clock) == "table" and s.clock or {}
+    s.clock[key] = (s.clock[key] or 0) + dt
+    local H = history()
+    local snap = Q.snapshot()
+    local list = {}
     for qid, a in pairs(act) do
         if not a.gone then
-            local sig, n, complete = Q.sigFor(qid)
             a.raw = (a.raw or 0) + dt
-            if n > (a.objN or 0) then
-                a.objN = n
+            a.sig = nil
+            local counts = snap[qid]
+            local rose = false
+            if counts then
+                if counts.n > (a.objN or 0) then
+                    a.objN = counts.n
+                end
+                a.best = type(a.best) == "table" and a.best or {}
+                rose = H and H.Progress(a.best, counts) or false
             end
-            all[#all + 1] = qid
-            if a.sig ~= nil and sig ~= a.sig then
-                moved[#moved + 1] = qid
-            end
-            a.sig = sig
-            if not complete then
-                open[#open + 1] = qid
-            end
+            list[#list + 1] = { id = qid, rose = rose }
         end
     end
-    if #all == 0 then
+    if #list == 0 then
         return
     end
-    local group = (#moved > 0 and moved) or (#open > 0 and open) or all
-    local each = dt / #group
-    for _, qid in ipairs(group) do
-        act[qid].share = (act[qid].share or 0) + each
+    local shares
+    if H then
+        shares = H.Split(dt, list)
+    else
+        shares = {}
+        for _, q in ipairs(list) do
+            shares[q.id] = dt / #list
+        end
     end
+    for qid, secs in pairs(shares) do
+        act[qid].share = (act[qid].share or 0) + secs
+    end
+end
+
+-- Seconds this character has played with the addon timing (the tick clock).
+function NAV.QT.playClock(key)
+    local s = NAV.QT.store()
+    local c = type(s.clock) == "table" and s.clock[key]
+    return type(c) == "number" and math.floor(c + 0.5) or 0
 end
 
 function NAV.QT.spot()
@@ -160,10 +212,12 @@ function NAV.QT.onAccepted(qid)
         return
     end
     local uiMap, zoneName = Q.spot()
-    local sig, n = Q.sigFor(qid)
+    local _, n = Q.sigFor(qid)
+    local _, x, y = ZF.zoneFeedPlayerSpot()
     act[qid] = {
         questID = qid, char = key, acceptedAt = time(), acceptMap = uiMap, acceptZone = zoneName,
-        levelAt = playerLevelNow(), raw = 0, share = 0, objN = n, sig = sig,
+        acceptX = asNumber(x), acceptY = asNumber(y), acceptPlay = Q.playClock(key),
+        levelAt = playerLevelNow(), raw = 0, share = 0, objN = n,
     }
 end
 
@@ -181,11 +235,13 @@ function NAV.QT.onTurnedIn(qid, xp)
     end
     act[qid] = nil
     local uiMap, zoneName = Q.spot()
+    local _, tx, ty = ZF.zoneFeedPlayerSpot()
     local obj = a.objN or 0
     local sample = {
-        questID = qid, char = key, at = time(),
-        acceptMap = a.acceptMap, acceptZone = a.acceptZone,
-        turnMap = uiMap, turnZone = zoneName,
+        questID = qid, char = key, at = time(), acceptedAt = a.acceptedAt,
+        acceptMap = a.acceptMap, acceptZone = a.acceptZone, acceptX = a.acceptX, acceptY = a.acceptY,
+        turnMap = uiMap, turnZone = zoneName, turnX = asNumber(tx), turnY = asNumber(ty),
+        acceptPlay = a.acceptPlay, turnPlay = Q.playClock(key), split = 2,
         playSeconds = math.floor((a.raw or 0) + 0.5),
         shareSeconds = math.floor((a.share or 0) + 0.5),
         levelAccept = a.levelAt, levelTurnIn = playerLevelNow(),
@@ -245,10 +301,10 @@ function NAV.QT.reconcile(force)
         local qid = row.questID
         live[qid] = true
         if not act[qid] then
-            local sig, n = Q.sigFor(qid)
+            local _, n = Q.sigFor(qid)
             act[qid] = {
                 questID = qid, char = key, partial = true, acceptZone = row.zone,
-                levelAt = playerLevelNow(), raw = 0, share = 0, objN = n, sig = sig,
+                levelAt = playerLevelNow(), raw = 0, share = 0, objN = n,
             }
         end
     end
@@ -317,7 +373,14 @@ function NAV.QT.stats()
     local byQ, ratios = {}, {}
     local out = { byQuest = {}, total = #s.samples, usable = 0, partial = 0 }
     for _, m in ipairs(s.samples) do
-        if m.partial then
+        -- 0.2.7.15: skip stale or broken records (no quest id, non-number times).
+        local bad = type(m) ~= "table" or tonumber(m.questID) == nil
+            or (m.shareSeconds ~= nil and type(m.shareSeconds) ~= "number")
+            or (m.playSeconds ~= nil and type(m.playSeconds) ~= "number")
+            or (m.formulaMin ~= nil and type(m.formulaMin) ~= "number")
+        if bad then
+            out.stale = (out.stale or 0) + 1
+        elseif m.partial then
             out.partial = out.partial + 1
         else
             out.usable = out.usable + 1
@@ -357,7 +420,7 @@ function NAV.QT.minutesFor(qid, formula)
         return formula, "estimate", 0
     end
     local e = st.byQuest[qid]
-    if e and e.n > 0 then
+    if e and type(e.n) == "number" and e.n > 0 and type(e.minutes) == "number" and type(formula) == "number" then
         local m = (e.n * e.minutes + Q.K * formula) / (e.n + Q.K)
         return math.max(Q.MINMIN, m), "learned", e.n
     end
@@ -369,9 +432,10 @@ end
 
 function NAV.QT.label(src, runs, factor)
     if src == "learned" then
+        runs = tonumber(runs) or 0
         return string.format("learned, %d run%s", runs, runs == 1 and "" or "s")
     elseif src == "speed" then
-        return string.format("speed x%.1f from %d runs", factor or 1, runs)
+        return string.format("speed x%.1f from %d runs", tonumber(factor) or 1, tonumber(runs) or 0)
     end
     return "estimate"
 end
@@ -399,7 +463,9 @@ function NAV.QT.Print()
     end
     for i = math.max(1, #list - 4), #list do
         local m = list[i]
-        local name = QuestieFeedAdapter.Field(m.questID, "name") or ("Quest " .. tostring(m.questID))
+        local Own = QM.Data and QM.Data.Own
+        local f = Own and Own.Facts and m.questID and Own.Facts(m.questID) or nil
+        local name = (f and f.name) or ("Quest " .. tostring(m.questID))
         NAV.P(string.format("%s (%s): %.1f min played, %.1f min share, %s to %s, L%s to L%s, +%s XP, %s%s",
             tostring(name), tostring(m.questID), (m.playSeconds or 0) / 60, (m.shareSeconds or 0) / 60,
             tostring(m.acceptZone or "?"), tostring(m.turnZone or "?"), tostring(m.levelAccept or "?"), tostring(m.levelTurnIn or "?"),

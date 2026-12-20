@@ -1,4 +1,4 @@
--- Questmeister Buttons.lua
+-- Questmeister Buttons.lua.
 local _, QM = ...
 local NAV, asNumber, db, eliteQuestsShown, log, pcallVal = QM.NAV, QM.asNumber, QM.db, QM.eliteQuestsShown, QM.log, QM.pcallVal
 local setEliteQuestsShown, toggleQuestLogFrame = QM.setEliteQuestsShown, QM.toggleQuestLogFrame
@@ -33,7 +33,7 @@ function NAV.BuildOptions(panel)
             end
             NAV.Queue("settings")
         end)
-        c.gbcRead = read or function()
+        c.qmRead = read or function()
             return NAV.on(key)
         end
         checks[#checks + 1] = c
@@ -69,7 +69,7 @@ function NAV.BuildOptions(panel)
             self:ClearFocus()
         end)
         box:SetScript("OnEditFocusLost", commit)
-        box.gbcKey, box.gbcLo, box.gbcHi = key, lo, hi
+        box.qmKey, box.qmLo, box.qmHi = key, lo, hi
         y = y - 26
         return box
     end
@@ -118,10 +118,10 @@ function NAV.BuildOptions(panel)
     local rowsBox = numBox("QuestmeisterLodestarRowsBox", "lodestarRows", "Lodestar rows (1 to 4)", 1, 4)
     return function()
         for _, c in ipairs(checks) do
-            c:SetChecked(c.gbcRead() and true or false)
+            c:SetChecked(c.qmRead() and true or false)
         end
         for _, b in ipairs({ poll, radius, rowsBox }) do
-            b:SetText(tostring(NAV.num(b.gbcKey, b.gbcLo, b.gbcHi)))
+            b:SetText(tostring(NAV.num(b.qmKey, b.qmLo, b.qmHi)))
         end
     end
 end
@@ -314,44 +314,17 @@ function NAV.SetupMinimap()
 end
 
 -- World map button (0.6.4). Round, 32 px, a child of WorldMapFrame, placed in the
--- top-left button column just under Questie's world map button. A left click runs the
+-- top-left button column. A left click runs the
 -- same quests function as /questmeister quests. Nothing is added to the minimap.
--- Questie is only read here: its button is looked up, never changed.
-function NAV.QuestieMapButton()
-    local q = type(Questie) == "table" and type(Questie.WorldMap) == "table" and Questie.WorldMap.Button
-    if q and q.GetName then
-        return q
-    end
-    -- Questie's map button is created by the Krowi button library and is named
-    -- Krowi_WorldMapButtons<N>, where N depends on load order. Match it by Questie's own
-    -- click handler instead of guessing N.
-    if type(QuestieWorldMapButtonMixin) == "table" then
-        for i = 1, 30 do
-            local f = _G["Krowi_WorldMapButtons" .. i]
-            if f and f.OnMouseDown == QuestieWorldMapButtonMixin.OnMouseDown then
-                return f
-            end
-        end
-    end
-    return nil
-end
-
 function NAV.PlaceMapButton()
     local b = NAV.mapBtn
     if not b or not WorldMapFrame then
         return
     end
     b:ClearAllPoints()
-    local q = NAV.QuestieMapButton()
-    if q then
-        b:SetPoint("TOP", q, "BOTTOM", 0, 0)
-        NAV.mapBtnAnchor = q:GetName() or "Questie map button"
-    else
-        -- Same spot without Questie: the slot below the first two buttons in the column.
-        local rel = WorldMapFrame.GetCanvasContainer and WorldMapFrame:GetCanvasContainer() or WorldMapFrame
-        b:SetPoint("TOPLEFT", rel, "TOPLEFT", 3, -64)
-        NAV.mapBtnAnchor = "fallback"
-    end
+    -- The slot below the first two buttons in the column.
+    local rel = WorldMapFrame.GetCanvasContainer and WorldMapFrame:GetCanvasContainer() or WorldMapFrame
+    b:SetPoint("TOPLEFT", rel, "TOPLEFT", 3, -64)
 end
 
 function NAV.SetupMapButton(tries)
@@ -400,7 +373,7 @@ function NAV.SetupMapButton(tries)
     end)
     NAV.mapBtn = b
     NAV.PlaceMapButton()
-    -- Questie may create its button after this runs, and the button column re-stacks when the
+    -- The button column re-stacks when the
     -- map changes, so place again on every map show and map change.
     if WorldMapFrame.HookScript then
         pcall(WorldMapFrame.HookScript, WorldMapFrame, "OnShow", function()
@@ -436,7 +409,7 @@ NAV.events:SetScript("OnEvent", function(_, event, a, b)
         NAV.StartPoll(true)
         NAV.Queue("accept")
         if C_Timer and C_Timer.After then
-            -- Questie fills a new quest's objective spawns a moment later.
+            -- A new quest's objective data may arrive a moment later.
             C_Timer.After(2, function()
                 NAV.Queue("accept")
             end)
@@ -460,9 +433,6 @@ NAV.events:SetScript("OnEvent", function(_, event, a, b)
     elseif event == "PLAYER_XP_UPDATE" or event == "ZONE_CHANGED_NEW_AREA" then
         NAV.Queue("xp")
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if NAV.routePending then
-            NAV.routedSig = nil
-        end
         NAV.Queue("combat")
     elseif event == "PLAYER_REGEN_DISABLED" then
         if NAV.targetBtn then

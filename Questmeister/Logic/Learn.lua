@@ -1,0 +1,144 @@
+-- Logic/Learn.lua: execution calibration only (OPTIMIZER.md 7.2-7.3). Pure Lua 5.1.
+-- Turns the RateCells Data sends (RatesLoaded) into calibrated speeds: kill seconds by level gap and
+-- elite rank, seconds per objective action, travel factor per zone and deaths per hour. Every
+-- speed blends measured and model values, (n * measured + k * model) / (n + k), and is clamped to
+-- 0.7-1.5 times the model. Nothing here ever says whether a quest or a zone is good.
+-- Key formats match Data/Rates.lua, which writes the cells.
+local _, QM = ...
+local Logic = QM.Logic or {}
+QM.Logic = Logic
+
+local Learn = {
+    K = 3,               -- pseudo-samples on the model side (start)
+    MIN = 0.7, MAX = 1.5,
+    FILL = 3,            -- samples a cell needs before it is used (3 timed runs, OPTIMIZER.md 3.2)
+    SPREAD = { T1 = 0.2, T2 = 0.35, T3 = 0.5, T4 = 0.7, T5 = 1.0 },   -- start spreads by tier
+}
+Logic.Learn = Learn
+
+function Learn.Band(level)
+    level = tonumber(level) or 1
+    local lo = math.floor((level - 1) / 5) * 5 + 1
+    if lo < 1 then lo = 1 end
+    return lo .. "-" .. (lo + 4)
+end
+
+function Learn.KillKey(gap, elite)
+    gap = math.floor((gap or 0) + 0.5)
+    if gap < -5 then gap = -5 elseif gap > 5 then gap = 5 end
+    return string.format("kill:%+d:%s", gap, elite and "elite" or "normal")
+end
+function Learn.TravelKey(uiMapId) return "travel:" .. tostring(uiMapId or 0) end
+function Learn.DeathKey(uiMapId, level) return "deaths:" .. tostring(uiMapId or 0) .. ":" .. Learn.Band(level) end
+
+-- Objective cells, most specific first: T1 char + map + band + talents + type, T2 char + map +
+-- band, T3 char + band, T4 class + band.
+function Learn.ObjectiveKeys(char, uiMapId, level, talents, objType, class)
+    local band = Learn.Band(level)
+    return {
+        table.concat({ "objective", tostring(char or "?"), tostring(uiMapId or 0), band,
+                       tostring(talents or "?"), tostring(objType or "none") }, ":"),
+        table.concat({ "objective2", tostring(char or "?"), tostring(uiMapId or 0), band }, ":"),
+        table.concat({ "objective3", tostring(char or "?"), band }, ":"),
+        table.concat({ "objective4", tostring(class or "?"), band }, ":"),
+    }
+end
+
+-- key -> cell from a RateCell list (or a key-keyed table).
+function Learn.Cells(list)
+    local out = {}
+    for k, c in pairs(type(list) == "table" and list or {}) do
+        if type(c) == "table" and type(c.key) == "string" then out[c.key] = c
+        elseif type(k) == "string" and type(c) == "table" then out[k] = c end
+    end
+    return out
+end
+
+local function measured(c)
+    if type(c) ~= "table" then return nil, 0 end
+    if c.hours ~= nil then
+        if (c.hours or 0) <= 0 then return nil, 0 end
+        return (c.count or 0) / c.hours, math.floor(c.hours)
+    end
+    if (c.n or 0) <= 0 then return nil, 0 end
+    return c.mean, c.n
+end
+
+-- One RateEstimate: the blend of a cell and the model, clamped. tier names the cell used.
+function Learn.Blend(cell, model, tier, k)
+    k = k or Learn.K
+    local m, n = measured(cell)
+    local factor, clamped = 1, false
+    if m and model and model > 0 and n > 0 then
+        local raw = (n * (m / model) + k) / (n + k)
+        factor = raw
+        if raw < Learn.MIN then factor, clamped = Learn.MIN, true
+        elseif raw > Learn.MAX then factor, clamped = Learn.MAX, true end
+    else
+        n = 0
+    end
+    local spread = Learn.SPREAD[tier] or 1
+    if n >= 3 and cell and cell.m2 and cell.n and cell.n > 1 and m and m > 0 then
+        spread = math.min(spread, math.sqrt(cell.m2 / (cell.n - 1)) / m)
+    end
+    return { model = model, measured = m, n = n, k = k, factor = factor, value = (model or 0) * factor,
+             tier = tier, clamped = clamped, spread = spread, key = cell and cell.key or nil }
+end
+
+-- The most specific filled cell among keys (T1 first), else the model (T5).
+function Learn.Estimate(cells, keys, model, fill)
+    fill = fill or Learn.FILL
+    for i, key in ipairs(keys or {}) do
+        local c = cells and cells[key]
+        local _, n = measured(c)
+        if n >= fill then return Learn.Blend(c, model, "T" .. i) end
+    end
+    return Learn.Blend(nil, model, "T5")
+end
+
+-- Model seconds per kill at a level gap (start: 40 s at an even level, recovery included).
+function Learn.ModelKillSeconds(gap, elite)
+    gap = gap or 0
+    local s
+    if gap >= 0 then s = 40 * (1 + 0.15 * math.min(gap, 5)) else s = 40 * math.max(0.6, 1 + 0.08 * gap) end
+    if elite then s = s * 2.5 end
+    return s
+end
+
+-- Model seconds per non-kill objective action by type (start values). Kill and item objectives
+-- take their model from the kill time and the drop rate (Logic/Estimate.lua).
+Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, none = 20, item = 4 }
+Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
+
+-- The calibrated speeds one estimate needs, as RateEstimates.
+function Learn.Kill(cells, gap, elite)
+    local key = Learn.KillKey(gap, elite)
+    local model = Learn.ModelKillSeconds(gap, elite)
+    local c = cells and cells[key]
+    local _, n = measured(c)
+    if n >= Learn.FILL then return Learn.Blend(c, model, "T3") end
+    return Learn.Blend(nil, model, "T5")
+end
+
+-- Seconds per objective action of one type: the most specific filled objective cell, falling back
+-- objective -> objective2 -> objective3 -> objective4 -> model. model defaults by type.
+function Learn.Action(cells, who, uiMapId, level, objType, model)
+    model = model or Learn.MODEL_ACTION[objType or "none"] or 20
+    local keys = Learn.ObjectiveKeys(who and who.char, uiMapId, level, who and who.talents, objType, who and who.class)
+    return Learn.Estimate(cells, keys, model)
+end
+
+function Learn.Travel(cells, uiMapId)
+    local c = cells and cells[Learn.TravelKey(uiMapId)]
+    local _, n = measured(c)
+    if n >= Learn.FILL then return Learn.Blend(c, 1, "T2") end
+    return Learn.Blend(nil, 1, "T5")
+end
+
+Learn.H0 = 0.3   -- model deaths per hour at an even level (start)
+function Learn.Deaths(cells, uiMapId, level)
+    local c = cells and cells[Learn.DeathKey(uiMapId, level)]
+    local _, n = measured(c)
+    if n >= 1 and (c.hours or 0) >= 1 then return Learn.Blend(c, Learn.H0, "T2") end
+    return Learn.Blend(nil, Learn.H0, "T5")
+end

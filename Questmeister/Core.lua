@@ -2,14 +2,14 @@
 -- Quest optimizer for WoW Forever.
 -- Ranks quests (XP per minute, travel and zone proximity, route clustering, trip value),
 -- shows them in the Three Lanes panel (Pick Up, Questing, Turn In), and lets the player
--- pick a route. Questie is read-only. Shortest Path Forever does all routing and is optional.
+-- pick a route. Questmeister guides routes natively.
 
 local ADDON_NAME, QM = ...
 if type(QM) ~= "table" then
     QM = {}
 end
 
--- Read ## Version from the TOC at runtime (read from the addon metadata).
+-- Read ## Version from the TOC at runtime.
 local function tocVersion()
     local value
     local meta = C_AddOns
@@ -47,10 +47,7 @@ local DEFAULTS = {
     verbose = false, -- /questmeister verbose
 }
 
--- Not a snapshot toggle. When on, Questmeister.RouteTo may call
--- ShortestPathForever.API.Navigate / NavigateRoute. Default off.
 local INTEGRATION_DEFAULTS = {
-    shortestPathIntegration = false,
     includeDungeonQuests = false, -- opt-in; dungeon and raid quests on the pick list
 }
 
@@ -72,14 +69,14 @@ local NAV = {
         navTwoLevels = false,       -- strip: target two levels (next cap estimated)
         navPollSeconds = 30,        -- T-10: log re-check interval
         navClusterYards = 15,       -- T-6: turn-ins within this radius are one stop
-        uiScale = 1,                -- 0.2.7.7: size of Questmeister's own panels (0.5 to 1.5); /questmeister scale
+        uiScale = 1,                -- size of Questmeister's own panels (0.5 to 1.5); /questmeister scale
         minimapHide = false,
         minimapAngle = 225,
         pickerMode = true,          -- Picker model (Dec 4 2026): a click draws candidate routes, the player picks one
         pickerRoutes = 3,           -- most candidates drawn at once (open decision; 1 to 5)
         pickerAutoBest = true,      -- Dec 5 2026: with several routes, route 1 (the best) starts at once; click another to switch
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
-        navOwn = true,              -- Dec 5 2026: Questmeister guides picked routes itself (Guide.lua); off hands picks to Shortest Path Forever
+        navOwn = true,              -- Questmeister guides picked routes natively (Guide.lua)
         navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Dec 5: on by default)
         navBarAt = "panel",         -- Dec 5 2026: where the route bar sits: panel | minimap | top (NavBar.lua)
         navRoads = true,            -- 0.2.2: follow the road graph (RoadData.lua) where a zone has one
@@ -96,7 +93,6 @@ local NAV = {
 }
 
 local INTEGRATION_LABELS = {
-    { key = "shortestPathIntegration", label = "Shortest Path Forever integration" },
     { key = "includeDungeonQuests", label = "Include dungeon and raid quests" },
 }
 
@@ -144,7 +140,7 @@ local SCALE_MIN, SCALE_MAX = 0.5, 1.5
 local SCALE_FRAMES = {
     "QuestmeisterLodestar", "QuestmeisterLanesFrame", "QuestmeisterQuestLogFrame",
     "QuestmeisterQuestPickFrame", "QuestmeisterNavBar", "QuestmeisterTripFrame",
-    "QuestmeisterQuestTextFrame", "QuestmeisterNavArrow", "QuestmeisterAboutFrame",
+    "QuestmeisterQuestTextFrame", "QuestmeisterNavArrow",
 }
 
 -- Text to a scale. Returns the scale, a clamped flag; or nil and a reason.
@@ -239,7 +235,6 @@ local function settingOn(key, default)
     return v and true or false
 end
 
--- Shared helpers.
 -- Forever can mark some values secret (combat, instances). Those cannot be
 -- compared, concatenated, or stored. Skip them instead of erroring.
 local function public(v)
@@ -416,6 +411,10 @@ QM.captureQuestLog = captureQuestLog
 QM.characterKey = characterKey
 QM.currentZoneName = currentZoneName
 QM.db = db
+QM.log = log
+QM.pcallVal = pcallVal
+QM.public = public
+QM.settingOn = settingOn
 QM.SCALE_MIN, QM.SCALE_MAX = SCALE_MIN, SCALE_MAX
 QM.parseScale = parseScale
 QM.getScale = getScale
@@ -423,7 +422,3 @@ QM.scaleFrame = function(f) scaleFrame(f, false) end
 QM.applyScale = applyScale
 QM.setScale = setScale
 QM.resetScale = resetScale
-QM.log = log
-QM.pcallVal = pcallVal
-QM.public = public
-QM.settingOn = settingOn

@@ -148,7 +148,7 @@ NAV.on = function() return false end
 NAV.P = function() end
 local QM = {
     NAV = NAV,
-    QuestieFeedAdapter = {},
+    OutsideFeedAdapter = {},
     ZF = {},
     asNumber = function(v) return tonumber(v) end,
     db = function() return { settings = {} } end,
@@ -317,9 +317,28 @@ if media then
     ok(hdr and hdr:byte(3) == 2 and hdr:byte(17) == 32, "qm-circle is an uncompressed 32-bit TGA")
 end
 ok(src:match("function PK%.placePin") ~= nil, "a failed pin cannot stop the rest")
-ok(toc:match("Version:%s*0%.2%.[67]%.%d") ~= nil, "toc Version is 0.2.6.x")
+ok(toc:match("Version:%s*%d+%.%d+%.%d+%.%d+") ~= nil, "toc has a four-part Version")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 
+-- 0.2.7.28: profession-gated objectives
+do
+    local PK = NAV.PK
+    ok(PK.profFor("8 Incendicite Ore", nil) == "Mining", "0.2.7.28: Incendicite Ore needs Mining")
+    ok(PK.profFor("Collect 4 ore", "Incendicite Mineral Vein") == "Mining", "0.2.7.28: a mineral vein source needs Mining")
+    ok(PK.profFor("Mageroyal", nil) == "Herbalism" or PK.profFor("Mageroyal herb", nil) == "Herbalism", "0.2.7.28: herbs need Herbalism")
+    ok(PK.profFor("Kill Bluegill Murloc", nil) == nil, "0.2.7.28: a kill objective needs no profession")
+    local savedN, savedI = GetNumSkillLines, GetSkillLineInfo
+    GetNumSkillLines = function() return 3 end
+    GetSkillLineInfo = function(k)
+        local names = { "Alchemy", "Herbalism", "Cooking" }
+        return names[k], false, false, 50
+    end
+    ok(PK.hasProfession("Mining") == false, "0.2.7.28: Mining missing from the skill list reads as not learned")
+    ok(PK.hasProfession("Herbalism") == true, "0.2.7.28: Herbalism in the skill list reads as learned")
+    ok(PK.profMissing("Incendicite Ore", nil) == "Mining", "0.2.7.28: without Mining the ore objective is gated")
+    ok(PK.profMissing("Mageroyal herb", nil) == nil, "0.2.7.28: with Herbalism the herb objective is not gated")
+    GetNumSkillLines, GetSkillLineInfo = savedN, savedI
+end
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then
     os.exit(1)

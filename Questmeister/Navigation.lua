@@ -1,21 +1,19 @@
--- Questmeister Navigation.lua
+-- Questmeister Navigation.lua.
 local _, QM = ...
-local NAV, QuestieFeedAdapter, SPF_OWNER, ZF, asNumber, db = QM.NAV, QM.QuestieFeedAdapter, QM.SPF_OWNER, QM.ZF, QM.asNumber, QM.db
-local log, pcallVal, public, qfSeenGiverStop, qfSeenStop, questGiverStop = QM.log, QM.pcallVal, QM.public, QM.qfSeenGiverStop, QM.qfSeenStop, QM.questGiverStop
+local NAV, ZF, asNumber, db = QM.NAV, QM.ZF, QM.asNumber, QM.db
+local log, pcallVal, public, questGiverStop = QM.log, QM.pcallVal, QM.public, QM.questGiverStop
 local questLogButtons, questMapPoiStop, questReadyForTurnIn, readLiveQuestLog, setQuestLogSelectedID, settingOn = QM.questLogButtons, QM.questMapPoiStop, QM.questReadyForTurnIn, QM.readLiveQuestLog, QM.setQuestLogSelectedID, QM.settingOn
-local spfApi, turnInStopFor = QM.spfApi, QM.turnInStopFor
+local turnInStopFor = QM.turnInStopFor
 
 -- Navigation, turn-ins, level strip, minimap (0.5.0). Go-ahead Dec 3 2026.
--- Spec: gbc-nav-legs-requirements.md (SEL, NAV-Q, NAV-T, D-1, D-2) and the
--- consolidated assessment (strip, Options, minimap, Pick Up zones).
 -- One merged dynamic trip: every selected quest is one stop. A quest in the log
 -- goes to its next unfinished objective, a ready quest goes to its finisher, a
 -- Zone Feed pickup goes to its giver. The last-selected quest is the anchor
 -- (first stop); the rest chain after it, shortest travel first. Ready turn-ins
 -- whose finishers stand within the cluster radius become one stop. Selection,
 -- strip checks and caches are session-only; only settings go to QUESTMEISTER_DB.
--- Questie is read-only through QuestieFeedAdapter. Shortest Path Forever does
--- the routing through Questmeister.RouteTo. No OnUpdate: C_Timer only.
+-- Quest facts come from our own compiled tables. Native routing via Guide.lua.
+-- No OnUpdate: C_Timer only.
 -- An addon cannot start an NPC conversation (protected). Auto turn-in only runs
 -- after the player opens the NPC dialog; a reward choice pauses for the player.
 NAV.sel = {}            -- questID -> { seq, title, pickup, wasInLog } (session only)
@@ -28,12 +26,11 @@ NAV.objPick = {}        -- "questID:n" -> point currently routed to (hysteresis)
 NAV.finCache = {}       -- questID -> turn-in stop
 NAV.whoCache = {}       -- questID -> finisher info or false
 NAV.xpCache = {}        -- questID -> { xp, source } or false
-NAV.est = {}            -- "map>map" -> minutes from Shortest Path Forever, or false
 NAV.strip = { checks = {}, how = {}, manual = false }
 NAV.pollGen = 0
 NAV.arrGen = 0
 -- 0.6.10: Singularity Bang on every Questmeister button, the minimap included.
--- Icon art: 64x64 32-bit TGA with alpha, its own gold ring. Path has no extension.
+-- Art: 64x64 32-bit TGA with alpha, its own gold ring. Path has no extension.
 -- Swap the art by changing this one path to another .tga or .blp in this folder.
 NAV.QM_MAP_ICON = "Interface\\AddOns\\Questmeister\\qm-icon-64"
 -- Alias kept so any leftover use gets the same art.
@@ -167,31 +164,55 @@ function NAV.yards(a, b)
     return nil
 end
 
--- Minutes between two points: world yards on one continent, else Shortest Path
--- Forever's Estimate (budgeted, cached per map pair), else a flat charge.
+-- Yards of the cheapest sea crossing from a to b on the other continent: run to a dock on a's
+-- continent, the ride counted as its minutes at run speed, run from the far dock to b. nil when
+-- the two are on one continent or no crossing joins them.
+function NAV.seaYards(a, b)
+    if not (a and b and QM.NAV_SEA and type(QM.NAV_SEA.links) == "table") then
+        return nil
+    end
+    NAV.fillWorld(a)
+    NAV.fillWorld(b)
+    if not (a.wx and b.wx) or a.wi == nil or b.wi == nil or a.wi == b.wi then
+        return nil
+    end
+    local F = NAV.Fly
+    local fac = UnitFactionGroup and public(pcallVal(UnitFactionGroup, "player"))
+    local f = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    local function dock(d)
+        if not (f == nil or (d.f or "AH"):find(f, 1, true)) then return nil end
+        local map = F and F.mapForArea and F.mapForArea(d.area)
+        if not map then return nil end
+        local p = { map = map, x = d.x / 100, y = d.y / 100 }
+        NAV.fillWorld(p)
+        return p.wx and p or nil
+    end
+    local function dist(p, q)
+        local dx, dy = p.wx - q.wx, p.wy - q.wy
+        return math.sqrt(dx * dx + dy * dy)
+    end
+    local perMin = (ZF.RUN_YARDS_PER_MIN or 420)
+    local best
+    for _, l in ipairs(QM.NAV_SEA.links) do
+        local d1, d2 = dock(l[1]), dock(l[2])
+        if d1 and d2 then
+            for _, pair in ipairs({ { d1, d2 }, { d2, d1 } }) do
+                local from, to = pair[1], pair[2]
+                if from.wi == a.wi and to.wi == b.wi then
+                    local yd = dist(a, from) + ((l.ride or 4) + 2) * perMin + dist(to, b)
+                    if not best or yd < best then best = yd end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- Minutes between two points: world yards on one continent, else a flat charge.
 function NAV.minutes(a, b, ctx)
     local yd = NAV.yards(a, b)
     if yd then
         return yd / ZF.RUN_YARDS_PER_MIN
-    end
-    local key = tostring(a.map) .. ">" .. tostring(b.map)
-    local c = NAV.est[key]
-    if c == nil and ctx and (ctx.budget or 0) > 0 and not NAV.inCombat() then
-        local api = spfApi()
-        if api and type(api.Estimate) == "function" then
-            ctx.budget = ctx.budget - 1
-            local ok, secs = pcall(api.Estimate, a.map, a.x, a.y, b.map, b.x, b.y)
-            secs = ok and public(secs) or nil
-            if type(secs) == "number" and secs > 0 and secs < 86400 then
-                c = secs / 60
-            else
-                c = false
-            end
-            NAV.est[key] = c
-        end
-    end
-    if c then
-        return c
     end
     return ZF.OTHER_CONTINENT_MIN
 end
@@ -204,8 +225,7 @@ function NAV.copy(s)
     return t
 end
 
--- Turn-in stop for a ready quest (reuses turnInStopFor: Questie finishedBy,
--- then ForeverDB Companion, then qfSeen). nil + reason when unknown (T-4).
+-- Turn-in stop for a ready quest (reuses turnInStopFor from Questmeister data). nil + reason when unknown (T-4).
 function NAV.turnInStop(qid, title)
     local hit = NAV.finCache[qid]
     if not hit then
@@ -224,7 +244,8 @@ end
 function NAV.finisher(qid)
     local w = NAV.whoCache[qid]
     if w == nil then
-        w = QuestieFeedAdapter.Finisher(qid) or false
+        -- Our tables hold turn-in spots but no turn-in NPC names.
+        w = false
         NAV.whoCache[qid] = w
     end
     return w or nil
@@ -233,11 +254,12 @@ end
 -- Giver stop for a Zone Feed pickup (same lookups as 0.4.1 pickup routing).
 function NAV.pickupStop(qid, title)
     local giverTitle = tostring(title or ("Quest " .. tostring(qid))) .. " (giver)"
-    local stop = questGiverStop(qid)
-    local source = "QuestieDB quest giver"
-    if not stop then
-        stop = qfSeenGiverStop(qid, giverTitle)
-        source = "ForeverDB qfSeen quest giver"
+    local Own = QM.Data and QM.Data.Own
+    local stop = Own and Own.GiverStop and Own.GiverStop(qid, giverTitle) or nil
+    local source = "Questmeister data"
+    if not stop and questGiverStop then
+        stop = questGiverStop(qid)
+        source = "quest giver"
     end
     if not stop then
         return nil, "no giver location"
@@ -248,8 +270,8 @@ function NAV.pickupStop(qid, title)
 end
 
 -- NAV-Q: nearest point of the first unfinished objective that has a location.
--- Order of trust: Questie's objective spawns (adapter), ForeverDB qfSeen o[n],
--- then the game's quest map point on the current map. Never guesses (Q-4).
+-- Order of trust: Questmeister data objective spots, then the game's quest map point
+-- on the current map. Never guesses (Q-4).
 function NAV.objectiveStop(row, here)
     local qid = row.questID
     local title = tostring(row.title or ("Quest " .. tostring(qid)))
@@ -261,13 +283,11 @@ function NAV.objectiveStop(row, here)
             local key = tostring(qid) .. ":" .. tostring(n)
             local hit = NAV.objCache[key]
             if not hit then
-                local okA, pts, src = pcall(QuestieFeedAdapter.ObjectivePoints, qid, n, o.text, #objs)
-                if not okA or type(pts) ~= "table" or #pts == 0 then
-                    pts, src = nil, nil
-                    local okQ, s = pcall(qfSeenStop, qid, false, n, title)
-                    if okQ and s then
-                        pts, src = { { map = s.map, x = s.x, y = s.y } }, "ForeverDB qfSeen objective"
-                    end
+                local Own = QM.Data and QM.Data.Own
+                local pts, src
+                if Own and Own.ObjectivePoints then
+                    local okO, p1, s1 = pcall(Own.ObjectivePoints, qid, n)
+                    if okO and type(p1) == "table" and #p1 > 0 then pts, src = p1, s1 end
                 end
                 if pts then
                     hit = { points = pts, source = src }
@@ -321,8 +341,8 @@ function NAV.objectiveStop(row, here)
 end
 
 -- XP for one ready quest at the current level, or nil (shown as ?).
--- "Questie XP" is already scaled; "Questie base XP" goes through the Forever
--- curve (Questie's own multiplier and rounding). No level estimates here.
+-- Compiled XP is the base value; it goes through the Forever level-gap
+-- curve. No level estimates here.
 function NAV.questXP(qid, row, level)
     local c = NAV.xpCache[qid]
     if c ~= nil then
@@ -331,11 +351,15 @@ function NAV.questXP(qid, row, level)
         end
         return nil
     end
-    local xp, src = QuestieFeedAdapter.RewardXP(qid)
-    if xp and src == "Questie base XP" then
+    local Own = QM.Data and QM.Data.Own
+    local of = Own and Own.Facts and Own.Facts(qid) or nil
+    local xp = of and asNumber(of.xp) or nil
+    local src = "Questmeister data"
+    if xp and xp > 0 then
+        -- Compiled XP is the base value: scale it by the level-gap curve.
         local ql = asNumber(row and row.level)
         if not ql or ql <= 0 then
-            ql = asNumber(QuestieFeedAdapter.Field(qid, "questLevel"))
+            ql = of and asNumber(of.level) or nil
         end
         if ql and level then
             local m = 2 * (ql - level) + 20
@@ -354,7 +378,7 @@ function NAV.questXP(qid, row, level)
             else
                 v = 50 * math.floor((v + 25) / 50)
             end
-            xp, src = math.floor(v), "Questie base XP, Forever curve"
+            xp, src = math.floor(v), "Questmeister data, Forever curve"
         else
             xp = nil
         end
@@ -763,10 +787,8 @@ function NAV.Recalc(reason)
     if #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
     elseif #stops == 0 then
-        -- 0.2.1: only the merged trip's own route is taken off when the trip empties. A route
-        -- sent by the picker is never cancelled here as a side effect.
-        if NAV.routedSig and NAV.spfOwnedBy == "trip" then
-            NAV.CancelSPF()
+        if NAV.routedSig and NAV.G and NAV.G.Stop then
+            NAV.G.Stop()
         end
         NAV.routedSig = nil
     end
@@ -784,24 +806,6 @@ end
 
 function NAV.sendRoute(stops, sig, reason)
     local userAsked = (reason == "select" or reason == "reroute" or reason == "accept")
-    if not settingOn("shortestPathIntegration", false) then
-        if userAsked or not NAV.warnedOff then
-            NAV.warnedOff = true
-            NAV.P("trip ready, but Shortest Path Forever integration is off on the settings panel, so nothing was routed.")
-        end
-        return
-    end
-    if not spfApi() then
-        if userAsked or not NAV.warnedMissing then
-            NAV.warnedMissing = true
-            NAV.P("Shortest Path Forever is not loaded, or it has no Navigate API. Trip kept; nothing routed.")
-        end
-        return
-    end
-    if NAV.inCombat() then
-        NAV.routePending = true
-        return
-    end
     local pts = {}
     for _, s in ipairs(stops) do
         pts[#pts + 1] = { map = s.map, x = s.x, y = s.y, title = s.title, kind = s.kind or "quest" }
@@ -811,18 +815,13 @@ function NAV.sendRoute(stops, sig, reason)
         local firstChanged = NAV.routedFirst ~= stops[1].title
         NAV.routedSig = sig
         NAV.routedFirst = stops[1].title
-        NAV.routePending = false
-        NAV.spfOwnedBy = "trip" -- 0.2.1: who sent the live Shortest Path route
         if firstChanged or userAsked then
             NAV.P(string.format("trip: %d stop%s, first %s (%s)", #stops, #stops == 1 and "" or "s",
                 tostring(stops[1].title), tostring(stops[1].source or "verified")))
         end
-    else
-        NAV.routePending = NAV.inCombat()
-        if userAsked or NAV.lastFailSig ~= sig then
-            NAV.lastFailSig = sig
-            NAV.P(tostring(why or "Shortest Path Forever did not accept the trip."))
-        end
+    elseif userAsked or NAV.lastFailSig ~= sig then
+        NAV.lastFailSig = sig
+        NAV.P(tostring(why or "native guide could not route the trip."))
     end
 end
 
@@ -985,30 +984,11 @@ function NAV.OnRowClick(btn, mouseButton)
     return true
 end
 
--- Cancel the Shortest Path Forever route owned by Questmeister (and optionally a second
--- owner name). SPF's API has Cancel(owner) only (Core/API.lua), so call that directly.
--- 0.2.1: called only for explicit actions (a new quest click, a pick right before its
--- send, Clear buttons, /questmeister trip clear) and when the merged trip that sent the
--- route empties. Never from map events or the picker box hiding.
--- NAV.spfOwnedBy: "trip" or "picker" while a route Questmeister sent is live, else nil.
-NAV.spfOwnedBy = nil
-function NAV.CancelSPF(extraOwner)
-    NAV.spfOwnedBy = nil
-    local api = spfApi()
-    if not (api and type(api.Cancel) == "function") then
-        return false
-    end
-    pcall(api.Cancel, SPF_OWNER)
-    if extraOwner and extraOwner ~= SPF_OWNER then
-        pcall(api.Cancel, extraOwner)
-    end
-    return true
-end
+
 
 function NAV.Clear(quiet)
     NAV.sel = {}
     NAV.routedSig, NAV.routedFirst = nil, nil
-    NAV.CancelSPF()
     NAV.Recalc("clear")
     if not quiet then
         NAV.P("trip cleared.")
@@ -1413,8 +1393,8 @@ end
 -- One check control: auto-picked = red check + thin red outline; your own
 -- choice = gold check + thick gold outline (glyph + outline, not color alone).
 function NAV.ensureStripUI(f)
-    if f.gbcStrip then
-        return f.gbcStrip
+    if f.qmStrip then
+        return f.qmStrip
     end
     local s = { lines = {} }
     for i = 1, 3 do
@@ -1456,7 +1436,7 @@ function NAV.ensureStripUI(f)
     s.clear = mk("Clear trip", 90, function()
         NAV.Clear()
     end)
-    f.gbcStrip = s
+    f.qmStrip = s
     return s
 end
 
@@ -1472,7 +1452,7 @@ function NAV.paintCheck(c, qid)
             tex:SetVertexColor(1, 0.15, 0.15)
         end
     end
-    local o = c.gbcOutline
+    local o = c.qmOutline
     if o then
         local pad = manual and 3 or 1
         o:ClearAllPoints()
@@ -1487,16 +1467,16 @@ function NAV.paintCheck(c, qid)
 end
 
 function NAV.checkFor(btn, f)
-    local c = btn.gbcCheck
+    local c = btn.qmCheck
     if c then
         return c
     end
     c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
     c:SetWidth(22)
     c:SetHeight(22)
-    c.gbcOutline = c:CreateTexture(nil, "BACKGROUND")
+    c.qmOutline = c:CreateTexture(nil, "BACKGROUND")
     c:SetScript("OnClick", function(self)
-        local qid = self.gbcQid
+        local qid = self.qmQid
         if not qid then
             return
         end
@@ -1512,12 +1492,12 @@ function NAV.checkFor(btn, f)
         NAV.UpdateReadout()
     end)
     c:SetScript("OnEnter", function(self)
-        if GameTooltip and self.gbcQid then
+        if GameTooltip and self.qmQid then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            local how = NAV.strip.how[self.gbcQid] == "manual" and "You chose this." or "Auto-picked (best set)."
+            local how = NAV.strip.how[self.qmQid] == "manual" and "You chose this." or "Auto-picked (best set)."
             local item
             for _, it in ipairs(NAV.stripState and NAV.stripState.items or {}) do
-                if it.qid == self.gbcQid then
+                if it.qid == self.qmQid then
                     item = it
                 end
             end
@@ -1532,12 +1512,12 @@ function NAV.checkFor(btn, f)
             GameTooltip:Hide()
         end
     end)
-    btn.gbcCheck = c
+    btn.qmCheck = c
     return c
 end
 
 function NAV.paintStripText(f)
-    local s = f.gbcStrip
+    local s = f.qmStrip
     if not s then
         return
     end
@@ -1602,7 +1582,7 @@ function NAV.Suggest(here)
     if not here then
         return nil
     end
-    local best, bestM
+    local best, bestM, bestAtt
     local ctx = { budget = 0 }
     for _, r in ipairs(readLiveQuestLog()) do
         local stop
@@ -1613,8 +1593,9 @@ function NAV.Suggest(here)
         end
         if stop then
             local m = NAV.minutes(here, stop, ctx)
-            if not bestM or m < bestM then
-                best, bestM = r.title, m
+            local att = QM.Attune and QM.Attune.isStep(r.questID) or false
+            if not bestM or m < bestM or (m == bestM and att and not bestAtt) then
+                best, bestM, bestAtt = r.title, m, att
             end
         end
     end
@@ -1647,14 +1628,14 @@ function NAV.AfterPaint(f, usedButtons)
         end
         if ready and known[qid] then
             local c = NAV.checkFor(btn, f)
-            c.gbcQid = qid
+            c.qmQid = qid
             c:ClearAllPoints()
             c:SetPoint("RIGHT", btn, "LEFT", 0, 0)
             NAV.paintCheck(c, qid)
             c:Show()
-        elseif btn.gbcCheck then
-            btn.gbcCheck:Hide()
-            btn.gbcCheck.gbcQid = nil
+        elseif btn.qmCheck then
+            btn.qmCheck:Hide()
+            btn.qmCheck.qmQid = nil
         end
     end
     local s = NAV.ensureStripUI(f)

@@ -1,503 +1,28 @@
--- Questmeister ZoneFeed.lua
+-- Questmeister ZoneFeed.lua.
 local _, QM = ...
 local NAV, asNumber, db, dungeonQuestsIncluded, eliteGoesLast, firstId = QM.NAV, QM.asNumber, QM.db, QM.dungeonQuestsIncluded, QM.eliteGoesLast, QM.firstId
 local gearSafeForElites, log, normalizePoint, pcallVal, playerLevelNow, public = QM.gearSafeForElites, QM.log, QM.normalizePoint, QM.pcallVal, QM.playerLevelNow, QM.public
-local qfSeenGiverStop, questGiverStop, questReadyForTurnIn, questZoneKey, readLiveQuestLog, routeQuestLogRow = QM.qfSeenGiverStop, QM.questGiverStop, QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.routeQuestLogRow
-local settingOn, spfApi, turnInStopFor = QM.settingOn, QM.spfApi, QM.turnInStopFor
+local questReadyForTurnIn, questZoneKey, readLiveQuestLog, routeQuestLogRow = QM.questReadyForTurnIn, QM.questZoneKey, QM.readLiveQuestLog, QM.routeQuestLogRow
+local settingOn, turnInStopFor = QM.settingOn, QM.turnInStopFor
 
 local ZF = {} -- Zone Feed namespace (one local: the main chunk is near the 200-local limit)
 
 -- Zone Feed (0.4.0). Essential (Dec 2 2026). The zone list now also shows
 -- quests the character can pick up but has not accepted, ranked by the optimizer,
--- for the current zone first and then the best other zones. Questie is read-only:
--- every Questie read for the feed goes through QuestieFeedAdapter below, so a later
--- move to LibQuestieDB contract 5 only touches that table. Results live in a
+-- for the current zone first and then the best other zones. Quest facts come
+-- from our own compiled tables (QM.Data.Own). Results live in a
 -- session-only memory cache (ZF.zoneFeedCache) and are never written to QUESTMEISTER_DB.
--- Questie's focus quest is never touched. Clicking a recommendation routes to the
--- quest giver through the existing Shortest Path Forever path (RouteTo).
+-- Quest facts come from our own compiled tables. Clicking a recommendation routes to the
+-- quest giver through Questmeister.RouteTo.
 ZF.ZONE_FEED_CONTRACT = 5
 ZF.ZONE_FEED_TOP_CURRENT = 8      -- recommendations shown for the current zone
 ZF.ZONE_FEED_TOP_OTHER = 3        -- recommendations per other zone
 ZF.ZONE_FEED_OTHER_ZONES = 4      -- other zones shown
 ZF.ZONE_FEED_BATCH = 400          -- quest IDs scanned per frame while building the catalog
 
-local QuestieFeedAdapter = {}
-do
-    local A = QuestieFeedAdapter
-    local mods = {}
-
-    local function lib()
-        local L = rawget(_G, "LibQuestieDB")
-        if type(L) == "table" then
-            return L
-        end
-        return nil
-    end
-
-    -- Questie module by name through QuestieLoader, cached for the session.
-    local function mod(name)
-        if mods[name] ~= nil then
-            return mods[name] or nil
-        end
-        local loader = rawget(_G, "QuestieLoader")
-        if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then
-            return nil
-        end
-        local ok, m = pcall(loader.ImportModule, loader, name)
-        if ok and type(m) == "table" then
-            mods[name] = m
-            return m
-        end
-        return nil
-    end
-
-    -- "ok", "loading", "missing" or "outdated", plus a plain message.
-    function A.Status()
-        local L = lib()
-        local QDB = mod("QuestieDB")
-        local hasGet = (L and type(L.Quest) == "table" and type(L.Quest.Get) == "function")
-            or (QDB and type(QDB.QueryQuestSingle) == "function")
-        if not hasGet then
-            return "missing", "Questie (and its QuestieDB data addon) is not loaded, so the Zone Feed is off. Your quest log still shows."
-        end
-        if L and type(L.RequireContract) == "function" then
-            local ok, okContract, msg = pcall(L.RequireContract, ZF.ZONE_FEED_CONTRACT)
-            if not ok or not okContract then
-                return "outdated", "QuestieDB is too old or too new for the Zone Feed (needs contract " .. ZF.ZONE_FEED_CONTRACT .. "). " .. tostring(msg or "")
-            end
-        end
-        local Q = rawget(_G, "Questie")
-        if type(Q) == "table" and Q.started == false then
-            return "loading", "Questie is still loading. The Zone Feed fills in when it is ready."
-        end
-        return "ok", nil
-    end
-
-    function A.Field(questID, key)
-        local L = lib()
-        if L and type(L.Quest) == "table" and type(L.Quest.Get) == "function" then
-            return public(pcallVal(L.Quest.Get, questID, key))
-        end
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.QueryQuestSingle) == "function" then
-            return public(pcallVal(QDB.QueryQuestSingle, questID, key))
-        end
-        return nil
-    end
-
-    function A.NpcField(npcID, key)
-        local L = lib()
-        if L and type(L.Npc) == "table" and type(L.Npc.Get) == "function" then
-            return public(pcallVal(L.Npc.Get, npcID, key))
-        end
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.QueryNPCSingle) == "function" then
-            return public(pcallVal(QDB.QueryNPCSingle, npcID, key))
-        end
-        return nil
-    end
-
-    function A.ObjectField(objectID, key)
-        local L = lib()
-        if L and type(L.Object) == "table" and type(L.Object.Get) == "function" then
-            return public(pcallVal(L.Object.Get, objectID, key))
-        end
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.QueryObjectSingle) == "function" then
-            return public(pcallVal(QDB.QueryObjectSingle, objectID, key))
-        end
-        return nil
-    end
-
-    -- Quest IDs to scan. Prefers Questie Journey's zone map (built at login and
-    -- already filtered to this race and class); else every quest ID in the database.
-    -- Returns an array of IDs and a short label of where they came from.
-    function A.QuestIDs()
-        local J = mod("QuestieJourney")
-        if J and type(J.zoneMap) == "table" and next(J.zoneMap) ~= nil then
-            local out, seen = {}, {}
-            for _, set in pairs(J.zoneMap) do
-                if type(set) == "table" then
-                    for qid in pairs(set) do
-                        if type(qid) == "number" and not seen[qid] then
-                            seen[qid] = true
-                            out[#out + 1] = qid
-                        end
-                    end
-                end
-            end
-            return out, "Questie Journey zone map"
-        end
-        local L = lib()
-        if L and type(L.Quest) == "table" and type(L.Quest.GetAllIds) == "function" then
-            local ids = pcallVal(L.Quest.GetAllIds)
-            if type(ids) == "table" then
-                local out = {}
-                for _, qid in ipairs(ids) do
-                    out[#out + 1] = qid
-                end
-                return out, "LibQuestieDB quest IDs"
-            end
-        end
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.QuestPointers) == "table" then
-            local out = {}
-            for qid in pairs(QDB.QuestPointers) do
-                out[#out + 1] = qid
-            end
-            return out, "QuestieDB quest pointers"
-        end
-        return {}, "none"
-    end
-
-    -- Questie area ID for a game uiMapID, or nil.
-    function A.AreaForUiMap(uiMapID)
-        local Z = mod("ZoneDB")
-        if not (Z and type(Z.GetAreaIdByUiMapId) == "function") or not uiMapID then
-            return nil
-        end
-        return asNumber(pcallVal(Z.GetAreaIdByUiMapId, Z, uiMapID))
-    end
-
-    function A.UiMapForArea(areaID)
-        local Z = mod("ZoneDB")
-        if not (Z and type(Z.GetUiMapIdByAreaId) == "function") or not areaID then
-            return nil
-        end
-        return asNumber(pcallVal(Z.GetUiMapIdByAreaId, Z, areaID))
-    end
-
-    -- Parent zone of a sub-area (a town inside a zone), or the area itself.
-    function A.ZoneArea(areaID)
-        areaID = asNumber(areaID)
-        if not areaID or areaID <= 0 then
-            return nil
-        end
-        local Z = mod("ZoneDB")
-        if Z and type(Z.GetParentZoneId) == "function" then
-            local parent = asNumber(pcallVal(Z.GetParentZoneId, Z, areaID))
-            if parent and parent > 0 then
-                return parent
-            end
-        end
-        return areaID
-    end
-
-    -- true / false when Questie can tell, nil when it cannot.
-    function A.RaceClassOk(questID)
-        local P = mod("QuestiePlayer")
-        local races = A.Field(questID, "requiredRaces")
-        local classes = A.Field(questID, "requiredClasses")
-        if P and type(P.HasRequiredRace) == "function" and type(P.HasRequiredClass) == "function" then
-            local okR = pcallVal(P.HasRequiredRace, races)
-            local okC = pcallVal(P.HasRequiredClass, classes)
-            if okR == nil or okC == nil then
-                return nil
-            end
-            return (okR and okC) and true or false
-        end
-        -- No QuestiePlayer: accept only "anyone" or exactly this faction's mask.
-        local L = lib()
-        local masks = L and L.Enum and L.Enum.factionRaceMasks
-        local faction = public(pcallVal(UnitFactionGroup, "player"))
-        local raceOk = (not races) or races == 0
-            or (type(masks) == "table" and faction and masks[faction] == races)
-        local classOk = (not classes) or classes == 0
-        return (raceOk and classOk) and true or false
-    end
-
-    -- Questie's own eligibility check (prereqs, breadcrumbs, exclusives, rep,
-    -- profession, class, race, hidden and blacklisted quests). nil if unavailable.
-    function A.IsDoable(questID)
-        local QDB = mod("QuestieDB")
-        if not (QDB and type(QDB.IsDoable) == "function") then
-            return nil
-        end
-        local ok, v = pcall(QDB.IsDoable, questID)
-        if not ok then
-            return nil
-        end
-        return v and true or false
-    end
-
-    -- true when Questie says this quest level is gray for the character.
-    function A.IsTrivial(questLevel)
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.IsTrivial) == "function" then
-            local ok, v = pcall(QDB.IsTrivial, questLevel)
-            if ok then
-                return v and true or false
-            end
-        end
-        return nil
-    end
-
-    -- XP the character gets now, and where the number came from.
-    function A.RewardXP(questID)
-        local X = mod("QuestXP")
-        if X and type(X.GetQuestLogRewardXP) == "function" and type(X.db) == "table" then
-            local ok, xp = pcall(X.GetQuestLogRewardXP, X, questID, false)
-            xp = ok and asNumber(xp) or nil
-            if xp and xp > 0 then
-                return xp, "Questie XP"
-            end
-        end
-        local L = lib()
-        local sup = L and type(L.Support) == "table" and type(L.Support.Get) == "function" and pcallVal(L.Support.Get, "QuestXP")
-        local row = type(sup) == "table" and type(sup.db) == "table" and sup.db[questID]
-        if type(row) == "table" and asNumber(row[2]) and row[2] > 0 then
-            return row[2], "Questie base XP"
-        end
-        return nil, nil
-    end
-
-    -- Game quest tag through Questie's corrected wrapper: "elite", "dungeon",
-    -- "raid" or nil.
-    function A.Tag(questID)
-        local QDB = mod("QuestieDB")
-        if not (QDB and type(QDB.GetQuestTagInfo) == "function") then
-            return nil
-        end
-        local tagID = asNumber(pcallVal(QDB.GetQuestTagInfo, questID))
-        if tagID == 1 then
-            return "elite"
-        elseif tagID == 81 then
-            return "dungeon"
-        elseif tagID == 62 or tagID == 88 or tagID == 89 then
-            return "raid"
-        end
-        return nil
-    end
-
-    -- Quest giver: { npc or object ID, name, zone area ID, x, y (0-100) } or nil
-    -- when the quest only starts from an item.
-    function A.Giver(questID)
-        local startedBy = A.Field(questID, "startedBy")
-        if type(startedBy) ~= "table" then
-            return nil
-        end
-        local function fromSpawns(spawns)
-            if type(spawns) ~= "table" then
-                return nil
-            end
-            for areaID, points in pairs(spawns) do
-                areaID = asNumber(areaID)
-                if areaID and type(points) == "table" and type(points[1]) == "table" then
-                    return areaID, asNumber(points[1][1]), asNumber(points[1][2])
-                end
-            end
-            return nil
-        end
-        local npcID = firstId(startedBy[1])
-        if npcID then
-            local areaID, x, y = fromSpawns(A.NpcField(npcID, "spawns"))
-            local name = A.NpcField(npcID, "name")
-            return { npc = npcID, name = type(name) == "string" and name or nil, area = areaID, x = x, y = y }
-        end
-        local objID = firstId(startedBy[2])
-        if objID then
-            local areaID, x, y = fromSpawns(A.ObjectField(objID, "spawns"))
-            local name = A.ObjectField(objID, "name")
-            return { object = objID, name = type(name) == "string" and name or nil, area = areaID, x = x, y = y }
-        end
-        return nil
-    end
-
-    -- Quest finisher: { npc or object ID, name, zone area ID } for the first NPC or
-    -- object that turns the quest in, or nil.
-    function A.Finisher(questID)
-        local finishedBy = A.Field(questID, "finishedBy")
-        if type(finishedBy) ~= "table" then
-            return nil
-        end
-        local function firstArea(spawns)
-            if type(spawns) == "table" then
-                for areaID in pairs(spawns) do
-                    return asNumber(areaID)
-                end
-            end
-            return nil
-        end
-        local npcID = firstId(finishedBy[1])
-        if npcID then
-            local name = A.NpcField(npcID, "name")
-            return { npc = npcID, name = type(name) == "string" and name or nil, area = firstArea(A.NpcField(npcID, "spawns")) }
-        end
-        local objID = firstId(finishedBy[2])
-        if objID then
-            local name = A.ObjectField(objID, "name")
-            return { object = objID, name = type(name) == "string" and name or nil, area = firstArea(A.ObjectField(objID, "spawns")) }
-        end
-        return nil
-    end
-
-    function A.ItemField(itemID, key)
-        local L = lib()
-        if L and type(L.Item) == "table" and type(L.Item.Get) == "function" then
-            return public(pcallVal(L.Item.Get, itemID, key))
-        end
-        local QDB = mod("QuestieDB")
-        if QDB and type(QDB.QueryItemSingle) == "function" then
-            return public(pcallVal(QDB.QueryItemSingle, itemID, key))
-        end
-        return nil
-    end
-
-    -- Map points ({ map = uiMapID, x, y } as 0-1) for objective n of a quest,
-    -- read-only (0.5.0, NAV-Q). First Questie's own per-objective spawn list for
-    -- a quest in the log, then the database objectives (creatures, objects, item
-    -- drops, kill credit) matched to the objective text by name. A single-entry
-    -- quest with a single objective needs no name match. Otherwise no match means
-    -- no points: never guesses. Returns points (maybe empty) and a source label.
-    function A.ObjectivePoints(questID, objNum, objText, objCount)
-        local CAP, NPC_CAP = 300, 30
-        local out = {}
-        local function addSpawns(spawns)
-            if type(spawns) ~= "table" then
-                return
-            end
-            for areaID, pts in pairs(spawns) do
-                local uiMap = A.UiMapForArea(asNumber(areaID))
-                if uiMap and type(pts) == "table" then
-                    for _, pt in ipairs(pts) do
-                        if #out >= CAP then
-                            return
-                        end
-                        local px = type(pt) == "table" and asNumber(pt[1])
-                        local py = type(pt) == "table" and asNumber(pt[2])
-                        if px and py and px >= 0 and py >= 0 then
-                            local map, x, y = normalizePoint(uiMap, px / 100, py / 100)
-                            if map then
-                                out[#out + 1] = { map = map, x = x, y = y }
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        local P = mod("QuestiePlayer")
-        local q = P and type(P.currentQuestlog) == "table" and P.currentQuestlog[questID]
-        local obj = type(q) == "table" and type(q.Objectives) == "table" and q.Objectives[objNum]
-        if type(obj) == "table" and type(obj.spawnList) == "table" then
-            for _, sp in pairs(obj.spawnList) do
-                if type(sp) == "table" then
-                    addSpawns(sp.Spawns)
-                end
-                if #out >= CAP then
-                    break
-                end
-            end
-            if #out > 0 then
-                return out, "Questie objective spawns"
-            end
-        end
-        local objectives = A.Field(questID, "objectives")
-        if type(objectives) ~= "table" then
-            return out, nil
-        end
-        local entries = {}
-        local function ids(v)
-            local list = {}
-            if type(v) == "table" then
-                for _, id in pairs(v) do
-                    id = asNumber(id)
-                    if id then
-                        list[#list + 1] = id
-                    end
-                end
-            else
-                local id = asNumber(v)
-                if id then
-                    list[1] = id
-                end
-            end
-            return list
-        end
-        for _, e in pairs(type(objectives[1]) == "table" and objectives[1] or {}) do
-            local id = type(e) == "table" and asNumber(e[1])
-            if id then
-                entries[#entries + 1] = { name = A.NpcField(id, "name"), alt = e[2], npcs = { id }, objs = {}, cls = "creature" }
-            end
-        end
-        for _, e in pairs(type(objectives[2]) == "table" and objectives[2] or {}) do
-            local id = type(e) == "table" and asNumber(e[1])
-            if id then
-                entries[#entries + 1] = { name = A.ObjectField(id, "name"), alt = e[2], npcs = {}, objs = { id }, cls = "object" }
-            end
-        end
-        for _, e in pairs(type(objectives[3]) == "table" and objectives[3] or {}) do
-            local id = type(e) == "table" and asNumber(e[1])
-            if id then
-                entries[#entries + 1] = { name = A.ItemField(id, "name"), alt = e[2],
-                    npcs = ids(A.ItemField(id, "npcDrops")), objs = ids(A.ItemField(id, "objectDrops")), cls = "item" }
-            end
-        end
-        for _, e in pairs(type(objectives[5]) == "table" and objectives[5] or {}) do
-            if type(e) == "table" then
-                local list = ids(e[1])
-                local base = asNumber(e[2])
-                if base then
-                    table.insert(list, 1, base)
-                end
-                local nm = base and A.NpcField(base, "name") or nil
-                entries[#entries + 1] = { name = nm, alt = e[3], npcs = list, objs = {}, cls = "creature" }
-            end
-        end
-        local text = string.lower(tostring(objText or ""))
-        local function matches(e)
-            for _, nm in ipairs({ e.name, e.alt }) do
-                if type(nm) == "string" and nm ~= "" and text ~= "" and string.find(text, string.lower(nm), 1, true) then
-                    return true
-                end
-            end
-            return false
-        end
-        local pick = {}
-        for _, e in ipairs(entries) do
-            if matches(e) then
-                pick[#pick + 1] = e
-            end
-        end
-        if #pick == 0 and #entries == 1 and (objCount or 1) == 1 then
-            pick[1] = entries[1]
-        end
-        -- What the objective is and, for an item, the first mob or object it comes from.
-        local info
-        if pick[1] then
-            info = { cls = pick[1].cls }
-            if pick[1].cls == "item" then
-                local first = pick[1].npcs[1] and A.NpcField(pick[1].npcs[1], "name") or (pick[1].objs[1] and A.ObjectField(pick[1].objs[1], "name"))
-                info.from = type(first) == "string" and first or nil
-            end
-        end
-        for _, e in ipairs(pick) do
-            for k, id in ipairs(e.npcs) do
-                if k > NPC_CAP or #out >= CAP then
-                    break
-                end
-                addSpawns(A.NpcField(id, "spawns"))
-            end
-            for k, id in ipairs(e.objs) do
-                if k > NPC_CAP or #out >= CAP then
-                    break
-                end
-                addSpawns(A.ObjectField(id, "spawns"))
-            end
-        end
-        if #out > 0 then
-            return out, "QuestieDB objective spawns", info
-        end
-        return out, nil
-    end
-
-    -- Forget cached module handles (after a Questie reload or a failed lookup).
-    function A.Reset()
-        mods = {}
-    end
-end
 
 -- Hunting goal for the optimizer: "xp" (default) or "rep" with a faction ID.
--- Stored in settings (a preference, not Questie data).
+-- Stored in settings (a preference).
 function ZF.zoneFeedGoal()
     local s = db().settings
     local goal = s.zoneFeedGoal
@@ -508,7 +33,7 @@ function ZF.zoneFeedGoal()
     return "xp", nil
 end
 
--- Faction IDs and names from Questie's own constants (QuestieDB corrections enum
+-- Faction IDs and names (game faction enum
 -- factions.lua, Classic section). Used when GetFactionInfoByID gives nothing.
 ZF.FACTION_NAMES = {
     [21] = "Booty Bay", [47] = "Ironforge", [54] = "Gnomeregan Exiles", [59] = "Thorium Brotherhood",
@@ -581,8 +106,8 @@ function ZF.zoneFeedAreaName(areaID)
     return nil
 end
 
--- Level-based XP guess for quests with no Questie XP row. Shape of the classic
--- curve, scaled by the same level-gap rule Questie uses on Forever (100/80/60/50%).
+-- Level-based XP guess for quests with no compiled XP row. Shape of the classic
+-- curve, scaled by the level-gap rule used on Forever (100/80/60/50%).
 function ZF.zoneFeedEstimateXP(questLevel, playerLevel)
     local q = tonumber(questLevel) or playerLevel
     local base = 40 + q * q * 2.6
@@ -647,7 +172,6 @@ ZF.zoneFeedCache = {
     pickup = {},        -- questID -> giver info (or false)
     finish = {},        -- questID -> { stop, who } turn-in spot (or false)
     cont = {},          -- uiMapID -> continent map ID (or false)
-    spf = {},           -- "fromMap>toMap" -> minutes from Shortest Path Forever (session only)
 }
 
 ZF.RUN_YARDS_PER_MIN = 450       -- about 7.5 yards a second on foot
@@ -715,10 +239,8 @@ function ZF.worldPos(uiMap, x, y)
 end
 
 -- Minutes to get from the player to a map point (fractions 0-1). Order of trust:
--- same map (map distance), Shortest Path Forever's own Estimate (only with the
--- integration on, out of combat, a few asks per refresh, cached per map pair),
--- world-position distance on one continent, a flat charge for another continent.
--- Returns minutes and how it was worked out.
+-- same map (map distance), world-position distance on one continent, a flat charge
+-- for another continent. Returns minutes and how it was worked out.
 function ZF.travelMinutes(ctx, toMap, tx, ty)
     if not (toMap and tx and ty and ctx and ctx.uiMap and ctx.px and ctx.py) then
         return 8, "guess"
@@ -731,24 +253,6 @@ function ZF.travelMinutes(ctx, toMap, tx, ty)
     local fx, fy, finst = ZF.worldPos(ctx.uiMap, ctx.px, ctx.py)
     local gx, gy, ginst = ZF.worldPos(toMap, tx, ty)
     local other = (finst ~= nil and ginst ~= nil and finst ~= ginst) or (cont1 ~= nil and cont2 ~= nil and cont1 ~= cont2)
-    local key = tostring(ctx.uiMap) .. ">" .. tostring(toMap)
-    local cache = ZF.zoneFeedCache.spf
-    if cache[key] == nil and (ctx.spfBudget or 0) > 0 and not (InCombatLockdown and InCombatLockdown()) then
-        local api = spfApi()
-        if api and type(api.Estimate) == "function" then
-            ctx.spfBudget = ctx.spfBudget - 1
-            local ok, secs = pcall(api.Estimate, ctx.uiMap, ctx.px, ctx.py, toMap, tx, ty)
-            secs = ok and public(secs) or nil
-            if type(secs) == "number" and secs > 0 and secs < 86400 then
-                cache[key] = secs / 60 + 0.5
-            else
-                cache[key] = false
-            end
-        end
-    end
-    if cache[key] then
-        return cache[key], other and "other continent" or "Shortest Path Forever"
-    end
     if other then
         return ZF.OTHER_CONTINENT_MIN, "other continent"
     end
@@ -772,25 +276,28 @@ end
 function ZF.zoneFeedBuildStep()
     local c = ZF.zoneFeedCache
     local ids = c.buildIDs
-    if not ids then
+    local Own = QM.Data and QM.Data.Own
+    if not ids or not (Own and Own.HasData()) then
         c.building = false
         return
     end
     local last = math.min(#ids, c.buildPos + ZF.ZONE_FEED_BATCH)
     for n = c.buildPos + 1, last do
         local qid = ids[n]
-        local zos = asNumber(QuestieFeedAdapter.Field(qid, "zoneOrSort"))
-        local lvl = asNumber(QuestieFeedAdapter.Field(qid, "questLevel"))
-        local req = asNumber(QuestieFeedAdapter.Field(qid, "requiredLevel"))
-        local maxL = asNumber(QuestieFeedAdapter.Field(qid, "requiredMaxLevel"))
-        c.catalogDraft[#c.catalogDraft + 1] = {
-            id = qid,
-            zone = (zos and zos > 0) and QuestieFeedAdapter.ZoneArea(zos) or nil,
-            sort = zos,
-            req = req or 0,
-            lvl = lvl or req or 0,
-            max = maxL or 0,
-        }
+        local f = Own.Facts(qid)
+        if f then
+            local giverMap = f.giver and f.giver.uiMapId or nil
+            local map = giverMap or f.questZone or (f.turnIn and f.turnIn.uiMapId) or nil
+            c.catalogDraft[#c.catalogDraft + 1] = {
+                id = qid,
+                zone = map,
+                uiMapId = map,
+                req = f.requiredLevel or 0,
+                lvl = f.level or f.requiredLevel or 0,
+                max = 0,
+                available = f.available,
+            }
+        end
     end
     c.buildPos = last
     if last >= #ids then
@@ -810,13 +317,17 @@ function ZF.zoneFeedBuildStep()
     end
 end
 
--- Start the time-sliced catalog build once per session (or after Questie loads).
+-- Build the catalog from our Tier 1 compiled tables (QM.Data.Own).
 function ZF.zoneFeedEnsureCatalog()
     local c = ZF.zoneFeedCache
     if c.catalog or c.building then
         return c.catalog ~= nil
     end
-    local ids, source = QuestieFeedAdapter.QuestIDs()
+    local Own = QM.Data and QM.Data.Own
+    if not (Own and Own.HasData()) then
+        return false
+    end
+    local ids = Own.AllQuestIds()
     if type(ids) ~= "table" or #ids == 0 then
         return false
     end
@@ -824,7 +335,7 @@ function ZF.zoneFeedEnsureCatalog()
     c.buildIDs = ids
     c.buildPos = 0
     c.catalogDraft = {}
-    c.catalogSource = source
+    c.catalogSource = "Questmeister"
     if C_Timer and C_Timer.After then
         C_Timer.After(0, ZF.zoneFeedBuildStep)
     else
@@ -859,65 +370,25 @@ function ZF.zoneFeedIsCompleted(qid, completed, haveList)
     return false
 end
 
+-- Same gray rule as Logic/Rules.lua: a quest is gray when level - quest level > grayCutoff.
+-- Returns the lowest quest level that is not gray (callers compare quest level < this).
 function ZF.zoneFeedGrayLevel(playerLevel)
-    if playerLevel <= 5 then
-        return 0
-    elseif playerLevel <= 39 then
-        return playerLevel - math.floor(playerLevel / 10) - 5
-    end
-    return playerLevel - math.floor(playerLevel / 5) - 1
+    local Rules = QM.Logic and QM.Logic.Rules
+    local cut = Rules and Rules.defaults and Rules.defaults.grayCutoff or 5
+    return playerLevel - cut
 end
 
--- Prereq checks used only when Questie's IsDoable is unavailable.
-function ZF.zoneFeedPrereqsOk(qid, completed, inLog)
-    local F = QuestieFeedAdapter.Field
-    local single = F(qid, "preQuestSingle")
-    if type(single) == "table" and #single > 0 then
-        local any = false
-        for _, p in ipairs(single) do
-            if completed[p] then
-                any = true
-            end
-        end
-        if not any then
-            return false, "earlier quest not done"
-        end
-    end
-    local group = F(qid, "preQuestGroup")
-    if type(group) == "table" then
-        for _, p in ipairs(group) do
-            if p > 0 and not completed[p] then
-                return false, "earlier quests not done"
-            end
-        end
-    end
-    local excl = F(qid, "exclusiveTo")
-    if type(excl) == "table" then
-        for _, p in ipairs(excl) do
-            if completed[p] or inLog[p] then
-                return false, "an exclusive quest is done or in the log"
-            end
-        end
-    end
-    local nextQ = F(qid, "nextQuestInChain")
-    if nextQ and nextQ > 0 and (completed[nextQ] or inLog[nextQ]) and F(qid, "breadcrumbForQuestId") == nextQ then
-        return false, "breadcrumb no longer needed"
-    end
-    local parent = F(qid, "parentQuest")
-    if parent and parent > 0 and not inLog[parent] then
-        return false, "needs its parent quest in the log"
-    end
-    if F(qid, "requiredSkill") then
-        return false, "needs a profession"
-    end
-    local minRep = F(qid, "requiredMinRep")
-    if type(minRep) == "table" and (tonumber(minRep[2]) or 0) > 0 then
-        return false, "needs reputation"
-    end
-    return true
+-- The player's faction ("A"/"H"), race token and class token, for eligibility.
+function ZF.zoneFeedPlayerIdentity()
+    local fac = UnitFactionGroup and public(pcallVal(UnitFactionGroup, "player")) or nil
+    local faction = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    local race = UnitRace and select(2, pcallVal(UnitRace, "player")) or nil
+    local class = UnitClass and select(2, pcallVal(UnitClass, "player")) or nil
+    return faction, public(race), public(class)
 end
 
--- Full eligibility for one quest. Returns ok, reason.
+-- Full eligibility for one quest using our Tier 1 tables and Logic/Eligible.lua.
+-- Returns ok, reason.
 function ZF.zoneFeedEligible(entry, ctx)
     local qid = entry.id
     if ctx.inLog[qid] then
@@ -926,45 +397,58 @@ function ZF.zoneFeedEligible(entry, ctx)
     if ZF.zoneFeedIsCompleted(qid, ctx.completed, ctx.haveCompletedList) then
         return false, "already completed"
     end
-    local lvl = ctx.level
-    local req = entry.req or 0
-    if req > lvl then
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts(qid) or nil
+    local avail = (entry.available ~= nil) and entry.available or (f and f.available)
+    if avail == "no" then
+        return false, "not available"
+    end
+    local lvl = ctx.level or 1
+    local req = entry.req or (f and f.requiredLevel) or 0
+    local Eligible = QM.Logic and QM.Logic.Eligible
+    if Eligible and Eligible.Check then
+        local okE, whyE = Eligible.Check(
+            { id = qid, minLevel = req, faction = f and f.faction, races = f and f.races, classes = f and f.classes },
+            { level = lvl, completed = ctx.completed, faction = ctx.faction, race = ctx.race, class = ctx.class },
+            { inLog = false }
+        )
+        if not okE then
+            if whyE == "level" then return false, "needs level " .. tostring(req) end
+            return false, tostring(whyE)
+        end
+    elseif req > lvl then
         return false, "needs level " .. tostring(req)
     end
     if (entry.max or 0) > 0 and lvl > entry.max then
         return false, "you are above its level cap " .. tostring(entry.max)
     end
-    local ql = entry.lvl or req
+    -- Prerequisites and exclusive quests, same rules as Logic/Rules.lua Rules.Check.
+    if f then
+        local done = ctx.completed or {}
+        local function anyDone(list, set)
+            for _, id in ipairs(list or {}) do
+                if set[id] then return true end
+            end
+            return false
+        end
+        if f.prereqsAll then
+            for _, id in ipairs(f.prereqsAll) do
+                if not done[id] then return false, "prereq" end
+            end
+        end
+        if f.prereqsAny and #f.prereqsAny > 0 and not anyDone(f.prereqsAny, done) then
+            return false, "prereq"
+        end
+        if f.exclusive and (anyDone(f.exclusive, done) or anyDone(f.exclusive, ctx.inLog or {})) then
+            return false, "exclusive"
+        end
+    end
+    local ql = entry.lvl or (f and f.level) or req
     if ql >= lvl + 5 then
         return false, "red (level " .. tostring(ql) .. "), too hard for now"
     end
-    if ql > 0 then
-        local trivial = QuestieFeedAdapter.IsTrivial(ql)
-        if trivial == nil then
-            trivial = ql < ctx.gray
-        end
-        if trivial then
-            return false, "gray (too low for XP)"
-        end
-    end
-    local rc = QuestieFeedAdapter.RaceClassOk(qid)
-    if rc == false then
-        return false, "wrong race or class"
-    end
-    if (entry.sort or 0) < 0 then
-        -- 0.5.0: Pick Up is geographic zones only. Holiday, class and profession
-        -- quests (negative zoneOrSort) never enter the zone tree, even when
-        -- Questie's IsDoable says they are available.
-        return false, "class, profession or holiday quest (kept out of Pick Up)"
-    end
-    local doable = QuestieFeedAdapter.IsDoable(qid)
-    if doable == false then
-        return false, "Questie says not available yet (earlier quest, reputation, profession or hidden)"
-    elseif doable == nil then
-        local ok, why = ZF.zoneFeedPrereqsOk(qid, ctx.completed, ctx.inLog)
-        if not ok then
-            return false, why
-        end
+    if ql > 0 and ql < ctx.gray then
+        return false, "gray (too low for XP)"
     end
     return true
 end
@@ -974,29 +458,49 @@ end
 -- hunting goal (reputation for a faction) can lift quests that pay that faction.
 function ZF.zoneFeedScore(entry, ctx)
     local qid = entry.id
-    local xp, xpSource = QuestieFeedAdapter.RewardXP(qid)
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts(qid) or nil
+    if not f then
+        return nil, "not in Questmeister data"
+    end
+    local xp = f.xp
+    local xpSource = "Questmeister data"
     local estimated = false
-    if not xp then
-        xp = ZF.zoneFeedEstimateXP(entry.lvl, ctx.level)
-        estimated = true
-        xpSource = "level estimate"
+    if not xp or xp <= 0 then
+        local Estimate = QM.Logic and QM.Logic.Estimate
+        if Estimate and Estimate.CurrencyQuest and Estimate.CurrencyQuest(f) then
+            -- Currency, repeatable and event turn-ins carry no XP in the data.
+            xp = Estimate.CURRENCY_XP or 0
+            xpSource = "no XP in Questmeister data"
+        elseif Estimate and Estimate.EmptyShell and Estimate.EmptyShell(f) then
+            xp = 0
+            xpSource = "no XP and no objectives"
+        else
+            xp = ZF.zoneFeedEstimateXP(entry.lvl or f.level or ctx.level, ctx.level)
+            estimated = true
+            xpSource = "level estimate"
+        end
     end
-    local giver = ZF.zoneFeedCache.pickup[qid]
-    if giver == nil then
-        giver = QuestieFeedAdapter.Giver(qid) or false
-        ZF.zoneFeedCache.pickup[qid] = giver
+    local g = f.giver
+    if not (g and g.uiMapId and g.x and g.y) then
+        return nil, "no giver location in Questmeister data"
     end
-    if not giver then
-        return nil, "starts from an item drop (no giver to route to)"
-    end
-    local zone = (giver.area and QuestieFeedAdapter.ZoneArea(giver.area)) or entry.zone
-    local tag = QuestieFeedAdapter.Tag(qid)
+    local giver = {
+        uiMapId = g.uiMapId,
+        map = g.uiMapId,
+        x = g.x * 100,
+        y = g.y * 100,
+        name = g.name or g.actor,
+    }
+    local zone = g.uiMapId or f.questZone or entry.zone
+    local tag = f.tag
     if (tag == "dungeon" or tag == "raid") and not dungeonQuestsIncluded() then
         return nil, "dungeon or raid quest (Include dungeon and raid quests is off)"
     end
-    local objectives = ZF.zoneFeedObjectiveCount(QuestieFeedAdapter.Field(qid, "objectives"))
-    -- 0.6.3: the formula time is blended with what the player's characters really took
-    -- (NAV.QT), or scaled by the account-wide speed factor when this quest has no samples.
+    if tag == "pvp" then
+        return nil, "PvP quest"
+    end
+    local objectives = type(f.objectives) == "table" and #f.objectives or 0
     local formulaMin = (objectives == 0) and 2 or (3 + objectives * 3)
     local minutes, timeSrc, timeRuns, timeFactor = formulaMin, "estimate", 0, nil
     if NAV.QT and NAV.QT.minutesFor then
@@ -1005,80 +509,67 @@ function ZF.zoneFeedScore(entry, ctx)
             minutes, timeSrc, timeRuns, timeFactor = qm, qs, qn, qf
         end
     end
-    local here = zone and ctx.zoneArea and zone == ctx.zoneArea
-    local giverMap = giver.area and QuestieFeedAdapter.UiMapForArea(giver.area)
-    local travel, travelHow = ZF.travelMinutes(ctx, giverMap, giver.x and giver.x / 100, giver.y and giver.y / 100)
+    local here = zone and ctx.uiMap and zone == ctx.uiMap
+    local travel, travelHow = ZF.travelMinutes(ctx, g.uiMapId, g.x, g.y)
     if travelHow == "guess" and here then
         travel = 2
     end
     minutes = minutes + travel
     local xpPerMin = xp / minutes
     local score = xpPerMin
-    local repText
-    local reps = QuestieFeedAdapter.Field(qid, "reputationReward")
-    local goalRep = 0
-    if type(reps) == "table" then
-        for _, pair in ipairs(reps) do
-            if type(pair) == "table" and tonumber(pair[2]) and pair[2] > 0 then
-                if ctx.goal == "rep" and pair[1] == ctx.goalFaction then
-                    goalRep = goalRep + pair[2]
-                end
-                if not repText then
-                    repText = string.format("+%d %s", pair[2], tostring(ZF.zoneFeedFactionName(pair[1])))
-                end
-            end
-        end
-    end
-    if ctx.goal == "rep" then
-        if goalRep > 0 then
-            score = goalRep * 10 / minutes + xpPerMin * 0.1
-            repText = string.format("+%d %s", goalRep, tostring(ZF.zoneFeedFactionName(ctx.goalFaction)))
-        else
-            score = xpPerMin * 0.1
-        end
-    end
     if estimated then
-        score = score * 0.8 -- a guessed XP number counts for less than Questie's
+        score = score * 0.8
     end
     local hard = (entry.lvl or 0) >= ctx.level + 3
     if hard then
         score = score * 0.6
     end
+    -- Red quests (6 or more levels above the player) keep a small share, as in the optimizer.
+    local EstimateR = QM.Logic and QM.Logic.Estimate
+    if EstimateR and EstimateR.RedQuest and EstimateR.RedQuest({ level = entry.lvl or f.level }, ctx.level, false) then
+        score = score * (EstimateR.RED_FACTOR or 0.1)
+    end
     local elite = (tag == "elite")
     if elite and eliteGoesLast(entry.lvl) then
         score = score * 0.3
     end
-    local next1 = QuestieFeedAdapter.Field(qid, "nextQuestInChain")
-    local opensChain = next1 and next1 > 0
-    if opensChain then
-        score = score * 1.1
+    -- Guide favor: the same faded multiplier the optimizer applies to work time (Estimate.Favor).
+    -- A populated table is active, so a quest with no row counts as absent from both guides.
+    local favor, favorMul
+    do
+        local F = QM.Data and QM.Data.GuideFavor
+        local Estimate = QM.Logic and QM.Logic.Estimate
+        if F and Estimate and Estimate.Favor and type(F.rows) == "table" and F.Select then
+            local active = #F.rows > 0
+            -- No level filter: the row's own band drives the level fade in Estimate.Favor.
+            local row = F.Select({ qid })[1]
+            favor, _, favorMul = Estimate.Favor(row, ctx.level or 1, active, f.level)
+            if type(favorMul) == "number" and favorMul > 0 then score = score * favorMul end
+        end
     end
     local reasonParts = {}
     reasonParts[#reasonParts + 1] = string.format("%s%d XP", estimated and "~" or "", xp)
-    reasonParts[#reasonParts + 1] = string.format("~%d min (%s)", math.floor(minutes + 0.5), NAV.QT.label(timeSrc, timeRuns, timeFactor))
+    reasonParts[#reasonParts + 1] = string.format("~%d min (%s)", math.floor(minutes + 0.5),
+        (NAV.QT and NAV.QT.label) and NAV.QT.label(timeSrc, timeRuns, timeFactor) or tostring(timeSrc))
     reasonParts[#reasonParts + 1] = string.format("%d XP/min", math.floor(xpPerMin + 0.5))
     if travelHow == "other continent" then
         reasonParts[#reasonParts + 1] = "other continent"
     end
-    if repText then
-        reasonParts[#reasonParts + 1] = repText
-    end
     if hard then
         reasonParts[#reasonParts + 1] = "hard, level " .. tostring(entry.lvl)
     end
-    if opensChain then
-        reasonParts[#reasonParts + 1] = "opens a chain"
-    end
+    local zoneName = ZF.mapName(zone) or ("Zone " .. tostring(zone))
     return {
         timeSrc = timeSrc,
         timeRuns = timeRuns,
         timeFactor = timeFactor,
         questID = qid,
-        title = tostring(QuestieFeedAdapter.Field(qid, "name") or ("Quest " .. tostring(qid))),
-        level = entry.lvl,
-        reqLevel = entry.req,
+        title = tostring(f.name or ("Quest " .. tostring(qid))),
+        level = entry.lvl or f.level,
+        reqLevel = entry.req or f.requiredLevel,
         zoneArea = zone,
-        zone = ZF.zoneFeedAreaName(zone),
+        uiMapId = zone,
+        zone = zoneName,
         giver = giver,
         xp = xp,
         xpSource = xpSource,
@@ -1095,22 +586,24 @@ end
 
 -- A quest in the log that is ready to turn in (questReadyForTurnIn), scored in the
 -- same units as the picks: reward XP over minutes. Minutes are the trip to the
--- finisher (turnInStopFor: Questie finishedBy, then ForeverDB) plus a minute to
+-- finisher (turnInStopFor: our compiled turn-in spot) plus a minute to
 -- hand in. No objective time. Returns the record, or nil.
 function ZF.zoneFeedTurnInRec(row, ctx)
     local qid = asNumber(row and row.questID)
     if not qid then
         return nil
     end
-    local F = QuestieFeedAdapter.Field
-    local title = tostring(row.title or F(qid, "name") or ("Quest " .. tostring(qid)))
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts(qid) or nil
+    local title = tostring(row.title or (f and f.name) or ("Quest " .. tostring(qid)))
     local qlevel = asNumber(row.level)
     if not qlevel or qlevel <= 0 then
-        qlevel = asNumber(F(qid, "questLevel")) or ctx.level
+        qlevel = (f and f.level) or ctx.level
     end
-    local xp, xpSource = QuestieFeedAdapter.RewardXP(qid)
+    local xp = f and f.xp or nil
+    local xpSource = "Questmeister data"
     local estimated = false
-    if not xp then
+    if not xp or xp <= 0 then
         xp = ZF.zoneFeedEstimateXP(qlevel, ctx.level)
         estimated = true
         xpSource = "level estimate"
@@ -1119,7 +612,7 @@ function ZF.zoneFeedTurnInRec(row, ctx)
     local fin = c.finish[qid]
     if fin == nil then
         local okS, stop = pcall(turnInStopFor, qid, title)
-        fin = { stop = (okS and stop) or false, who = QuestieFeedAdapter.Finisher(qid) or false }
+        fin = { stop = (okS and stop) or false, who = (f and f.turnIn) or false }
         c.finish[qid] = fin
     end
     local stop = fin.stop or nil
@@ -1132,33 +625,11 @@ function ZF.zoneFeedTurnInRec(row, ctx)
     local minutes = travel + ZF.TURN_IN_MIN
     local xpPerMin = xp / minutes
     local score = xpPerMin
-    local repText, goalRep = nil, 0
-    local reps = F(qid, "reputationReward")
-    if type(reps) == "table" then
-        for _, pair in ipairs(reps) do
-            if type(pair) == "table" and tonumber(pair[2]) and pair[2] > 0 then
-                if ctx.goal == "rep" and pair[1] == ctx.goalFaction then
-                    goalRep = goalRep + pair[2]
-                end
-                if not repText then
-                    repText = string.format("+%d %s", pair[2], tostring(ZF.zoneFeedFactionName(pair[1])))
-                end
-            end
-        end
-    end
-    if ctx.goal == "rep" then
-        if goalRep > 0 then
-            score = goalRep * 10 / minutes + xpPerMin * 0.1
-            repText = string.format("+%d %s", goalRep, tostring(ZF.zoneFeedFactionName(ctx.goalFaction)))
-        else
-            score = xpPerMin * 0.1
-        end
-    end
     if estimated then
         score = score * 0.8
     end
-    local who = fin.who and fin.who.name or nil
-    local zoneName = (stop and ZF.mapName(asNumber(stop.map))) or (fin.who and ZF.zoneFeedAreaName(fin.who.area)) or nil
+    local who = fin.who and (fin.who.name or fin.who.actor) or nil
+    local zoneName = (stop and ZF.mapName(asNumber(stop.map))) or nil
     local where
     if who and zoneName then
         where = string.format("turn in at %s, %s", who, zoneName)
@@ -1171,9 +642,6 @@ function ZF.zoneFeedTurnInRec(row, ctx)
         string.format("%d XP/min", math.floor(xpPerMin + 0.5)) }
     if how == "other continent" then
         parts[#parts + 1] = "other continent"
-    end
-    if repText then
-        parts[#parts + 1] = repText
     end
     return {
         questID = qid,
@@ -1198,19 +666,17 @@ end
 -- { status, message, current = { rows }, others = { { zone, rows } }, zoneArea, considered }
 function ZF.zoneFeedCompute(logRows)
     local c = ZF.zoneFeedCache
-    local status, msg = QuestieFeedAdapter.Status()
-    c.status, c.statusMsg = status, msg
-    if status ~= "ok" then
-        if status ~= "loading" then
-            QuestieFeedAdapter.Reset()
-        end
-        return { status = status, message = msg, current = {}, others = {} }
+    local Own = QM.Data and QM.Data.Own
+    if not (Own and Own.HasData()) then
+        c.status, c.statusMsg = "loading", "Questmeister data is still loading."
+        return { status = "loading", message = c.statusMsg, current = {}, others = {} }
     end
+    c.status, c.statusMsg = "ok", nil
     if InCombatLockdown and InCombatLockdown() and c.result then
-        return c.result -- no Questie reads in combat; show the last ranking
+        return c.result
     end
     if not ZF.zoneFeedEnsureCatalog() then
-        return { status = "building", message = "Zone Feed is reading Questie's quest list. It fills in within a few seconds.", current = {}, others = {} }
+        return { status = "building", message = "Zone Feed is reading Questmeister's quest list. It fills in within a few seconds.", current = {}, others = {} }
     end
     local level = playerLevelNow()
     local inLog = {}
@@ -1224,7 +690,7 @@ function ZF.zoneFeedCompute(logRows)
     table.sort(logSig)
     local completed, completedCount, haveList = ZF.zoneFeedCompletedSet()
     local uiMap, px, py = ZF.zoneFeedPlayerSpot()
-    local zoneArea = QuestieFeedAdapter.ZoneArea(QuestieFeedAdapter.AreaForUiMap(uiMap))
+    local zoneArea = uiMap
     local goal, goalFaction = ZF.zoneFeedGoal()
     local spot = (px and py) and (tostring(math.floor(px * 10)) .. "," .. tostring(math.floor(py * 10))) or "?"
     local sig = table.concat({
@@ -1234,9 +700,11 @@ function ZF.zoneFeedCompute(logRows)
     if c.result and c.signature == sig then
         return c.result
     end
+    local pFaction, pRace, pClass = ZF.zoneFeedPlayerIdentity()
     local ctx = {
         level = level,
         gray = ZF.zoneFeedGrayLevel(level),
+        faction = pFaction, race = pRace, class = pClass,
         inLog = inLog,
         completed = completed,
         haveCompletedList = haveList,
@@ -1246,12 +714,10 @@ function ZF.zoneFeedCompute(logRows)
         py = py,
         goal = goal,
         goalFaction = goalFaction,
-        spfBudget = 6,
     }
     local byZone = {}
     local considered = 0
     for _, entry in ipairs(c.catalog) do
-        -- cheap level range first, so the full check only runs on real candidates
         if (entry.req or 0) <= level and (entry.lvl or 0) >= ctx.gray - 1 then
             local ok = ZF.zoneFeedEligible(entry, ctx)
             if ok then
@@ -1286,7 +752,7 @@ function ZF.zoneFeedCompute(logRows)
         if area == zoneArea then
             current = list
         else
-            others[#others + 1] = { zoneArea = area, zone = ZF.zoneFeedAreaName(area) or ("Zone " .. tostring(area)), rows = list, best = list[1].score }
+            others[#others + 1] = { zoneArea = area, uiMapId = area, zone = ZF.mapName(area) or ("Zone " .. tostring(area)), rows = list, best = list[1].score }
         end
     end
     table.sort(others, function(a, b)
@@ -1295,7 +761,6 @@ function ZF.zoneFeedCompute(logRows)
         end
         return tostring(a.zone) < tostring(b.zone)
     end)
-    -- Ready-to-turn-in log quests, grouped by the zone header they sit under.
     local turnins = {}
     for _, row in ipairs(logRows or {}) do
         local key = row.questID and questZoneKey(row.zone)
@@ -1325,7 +790,8 @@ function ZF.zoneFeedCompute(logRows)
         current = current,
         others = others,
         zoneArea = zoneArea,
-        zone = ZF.zoneFeedAreaName(zoneArea),
+        uiMapId = uiMap,
+        zone = ZF.mapName(uiMap),
         considered = considered,
         goal = goal,
         goalFaction = goalFaction,
@@ -1348,25 +814,24 @@ function ZF.zoneFeedExplain(qid)
         print(P .. "usage: /questmeister feed why <questID>")
         return
     end
-    local status, msg = QuestieFeedAdapter.Status()
-    if status ~= "ok" then
-        print(P .. "Zone Feed: " .. tostring(msg))
+    local Own = QM.Data and QM.Data.Own
+    if not (Own and Own.HasData()) then
+        print(P .. "Zone Feed: Questmeister data is still loading.")
         return
     end
-    local F = QuestieFeedAdapter.Field
-    local name = F(qid, "name")
-    if not name then
-        print(P .. "quest " .. tostring(qid) .. " is not in Questie's database")
+    local f = Own.Facts(qid)
+    if not f then
+        print(P .. "quest " .. tostring(qid) .. " is not in Questmeister's database")
         return
     end
-    local zos = asNumber(F(qid, "zoneOrSort"))
+    local name = f.name or ("Quest " .. tostring(qid))
     local entry = {
         id = qid,
-        zone = (zos and zos > 0) and QuestieFeedAdapter.ZoneArea(zos) or nil,
-        sort = zos,
-        req = asNumber(F(qid, "requiredLevel")) or 0,
-        lvl = asNumber(F(qid, "questLevel")) or 0,
-        max = asNumber(F(qid, "requiredMaxLevel")) or 0,
+        zone = (f.giver and f.giver.uiMapId) or f.questZone,
+        req = f.requiredLevel or 0,
+        lvl = f.level or 0,
+        max = 0,
+        available = f.available,
     }
     local inLog = {}
     local logRowsNow = readLiveQuestLog()
@@ -1377,12 +842,14 @@ function ZF.zoneFeedExplain(qid)
     local level = playerLevelNow()
     local uiMap, px, py = ZF.zoneFeedPlayerSpot()
     local goal, goalFaction = ZF.zoneFeedGoal()
+    local pFaction, pRace, pClass = ZF.zoneFeedPlayerIdentity()
     local ctx = {
         level = level, gray = ZF.zoneFeedGrayLevel(level), inLog = inLog, completed = completed,
-        haveCompletedList = haveList, zoneArea = QuestieFeedAdapter.ZoneArea(QuestieFeedAdapter.AreaForUiMap(uiMap)),
-        uiMap = uiMap, px = px, py = py, goal = goal, goalFaction = goalFaction, spfBudget = 2,
+        faction = pFaction, race = pRace, class = pClass,
+        haveCompletedList = haveList, zoneArea = uiMap,
+        uiMap = uiMap, px = px, py = py, goal = goal, goalFaction = goalFaction,
     }
-    print(string.format("%s%s (%d): level %d, needs %d, quest zone %s", P, tostring(name), qid, entry.lvl, entry.req, tostring(ZF.zoneFeedAreaName(entry.zone) or entry.zone or "none")))
+    print(string.format("%s%s (%d): level %d, needs %d, quest zone %s", P, tostring(name), qid, entry.lvl, entry.req, tostring(ZF.mapName(entry.zone) or entry.zone or "none")))
     if inLog[qid] then
         local logRow
         for _, row in ipairs(logRowsNow) do
@@ -1481,27 +948,16 @@ function ZF.zoneFeedHeaderCounts(g)
 end
 
 -- Route a recommendation to its quest giver (never to a turn-in: it is not in
--- the log). Same SPF gate as the quest log rows.
+-- the log). Same gate as the quest log rows.
 function ZF.routeZoneFeedRow(rec)
     if type(rec) ~= "table" then
         return nil
     end
     local title = tostring(rec.title or ("Quest " .. tostring(rec.questID or "?")))
-    if not settingOn("shortestPathIntegration", false) then
-        print("|cff88ccffQuestmeister|r turn on Shortest Path Forever integration on the settings panel to route.")
-        return nil
-    end
-    if not spfApi() then
-        print("|cff88ccffQuestmeister|r Shortest Path Forever is not loaded, or it has no Navigate API.")
-        return nil
-    end
     local giverTitle = title .. " (giver)"
-    local stop = questGiverStop(rec.questID)
-    local source = "QuestieDB quest giver"
-    if not stop then
-        stop = qfSeenGiverStop(rec.questID, giverTitle)
-        source = "ForeverDB qfSeen quest giver"
-    end
+    local Own = QM.Data and QM.Data.Own
+    local stop = Own and Own.GiverStop and Own.GiverStop(rec.questID, giverTitle) or nil
+    local source = "Questmeister data"
     if not stop then
         print(string.format("|cff88ccffQuestmeister|r no verified giver location for %s (%s). Not inventing a route.", title, tostring(rec.questID)))
         return nil
@@ -1512,7 +968,7 @@ function ZF.routeZoneFeedRow(rec)
         print(string.format("|cff88ccffQuestmeister|r routing to %s (%s) on map %s at %.1f, %.1f (%s)",
             giverTitle, tostring(rec.questID), tostring(stop.map), (tonumber(stop.x) or 0) * 100, (tonumber(stop.y) or 0) * 100, source))
     else
-        print("|cff88ccffQuestmeister|r " .. tostring(whyNav or "Shortest Path Forever did not accept that route."))
+        print("|cff88ccffQuestmeister|r " .. tostring(whyNav or "could not route to that quest."))
     end
     return accepted
 end
@@ -1687,7 +1143,6 @@ Questmeister = Questmeister or {}
 Questmeister.ZoneFeed = function()
     return ZF.zoneFeedCompute(readLiveQuestLog())
 end
-Questmeister.ZoneFeedAdapter = QuestieFeedAdapter
 -- Route to the Nth entry on the current zone's ranked list: the giver for a
 -- pickup, the finisher for a ready turn-in (through the quest log route path).
 Questmeister.RouteZoneFeedPick = function(n)
@@ -1715,5 +1170,47 @@ end
 
 
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
-QM.QuestieFeedAdapter = QuestieFeedAdapter
 QM.ZF = ZF
+
+-- Optimizer candidates: drop quests the rules or eligibility reject, before the nearest-N cutoff.
+function ZF.filterCandidates(list)
+    local Own = QM.Data and QM.Data.Own
+    local Logic = QM.Logic or {}
+    local Rules, Eligible = Logic.Rules, Logic.Eligible
+    if not (Own and Own.Facts) or type(list) ~= "table" then return list end
+    local level = playerLevelNow()
+    local completed = {}
+    if ZF.zoneFeedCompletedSet then
+        local ok, set = pcall(ZF.zoneFeedCompletedSet)
+        if ok and type(set) == "table" then completed = set end
+    end
+    local inLog = {}
+    local rows = QM.readLiveQuestLog and QM.readLiveQuestLog() or {}
+    for _, row in ipairs(type(rows) == "table" and rows or {}) do
+        if row.questID then inLog[row.questID] = true end
+    end
+    local faction, race, class = ZF.zoneFeedPlayerIdentity()
+    local state = { level = level, completed = completed, inLog = inLog }
+    local player = { level = level, completed = completed, faction = faction, race = race, class = class }
+    local kept = {}
+    for _, c in ipairs(list) do
+        local f = Own.Facts(c.questId)
+        local keep = f ~= nil
+        if keep and Rules and Rules.Check then
+            local rules = Rules.defaults
+            if Rules.Merge then
+                -- The player's "Show elite quests" setting decides whether elite quests stay candidates.
+                local showElites = QM.eliteQuestsShown and QM.eliteQuestsShown() and true or false
+                rules = Rules.Merge({ dungeons = dungeonQuestsIncluded and dungeonQuestsIncluded() or false,
+                    groupElites = showElites })
+            end
+            keep = Rules.Check(f, state, rules) and true or false
+        end
+        if keep and Eligible and Eligible.Check and not inLog[c.questId] then
+            keep = Eligible.Check({ id = c.questId, minLevel = f.requiredLevel, faction = f.faction,
+                races = f.races, classes = f.classes, available = f.available }, player, { inLog = false }) and true or false
+        end
+        if keep then kept[#kept + 1] = c end
+    end
+    return kept
+end

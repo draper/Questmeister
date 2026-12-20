@@ -1,4 +1,4 @@
--- Questmeister QuestLog.lua
+-- Questmeister QuestLog.lua.
 local _, QM = ...
 local QUESTLOG_DEFAULTS, asNumber, eliteGoesLast, pcallVal, public, questPickList = QM.QUESTLOG_DEFAULTS, QM.asNumber, QM.eliteGoesLast, QM.pcallVal, QM.public, QM.questPickList
 local settingOn = QM.settingOn
@@ -148,7 +148,7 @@ local function rankQuestZones(rows, candidates, label)
     return out
 end
 
--- Live elite tag from the quest log APIs already used here. Not a ForeverDB lookup.
+-- Live elite tag from the quest log APIs already used here. From the game only.
 -- Checks C_QuestLog.GetInfo fields, C_QuestLog.GetQuestTagInfo, GetQuestTagInfo,
 -- and GetQuestLogTitle's quest tag (the classic "Elite" string). Tag id 1 is Elite.
 local function liveQuestIsElite(info, questID, logIndex)

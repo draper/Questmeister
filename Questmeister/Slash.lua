@@ -1,15 +1,100 @@
 -- Questmeister Slash.lua (new in the split).
 local _, QM = ...
-local ADDON_NAME, INTEGRATION_DEFAULTS, INTEGRATION_LABELS, NAV, QuestieFeedAdapter, ZF = QM.ADDON_NAME, QM.INTEGRATION_DEFAULTS, QM.INTEGRATION_LABELS, QM.NAV, QM.QuestieFeedAdapter, QM.ZF
+local ADDON_NAME, INTEGRATION_DEFAULTS, INTEGRATION_LABELS, NAV, ZF = QM.ADDON_NAME, QM.INTEGRATION_DEFAULTS, QM.INTEGRATION_LABELS, QM.NAV, QM.ZF
 local db, eliteQuestsShown, log, printQuestZoneLog, selectQuestPick = QM.db, QM.eliteQuestsShown, QM.log, QM.printQuestZoneLog, QM.selectQuestPick
 local setEliteQuestsShown, settingOn, toggleQuestLogFrame, toggleQuestPickFrame = QM.setEliteQuestsShown, QM.settingOn, QM.toggleQuestLogFrame, QM.toggleQuestPickFrame
 
 -- Questmeister options page, slash commands and start-up.
--- Slash branches are the optimizer branches, under /questmeister, plus verbose and picker. Macro convention: the Questmeister
+-- Slash branches: the optimizer commands, plus verbose and picker. Macro convention: the Questmeister
 -- prefix goes only in macro names (for example "QM Quests"); macro text calls the real
 -- command (/questmeister quests). Questmeister never creates or edits macros itself.
 
 local P = "|cff88ccffQuestmeister|r "
+
+-- Optimizer engine bridge: /qm plan and /qm engine go to the engine as CommandRun; its notices,
+-- the engine setting and its tracker order come back here. Chat lines only, no new frame.
+local engineBoot, engineCmds = nil, 0
+local function engineStart()
+    if engineBoot ~= nil then return engineBoot end
+    local bus, events = QM.Bus, QM.Events
+    if not (bus and events and events.byName and events.byName.QuestCandidatesRead) then return nil end
+    local function rebuild()
+        if NAV and NAV.LS and NAV.LS.queueRebuild then pcall(NAV.LS.queueRebuild, "engine") end
+    end
+    local ok = pcall(function()
+        local pres = bus.Port("Presentation")
+        pres.Subscribe("NoticeRaised", function(n)
+            if type(n) ~= "table" then return end
+            for _, line in ipairs(type(n.lines) == "table" and n.lines or { n.text }) do print(P .. tostring(line)) end
+        end)
+        pres.Subscribe("SettingChanged", function(s)
+            if type(s) ~= "table" or s.key ~= "optimizerEngine" then return end
+            local store = db()
+            if type(store) == "table" and type(store.settings) == "table" then
+                -- Saved per character, so each character keeps its own engine choice across /reload.
+                local key = QM.characterKey and QM.characterKey()
+                if key then
+                    local by = store.settings.engineByChar
+                    if type(by) ~= "table" then by = {} store.settings.engineByChar = by end
+                    by[key] = s.value == true
+                end
+                -- No character key yet: save nothing, so the account-wide value stays as it was.
+            end
+            if s.value ~= true then QM.EngineOrder = nil QM.EngineSunk = nil end
+            if type(s.requestId) == "string" and s.requestId:match("^cmd:") then
+                print(P .. "optimizer engine " .. (s.value == true and "on: the tracker follows the engine's order"
+                                                   or "off: the tracker keeps today's order"))
+            end
+            rebuild()
+        end)
+        pres.Subscribe("QuestListPlanned", function(l)
+            if type(l) ~= "table" or l.source ~= "engine" then return end
+            if l.off then
+                QM.EngineOrder = nil
+                QM.EngineSunk = nil
+            else
+                local rank = {}
+                for i, q in ipairs(type(l.questIds) == "table" and l.questIds or {}) do rank[q] = i end
+                QM.EngineOrder = rank
+                local sunk = {}
+                for _, q in ipairs(type(l.sunk) == "table" and l.sunk or {}) do sunk[q] = true end
+                QM.EngineSunk = sunk
+            end
+            rebuild()
+        end)
+    end)
+    engineBoot = ok and bus.Port("Boot") or false
+    return engineBoot
+end
+
+local function engineCommand(name, args)
+    local boot = engineStart()
+    if not boot then
+        print(P .. "the optimizer engine is not loaded")
+        return
+    end
+    engineCmds = engineCmds + 1
+    boot.Publish("CommandRun", { name = name, args = args, requestId = "cmd:" .. engineCmds })
+end
+
+-- At login: hands the saved engine setting to the engine. On by default: a character with no
+-- choice of its own and no older account-wide value starts on; an explicit off sticks.
+local function engineLogin()
+    local store = db()
+    if not engineStart() or type(store) ~= "table" or type(store.settings) ~= "table" then return end
+    -- This character's saved choice; before it has one, the older account-wide value.
+    local key = QM.characterKey and QM.characterKey()
+    local by = store.settings.engineByChar
+    local saved
+    if key and type(by) == "table" then saved = by[key] end
+    if saved == nil then
+        local account = store.settings.optimizerEngine
+        saved = account == nil or account == true
+    end
+    if (saved == true) ~= (QM.Logic.Settings.Get("optimizerEngine") == true) then
+        pcall(QM.Bus.Publish, "Presentation", "SettingChange", { key = "optimizerEngine", value = saved == true })
+    end
+end
 
 local optionsRegistered = false
 local function registerOptionsPanel()
@@ -134,10 +219,38 @@ function Questmeister_ToggleMain(show)
     return Questmeister.ToggleMain(show)
 end
 
+-- Route to typed coordinates in the player's current zone (0.2.7.46): /qm nav <x> <y> [label],
+-- /qm nav <x>,<y> [label], and the same with /qm route. Uses the world map shift-click path.
+local COORD_USAGE = "usage: /qm nav <x> <y> [label] or /qm route <x>,<y> [label], x and y 0 to 100 in the current zone"
+local function routeCoords(rest)
+    local PK = NAV and NAV.PK
+    local text = (rest or ""):gsub(",", " ")
+    local xs, ys, label = text:match("^%s*(%S+)%s+(%S+)%s*(.-)%s*$")
+    local x, y = tonumber(xs), tonumber(ys)
+    if not (x and y) or x < 0 or x > 100 or y < 0 or y > 100 then
+        print(P .. COORD_USAGE)
+        return
+    end
+    if not (PK and PK.RouteToSpot) then
+        print(P .. "routing is not loaded")
+        return
+    end
+    local map = C_Map and C_Map.GetBestMapForUnit and tonumber(QM.public and QM.public(C_Map.GetBestMapForUnit("player")) or C_Map.GetBestMapForUnit("player"))
+    if not map then
+        print(P .. "current zone map unknown, no route built")
+        return
+    end
+    local ok = PK.RouteToSpot(map, x / 100, y / 100, label ~= "" and label or nil)
+    if ok then
+        print(P .. string.format("routing to %.1f, %.1f%s", x, y, label ~= "" and (" (" .. label .. ")") or ""))
+    end
+end
+
 SLASH_QUESTMEISTER1 = "/questmeister"
 SLASH_QUESTMEISTER2 = "/qm"
 SlashCmdList.QUESTMEISTER = function(msg)
-    msg = string.lower(strtrim(msg or ""))
+    local raw = strtrim(msg or "")
+    msg = string.lower(raw)
     local store = db()
     if msg == "verbose" or msg == "verbose on" then
         store.settings.verbose = true
@@ -175,8 +288,8 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "feed" or msg == "zonefeed" or msg == "feed print" then
         ZF.printZoneFeed()
     elseif msg == "feed on" or msg == "feed off" then
-        -- Kept unchanged. Open decision: the mandatory
-        -- baseline says the feed has no off switch; this command predates that rule.
+        -- Open decision: the mandatory baseline says the feed has no off switch;
+        -- this command predates that rule.
         store.settings.zoneFeed = (msg == "feed on")
         ZF.zoneFeedCache.signature = nil
         print(P .. "Zone Feed " .. ((msg == "feed on") and "on" or "off") .. " on the zone-grouped quest log")
@@ -186,10 +299,9 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg:match("^feed why") then
         ZF.zoneFeedExplain(tonumber(strtrim((msg:gsub("^feed why", "", 1)))))
     elseif msg == "feed status" then
-        local st, why = QuestieFeedAdapter.Status()
         local c = ZF.zoneFeedCache
-        print(string.format(P .. "Zone Feed %s, Questie %s%s, catalog %s",
-            ZF.zoneFeedOn() and "on" or "off", st, why and (" (" .. why .. ")") or "",
+        print(string.format(P .. "Zone Feed %s, catalog %s",
+            ZF.zoneFeedOn() and "on" or "off",
             c.catalog and (tostring(#c.catalog) .. " quests from " .. tostring(c.catalogSource)) or (c.building and "building" or "not built")))
     elseif msg == "goal" or msg == "goal xp" then
         if msg == "goal xp" then
@@ -226,16 +338,33 @@ SlashCmdList.QUESTMEISTER = function(msg)
     elseif msg == "picker clear" then
         NAV.PK.Clear()
         print(P .. "route picker cleared")
+    elseif msg == "scale" or msg:match("^scale ") then
+        local arg = strtrim((msg:gsub("^scale", "", 1)))
+        if arg == "" then
+            print(P .. "panel scale is " .. tostring(QM.getScale()) .. " (saved on this computer). /questmeister scale <0.5 to 1.5, or 50 to 150 percent> | scale reset. Example: /questmeister scale 0.75")
+        elseif arg == "reset" or arg == "default" then
+            QM.resetScale()
+            print(P .. "panel scale back to 1.0")
+        else
+            local n, clamped = QM.setScale(arg)
+            if n then
+                print(P .. "panel scale set to " .. tostring(n) .. (clamped and " (held to the 0.5 to 1.5 range)" or "") .. ", saved on this computer")
+            else
+                print(P .. "scale needs a number from 0.5 to 1.5 (or 50 to 150 percent), or reset. Example: /questmeister scale 0.75")
+            end
+        end
     elseif msg == "navdebug" then
         NAV.PK.Debug()
+    elseif msg:match("^nav%s+[%d%.]") or msg:match("^route%s+[%d%.]") or msg == "route" then
+        routeCoords((raw:gsub("^%a+%s*", "", 1)))
     elseif msg == "nav" or msg:match("^nav ") then
         NAV.G.Command(strtrim((msg:gsub("^nav", "", 1))))
-    elseif msg == "roadrec" or msg:match("^roadrec ") then
-        NAV.G.RecordCommand(strtrim((msg:gsub("^roadrec", "", 1))))
+    elseif msg == "navrec" or msg:match("^navrec ") then
+        NAV.G.RecordCommand(strtrim((msg:gsub("^navrec", "", 1))))
     elseif msg == "npcs" or msg:match("^npcs ") then
         NAV.G.NpcCommand(strtrim((msg:gsub("^npcs", "", 1))))
-    elseif msg == "roadmark" or msg:match("^roadmark ") then
-        local label = strtrim((msg:gsub("^roadmark", "", 1)))
+    elseif msg == "navmark" or msg:match("^navmark ") then
+        local label = strtrim((msg:gsub("^navmark", "", 1)))
         local ok = NAV.G.record("mark", label ~= "" and label or nil)
         print(P .. (ok and ("marked this spot" .. (label ~= "" and (": " .. label) or "") .. " (" .. #NAV.G.rec().pts .. " road points)") or "could not mark: position unknown"))
     elseif msg:match("^quest") then
@@ -318,29 +447,16 @@ SlashCmdList.QUESTMEISTER = function(msg)
             end
         end
         print(P .. "Lodestar panel " .. (on and "on (under the minimap)" or "off"))
-    elseif msg == "scale" or msg:match("^scale ") then
-        local arg = strtrim((msg:gsub("^scale", "", 1)))
-        if arg == "" then
-            print(P .. "panel scale is " .. tostring(QM.getScale()) .. " (saved on this computer). /questmeister scale <0.5 to 1.5, or 50 to 150 percent> | scale reset. Example: /questmeister scale 0.75")
-        elseif arg == "reset" or arg == "default" then
-            QM.resetScale()
-            print(P .. "panel scale back to 1.0")
-        else
-            local n, clamped = QM.setScale(arg)
-            if n then
-                print(P .. "panel scale set to " .. tostring(n) .. (clamped and " (held to the 0.5 to 1.5 range)" or "") .. ", saved on this computer")
-            else
-                print(P .. "scale needs a number from 0.5 to 1.5 (or 50 to 150 percent), or reset. Example: /questmeister scale 0.75")
-            end
-        end
-    elseif msg == "about" then
-        if Questmeister.OpenAbout then
-            Questmeister.OpenAbout()
-        end
+    elseif msg == "plan" or msg:match("^plan ") then
+        engineCommand("plan", msg:match("^plan%s+(%S+)"))
+    elseif msg == "audit" or msg:match("^audit ") then
+        engineCommand("audit", msg:match("^audit%s+(%S+)"))
+    elseif msg == "engine" or msg == "engine on" or msg == "engine off" then
+        engineCommand("engine", msg:match("^engine%s+(%S+)"))
     elseif msg == "version" or msg == "status" then
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off"))
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | about | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | navdebug | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | roadrec [on|off|clear] | roadmark [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status | verbose | verbose off")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | nav <x> <y> [label] | route <x> <y> [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status")
     end
 end
 
@@ -349,81 +465,9 @@ SlashCmdList.QUESTMEISTERTGL = function()
     Questmeister.ToggleMain()
 end
 
--- One chat notice per session if Questie or QuestieDB is off. Not written to
--- saved vars. Chat only: never put text at the top of the screen.
-local questieNoticeShown = false
-local QUESTIE_OFF_MSG = "Questie is off on this character, so quest suggestions are unavailable. Turn on Questie and QuestieDB at the character select AddOns list. Holiday and event quests such as the Darkmoon Faire are left out of the pick-up list by design."
-
-local function addonIsLoaded(name)
-    local meta = C_AddOns
-    if type(meta) == "table" and type(meta.IsAddOnLoaded) == "function" then
-        local ok, loaded = pcall(meta.IsAddOnLoaded, name)
-        if ok then
-            return loaded and true or false
-        end
-    end
-    if type(IsAddOnLoaded) == "function" then
-        local ok, loaded = pcall(IsAddOnLoaded, name)
-        if ok then
-            return loaded and true or false
-        end
-    end
-    return nil
-end
-
-function Questmeister.TellIfQuestieMissing()
-    if questieNoticeShown then
-        return false
-    end
-    local st
-    if QuestieFeedAdapter and type(QuestieFeedAdapter.Status) == "function" then
-        st = QuestieFeedAdapter.Status()
-    end
-    if st == "ok" or st == "loading" or st == "outdated" then
-        return false
-    end
-    local q = addonIsLoaded("Questie")
-    local qdb = addonIsLoaded("QuestieDB")
-    if q == true and qdb == true then
-        return false
-    end
-    local absent = (st == "missing") or (q == false) or (qdb == false)
-    if not absent then
-        return false
-    end
-    questieNoticeShown = true
-    print(P .. QUESTIE_OFF_MSG)
-    return true
-end
-
-function Questmeister.ResetQuestieNotice()
-    questieNoticeShown = false
-end
-
-Questmeister.QUESTIE_OFF_MSG = QUESTIE_OFF_MSG
-
 local boot = CreateFrame("Frame")
 boot:RegisterEvent("ADDON_LOADED")
 boot:RegisterEvent("PLAYER_LOGIN")
-local addonReady = false
-local loginReady = false
-local noticeQueued = false
-
-local function queueQuestieNotice()
-    if noticeQueued or not addonReady or not loginReady then
-        return
-    end
-    noticeQueued = true
-    local function go()
-        Questmeister.TellIfQuestieMissing()
-    end
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.8, go)
-    else
-        go()
-    end
-end
-
 boot:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" and name == ADDON_NAME then
         db()
@@ -451,10 +495,9 @@ boot:SetScript("OnEvent", function(_, event, name)
             bootUI()
         end
         addonReady = true
-        queueQuestieNotice()
     elseif event == "PLAYER_LOGIN" then
         loginReady = true
-        queueQuestieNotice()
+        pcall(engineLogin)
     end
 end)
 

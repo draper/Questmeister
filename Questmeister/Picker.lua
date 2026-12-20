@@ -1,24 +1,22 @@
 -- Questmeister Picker.lua (new in the split).
 local _, QM = ...
-local NAV, QuestieFeedAdapter, ZF, asNumber, db, log = QM.NAV, QM.QuestieFeedAdapter, QM.ZF, QM.asNumber, QM.db, QM.log
-local normalizePoint, pcallVal, public, qfSeenStop, questMapPoiStop, questReadyForTurnIn = QM.normalizePoint, QM.pcallVal, QM.public, QM.qfSeenStop, QM.questMapPoiStop, QM.questReadyForTurnIn
-local settingOn, spfApi = QM.settingOn, QM.spfApi
+local NAV, ZF, asNumber, db, log = QM.NAV, QM.ZF, QM.asNumber, QM.db, QM.log
+local normalizePoint, pcallVal, public, questMapPoiStop, questReadyForTurnIn = QM.normalizePoint, QM.pcallVal, QM.public, QM.questMapPoiStop, QM.questReadyForTurnIn
+local settingOn = QM.settingOn
 
 -- Route picker (Questmeister 0.1.0). Picker model, Dec 4 2026: clicking a Pick Up,
 -- Questing or Turn In quest draws every candidate route on the world map at once and the
--- player chooses one. Nothing is auto-selected and nothing goes to Shortest Path Forever
--- until the player picks. Only the picked route is sent (Questmeister.RouteTo).
+-- player chooses one. Nothing is auto-selected until the player picks.
 --
 -- Where the candidates come from (honest labels, no invented spots):
---   Questing: the first unfinished objective's spawn points (Questie, read-only), grouped
+--   Questing: the first unfinished objective's spawn points (our compiled tables), grouped
 --     into clusters. Candidates: nearest cluster, densest cluster, on the way to the
 --     turn-in (cluster, then the finisher), then the next nearest clusters.
---   Pick Up / Turn In: every known spawn of the giver or finisher (Questie), grouped the
+--   Pick Up / Turn In: every known spawn of the giver or finisher (our compiled tables), grouped the
 --     same way. One known spot means one candidate, labelled "only known ...".
 --   Each destination is a real spawn point (the member closest to its cluster's middle).
--- Shortest Path Forever's public API returns one path per request and is never asked for
--- alternatives here; the map lines are straight-line previews from the player. After the
--- pick, Shortest Path Forever plans the actual walk. No SPF code is copied.
+-- The map lines are straight-line previews from the player. After the pick, Questmeister's
+-- own navigation plans and guides the actual walk.
 -- Direction B (Dec 5 2026): routes are spaced dots only (no line). Numbered
 -- pins are a small crisp black circle with a thin white ring and a red number,
 -- using media/qm-circle. Drawn on the world map canvas; no libraries. The minimap
@@ -29,17 +27,16 @@ NAV.PK = PK
 -- Preview retry: the map layer can have zero size on the frame the map opens.
 PK.RETRY_MAX = 8
 PK.RETRY_SECONDS = 0.25
--- 0.2.1: preview layer height above the map canvas, raised further over OpenMap's art.
+-- 0.2.1: preview layer height above the map canvas, raised further over any stitched map art.
 PK.LAYER_ABOVE = 500
 PK.LEVEL_CAP = 9900
--- 0.2.1: on OpenMap's stitched map, keep points up to one zone width past the shown map.
+-- 0.2.1: on a stitched map, keep points up to one zone width past the shown map.
 PK.STITCH_MIN, PK.STITCH_MAX = -1, 2
 PK.CLUSTER_YARDS = 120
--- Map pins stay over Questie's map icons (Questie fixes those at frame level 2016 to 2024;
--- QuestieMapUtils.lua SetDrawOrder).
+-- Map pins stay over other map icons (frame level 2016 to 2024).
 PK.PIN_LEVEL_MIN = 2100
 -- Direction B route slots (Dec 5 2026): cyan, white, green, violet, pink. No gold or
--- orange in routes (gold is Questie's and the star's). The Same area bands keep their own.
+-- orange in routes (gold is the star's). The Same area bands keep their own.
 PK.COLORS = {
     { 0.53, 0.80, 1.00 }, -- cyan
     { 1.00, 1.00, 1.00 }, -- white
@@ -88,72 +85,110 @@ function PK.maxRoutes()
     return NAV.num("pickerRoutes", 1, 5)
 end
 
--- Every spawn of one NPC or object, as { map, x, y } fractions.
-function PK.spawnPoints(spawns, out, cap)
-    local A = QuestieFeedAdapter
-    out = out or {}
-    cap = cap or 200
-    if type(spawns) ~= "table" or type(A.UiMapForArea) ~= "function" then
-        return out
-    end
-    for areaID, list in pairs(spawns) do
-        local uiMap = pcallVal(A.UiMapForArea, asNumber(areaID))
-        if uiMap and type(list) == "table" then
-            for _, p in ipairs(list) do
-                if #out >= cap then
-                    return out
-                end
-                local px = type(p) == "table" and asNumber(p[1])
-                local py = type(p) == "table" and asNumber(p[2])
-                if px and py and px >= 0 and py >= 0 then
-                    local map, x, y = normalizePoint(uiMap, px / 100, py / 100)
-                    if map then
-                        out[#out + 1] = { map = map, x = x, y = y, area = asNumber(areaID) }
-                    end
-                end
+-- the finisher spot used by the "on the way to turn-in" candidate.
+-- 0.2.7.28: profession-gated objectives. Some objectives come from a source that needs a
+-- gathering profession: Mining for ore veins and deposits, Herbalism for herbs, Skinning for
+-- skins. When the character does not have that profession, the objective is left out of the
+-- route and the reason is shown as a chat line and in the route bar text.
+PK.PROF_WORDS = {
+    { prof = "Mining", words = { " ore", " vein", " deposit", " lode" } },
+    { prof = "Herbalism", words = { "herb" } },
+    { prof = "Skinning", words = { "skinning", "skinned" } },
+}
+PK.PROF_SPELL = { Mining = "Find Minerals", Herbalism = "Find Herbs" }
+
+-- The profession an objective needs, from its text and the name of its source, or nil.
+function PK.profFor(text, from)
+    local s = " " .. string.lower(tostring(text or "") .. " " .. tostring(from or "")) .. " "
+    s = s:gsub("[^%a]+", " ")
+    for _, e in ipairs(PK.PROF_WORDS) do
+        for _, w in ipairs(e.words) do
+            if s:match(w, 1, true) then
+                return e.prof
             end
         end
     end
-    return out
+    return nil
 end
 
-local function idList(v)
-    if type(v) == "table" then
-        return v
-    end
-    local id = asNumber(v)
-    return id and { id } or {}
-end
-
--- Spawns of every NPC and object in a startedBy / finishedBy field, and a name.
-function PK.actorPoints(by)
-    local A = QuestieFeedAdapter
-    local out, name = {}, nil
-    if type(by) ~= "table" then
-        return out, nil
-    end
-    for _, id in pairs(idList(by[1])) do
-        id = asNumber(id)
-        if id then
-            PK.spawnPoints(pcallVal(A.NpcField, id, "spawns"), out)
-            name = name or public(pcallVal(A.NpcField, id, "name"))
+-- true when the character has the profession, false when not, nil when it cannot be read.
+-- Uses the skill list at runtime; never assumes the skill.
+function PK.hasProfession(prof)
+    if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+        local ok, n = pcall(GetNumSkillLines)
+        if ok and type(n) == "number" and n > 0 then
+            for k = 1, n do
+                local ok2, name, isHeader = pcall(GetSkillLineInfo, k)
+                if ok2 and name == prof and not isHeader then
+                    return true
+                end
+            end
+            return false
         end
     end
-    for _, id in pairs(idList(by[2])) do
-        id = asNumber(id)
-        if id then
-            PK.spawnPoints(pcallVal(A.ObjectField, id, "spawns"), out)
-            name = name or public(pcallVal(A.ObjectField, id, "name"))
+    local spell = PK.PROF_SPELL[prof]
+    if spell and type(IsSpellKnown) == "function" and type(GetSpellInfo) == "function" then
+        local ok, nm = pcall(GetSpellInfo, spell)
+        if ok and nm then
+            local ok2, known = pcall(IsSpellKnown, nm)
+            if ok2 then
+                return known and true or false
+            end
         end
     end
-    return out, type(name) == "string" and name or nil
+    return nil
 end
 
--- What the click is about: stage, destination points, source, and (questing only)
--- the finisher spot used by the "on the way to turn-in" candidate.
+-- The profession this objective needs and the character lacks, or nil.
+function PK.profMissing(text, from)
+    local prof = PK.profFor(text, from)
+    if prof and PK.hasProfession(prof) == false then
+        return prof
+    end
+    return nil
+end
+
+-- An escort step: the open objective is an escort (or an event with escort in the
+-- title), or our tables list no objective spots for the quest and the log's open objective
+-- is an event. Such steps have no map point of their own.
+function PK.isEscortStep(qid, logRow)
+    local H = QM.Hero
+    if H and H.objective and H.isEscort then
+        local o = H.objective(logRow)
+        if o and H.isEscort(logRow, o) then
+            return true
+        end
+    end
+    local Own = QM.Data and QM.Data.Own
+    local f = Own and Own.Facts and Own.Facts(qid) or nil
+    if f and type(f.objectives) == "table" then
+        for _, o in ipairs(f.objectives) do
+            if type(o) == "table" and type(o.locations) == "table" and #o.locations > 0 then
+                return false
+            end
+        end
+    end
+    for _, o in ipairs(type(logRow.objectives) == "table" and logRow.objectives or {}) do
+        if not o.finished and string.lower(tostring(o.type or "")) == "event" then
+            return true
+        end
+    end
+    return false
+end
+
 function PK.targets(row, lane)
-    local A = QuestieFeedAdapter
     local qid = asNumber(row.questID)
+    local Own = QM.Data and QM.Data.Own
+    local function ownPoint(fn)
+        if not (qid and Own and Own[fn]) then
+            return {}
+        end
+        local ok, s = pcall(Own[fn], qid)
+        if ok and type(s) == "table" and s.map and s.x and s.y then
+            return { { map = s.map, x = s.x, y = s.y } }
+        end
+        return {}
+    end
     local title = tostring(row.title or ("Quest " .. tostring(qid)))
     local logRow = (row.turnin and type(row.row) == "table") and row.row or row
     local t = { qid = qid, title = title, points = {} }
@@ -161,8 +196,8 @@ function PK.targets(row, lane)
     -- looks like a turn-in.
     if lane == "pick" or row.available then
         t.stage, t.noun = "pickup", "giver spot"
-        local pts, name = PK.actorPoints(pcallVal(A.Field, qid, "startedBy"))
-        t.points, t.source, t.who = pts, "Questie giver spawns", name
+        local pts = ownPoint("GiverStop")
+        t.points, t.source, t.who = pts, "Questmeister data", nil
         if #pts == 0 then
             local s = NAV.pickupStop(qid, title)
             if s then
@@ -171,15 +206,15 @@ function PK.targets(row, lane)
         end
     elseif row.turnin or questReadyForTurnIn(logRow) then
         t.stage, t.noun = "turnin", "turn-in spot"
-        local pts, name = PK.actorPoints(pcallVal(A.Field, qid, "finishedBy"))
-        t.points, t.source, t.who = pts, "Questie turn-in spawns", name
+        local pts = ownPoint("TurnInStop")
+        t.points, t.source, t.who = pts, "Questmeister data", nil
         if #pts == 0 then
             local s = NAV.turnInStop(qid, title)
             if s then
                 t.points, t.source = { s }, s.source
             end
         end
-        -- The finisher's name and area for the prompt, even when the spot came from ForeverDB.
+        -- The finisher's name and area for the prompt, 
         local okF, fin = pcall(NAV.finisher, qid)
         if okF and type(fin) == "table" then
             t.who = t.who or fin.name
@@ -192,18 +227,27 @@ function PK.targets(row, lane)
         t.stage, t.noun = "questing", "cluster"
         local objs = type(logRow.objectives) == "table" and logRow.objectives or {}
         for n, o in ipairs(objs) do
-            if not o.finished then
-                local okA, pts, src, info = pcall(A.ObjectivePoints, qid, n, o.text, #objs)
+            local missing = (not o.finished) and PK.profMissing(o.text, nil) or nil
+            if missing and not t.profSkip then
+                t.profSkip = "Needs " .. missing .. ": " .. tostring(o.text or title)
+            end
+            if not o.finished and not missing then
+                local okA, pts, src = false, nil, nil
+                if Own and Own.ObjectivePoints then
+                    okA, pts, src = pcall(Own.ObjectivePoints, qid, n)
+                end
                 if okA and type(pts) == "table" and #pts > 0 then
                     t.points, t.source, t.objNum, t.objText = pts, src, n, o.text
-                    t.objCls, t.objFrom = info and info.cls, info and info.from
-                    break
-                end
-                local okQ, s = pcall(qfSeenStop, qid, false, n, title)
-                if okQ and s then
-                    t.points, t.source, t.objNum, t.objText = { { map = s.map, x = s.x, y = s.y } }, "ForeverDB qfSeen objective", n, o.text
                     t.objCls, t.objFrom = nil, nil
-                    break
+                    local missFrom = PK.profMissing(o.text, t.objFrom)
+                    if missFrom then
+                        if not t.profSkip then
+                            t.profSkip = "Needs " .. missFrom .. ": " .. tostring(o.text or title)
+                        end
+                        t.points, t.source, t.objNum, t.objText = {}, nil, nil, nil
+                    else
+                        break
+                    end
                 end
             end
         end
@@ -211,6 +255,19 @@ function PK.targets(row, lane)
             local okP, s = pcall(questMapPoiStop, qid, title)
             if okP and s then
                 t.points, t.source = { { map = s.map, x = s.x, y = s.y } }, "game quest map"
+            end
+        end
+        -- An escort with no map point routes to the escort NPC: the quest giver from
+        -- our tables, else the turn-in NPC. Another continent stays "distance unknown".
+        if #t.points == 0 and PK.isEscortStep(qid, logRow) then
+            local pts = ownPoint("GiverStop")
+            local src = "Questmeister escort giver"
+            if #pts == 0 then
+                pts = ownPoint("TurnInStop")
+                src = "Questmeister escort turn-in"
+            end
+            if #pts > 0 then
+                t.points, t.source, t.escort = pts, src, true
             end
         end
         local fin = NAV.turnInStop(qid, title)
@@ -475,25 +532,12 @@ function PK.map()
     return W
 end
 
--- OpenMap (the seamless world map addon) offers a read-only OpenMapAPI. Major 1, version 2
--- and up has IsStitched, CanvasFromWorldPos and ArtTopLevel. Read on every draw (stitching
--- can be turned on or off at any time). Returns the API only while the stitched map shows.
-function PK.openMap()
-    local api = rawget(_G, "OpenMapAPI")
-    if type(api) ~= "table" or api.major ~= 1 or (tonumber(api.version) or 0) < 2 then
-        return nil
-    end
-    if type(api.IsStitched) ~= "function" then
-        return nil
-    end
-    local ok, on = pcall(api.IsStitched)
-    if not ok or on ~= true then
-        return nil
-    end
-    return api
+-- A stitched world map layer is not supported: the preview always draws on the standard map canvas.
+function PK.stitchedMap()
+    return nil
 end
 
--- Canvas fractions for a game point on OpenMap's stitched canvas, or nil.
+-- Canvas fractions for a game point on a stitched canvas, or nil.
 -- WorldFromMap takes uiMap fractions (the same space our points use); MapFromWorld
 -- puts them on the map the canvas is tied to. CanvasFromWorldPos wants continent
 -- 0 or 1 plus world yards, so this path does not use it.
@@ -524,7 +568,7 @@ end
 -- (0.5, 0.5). A miss turns the stitched path off for this draw.
 function PK.calibrateStitch()
     PK.stitchMode = nil
-    local api = PK.openMap()
+    local api = PK.stitchedMap()
     local W = PK.map()
     local shown = api and W and W.GetMapID and pcallVal(W.GetMapID, W)
     if not shown then
@@ -539,7 +583,7 @@ function PK.calibrateStitch()
     return nil
 end
 
--- Map fractions of p on the map the world map is showing, or nil. On OpenMap's stitched
+-- Map fractions of p on the map the world map is showing, or nil. On a stitched
 -- map (0.2.1) points a little past 0..1 are kept, because the stitched art carries on into
 -- the neighbouring zones there. On the stock map, values outside 0..1 are dropped unless
 -- keepPast is set (used to clip a path that enters from off the shown map).
@@ -552,7 +596,7 @@ function PK.toShown(p, keepPast)
     if not shown then
         return nil
     end
-    local api = PK.stitchMode and PK.openMap()
+    local api = PK.stitchMode and PK.stitchedMap()
     if api then
         local cx, cy = PK.stitched(api, p)
         if cx and cx >= PK.STITCH_MIN and cx <= PK.STITCH_MAX and cy >= PK.STITCH_MIN and cy <= PK.STITCH_MAX then
@@ -586,10 +630,10 @@ function PK.toShown(p, keepPast)
 end
 
 -- Frame level for the preview layer: PK.LAYER_ABOVE over the canvas, and over the top of
--- OpenMap's stitched art when it reaches higher (its art covers ordinary pin levels).
+-- a stitched map's art when it reaches higher (its art covers ordinary pin levels).
 function PK.wantLevel(canvas)
     local level = (canvas:GetFrameLevel() or 1) + PK.LAYER_ABOVE
-    local api = PK.openMap()
+    local api = PK.stitchedMap()
     if api and type(api.ArtTopLevel) == "function" then
         local ok, top = pcall(api.ArtTopLevel)
         top = ok and asNumber(top) or nil
@@ -628,7 +672,7 @@ function PK.layer()
     if level ~= PK.layerLevel then
         pcall(f.SetFrameLevel, f, level)
         PK.layerLevel = level
-        log("picker: preview layer at frame level " .. tostring(level) .. (PK.openMap() and " (over OpenMap art)" or ""))
+        log("picker: preview layer at frame level " .. tostring(level) .. (PK.stitchedMap() and " (over stitched map art)" or ""))
     end
     return f
 end
@@ -857,7 +901,7 @@ function PK.onCanvasUp(W, button)
 end
 
 -- Attach to the map's canvas container: HookScript on its mouse scripts and hooksecurefunc on its
--- OnMouseDown / OnMouseUp methods (OpenMap and Blizzard call the methods directly for some presses),
+-- OnMouseDown / OnMouseUp methods (the stock map calls the methods directly for some presses),
 -- all post-hooks. Safe to call again: a container is hooked once, and a new container is hooked too.
 -- If the map or its container does not exist yet, tries again shortly (C_Timer.After, a few times).
 function PK.hookMapClick()
@@ -1612,6 +1656,13 @@ function PK.Draw()
         end
         return
     end
+    -- The line follows the selection only: a picked route for anything else is not drawn.
+    if PK.chosen and not PK.lineFollowsSelection() then
+        if PK.frame then
+            PK.hideDrawn()
+        end
+        return
+    end
     local W = PK.map()
     if not (W and W.IsShown and W:IsShown()) then
         return
@@ -1745,19 +1796,88 @@ function PK.candText(cand)
     return tostring(cand.label or "")
 end
 
+-- ---------------------------------------------------------------- selection
+-- The selection is the planned next step: the one quest the route line follows.
+-- It changes only when a route for a quest starts (a pick) and clears when that
+-- route ends. A click on a quest with no location leaves it as it is. The top row of
+-- the tracker may show another quest; the line never follows that row.
+PK.sel = nil
+
+function PK.selectedQid()
+    return PK.sel and PK.sel.qid or nil
+end
+
+function PK.selection()
+    return PK.sel
+end
+
+-- True when the picked route belongs to the selection. The map line, the guide
+-- and the minimap dots are drawn only then.
+function PK.lineFollowsSelection()
+    local t, s = PK.target, PK.sel
+    if not (t and s) then
+        return false
+    end
+    if s.qid or t.qid then
+        return s.qid == asNumber(t.qid)
+    end
+    return s.title == t.title
+end
+
+-- Set (or clear, with nil) the selection from a route target. Everything that
+-- marks the selection follows from here: the guide, the Three Lanes highlight
+-- and the tracker's chosen quest. Returns true when the selected quest changed.
+function PK.setSelection(t)
+    local before = PK.selectedQid()
+    if type(t) == "table" then
+        PK.sel = { qid = asNumber(t.qid), title = t.title, stage = t.stage }
+    else
+        PK.sel = nil
+    end
+    local qid = PK.selectedQid()
+    local G = NAV.G
+    if G and G.st and asNumber(G.st.qid) ~= qid then
+        -- A guide for anything but the selection would draw a line nobody asked for.
+        G.Stop(true)
+    end
+    local LS = NAV.LS
+    if qid and LS then
+        LS.chosen = qid
+    end
+    local T = NAV.TL
+    if T and T.markSelected and NAV.on("pickerMode") then
+        T.markSelected(qid or T.selQid)
+    end
+    if LS and LS.applySelMarks then
+        pcall(LS.applySelMarks)
+    end
+    return qid ~= before
+end
+
 -- ---------------------------------------------------------------- flow
 -- Wipe everything a previous click left: the picker's own previews, pins and
--- state, the merged trip, and any Shortest Path Forever route owned by Questmeister.
--- Never touches the world map frame. PK.Open sets the
+-- state and the merged trip.
+-- an earlier optimizer). Never touches the world map frame. PK.Open sets the
 -- new target and candidates AFTER this, so nothing new is lost.
 function PK.ClearAll()
     PK.Clear()
-    NAV.Clear(true) -- empties NAV.sel, routedSig, routedFirst and cancels the SPF route
-    NAV.CancelSPF()
+    NAV.Clear(true) -- empties NAV.sel, routedSig, routedFirst and cancels the guided route
 end
 
 -- The quest's NPC or object has no known spot: say so by name, in chat and on the bar.
 function PK.noLocation(t)
+    -- 0.2.7.28: the only open objectives need a profession the character does not have.
+    if t and t.profSkip and #(t.points or {}) == 0 then
+        local line = t.profSkip .. ". Not routed."
+        NAV.P(line)
+        if NAV.Bar then
+            NAV.Bar.Update({
+                title = tostring(t.title), quest = tostring(t.title), dist = t.profSkip, tag = "NEEDS PROFESSION",
+                progress = 0, color = { 0.6, 0.65, 0.72 }, tip = line,
+            }, true)
+        end
+        return line
+    end
     local who = t.who
     if not who and t.qid then
         local okF, fin = pcall(NAV.finisher, t.qid)
@@ -1778,7 +1898,7 @@ function PK.noLocation(t)
         NAV.Bar.Update({
             title = obj and NAV.G.objectiveLine(obj, t.objFrom, nil) or (who and ((t.stage == "turnin" and "Turn in to " or "Talk to ") .. who) or tostring(t.title)),
             quest = tostring(t.title), dist = "location unknown", tag = "NO LOCATION", progress = 0, color = { 0.6, 0.65, 0.72 },
-            tip = line .. "\nNeither Questie nor ForeverDB has a spot for it yet.",
+            tip = line .. "\nQuestmeister has no spot for it yet.",
         }, true)
     end
     return line
@@ -1789,7 +1909,8 @@ function PK.Open(row, lane)
     if not qid then
         return false
     end
-    PK.ClearAll() -- before anything else, including the no-candidates return below
+    -- Work out the targets first. With no location the current route and
+    -- active guide stays as it is; only the notice is shown.
     local ok, t = pcall(PK.targets, row, lane)
     if not ok then
         log("picker error: " .. tostring(t))
@@ -1801,6 +1922,7 @@ function PK.Open(row, lane)
         PK.noLocation(t)
         return true
     end
+    PK.ClearAll() -- only once there is a route to start
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
     -- 0.2.0: Questmeister never opens or switches the world map. The previews draw when
     -- the player opens the map (OnShow / OnMapChanged / canvas size hooks).
@@ -1845,18 +1967,20 @@ function PK.autoStep(qid, carry)
     end
     local here = NAV.playerPos()
     local cands = PK.candidates(t, here, PK.maxRoutes())
-    PK.ClearAll()
     if #cands == 0 then
+        -- No location for the next step: the running route and the selection stay
+        -- as they are (as PK.Open does); only the notice is shown.
         PK.noLocation(t)
         return true
     end
+    PK.ClearAll() -- only once there is a route to start
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
     PK.Pick(1)
     return true
 end
 
 -- One click on a numbered row or map pin. 0.2.1: every click prints exactly one chat line,
--- PK.chosen is set only after Shortest Path Forever accepts the route, and a Lua error is
+-- PK.chosen is set only after the native guide starts the route, and a Lua error is
 -- caught and printed instead of failing silently (script errors are hidden by default).
 function PK.Pick(i)
     local ok, err = xpcall(function()
@@ -1896,12 +2020,9 @@ function PK.pickBody(i)
     local stops = PK.stopsFor(t, cand)
     local head = "route " .. tostring(n) .. " for " .. tostring(t.title) .. " (" .. tostring(cand.label) .. "): "
     if NAV.on("navOwn") and NAV.G then
-        -- Dec 5 2026: Questmeister guides the route itself (Guide.lua). Shortest Path Forever
-        -- is not used for picks while this is on; turn navOwn off to hand picks to it.
         if next(NAV.sel) ~= nil then
             NAV.Clear(true)
         end
-        NAV.CancelSPF()
         local started, why = NAV.G.Start(stops, {
             num = n, color = PK.COLORS[n] or PK.COLORS[1], title = t.title, qid = t.qid,
             stage = cand.viaTurnIn and "questing" or t.stage, source = t.source,
@@ -1909,28 +2030,13 @@ function PK.pickBody(i)
         })
         if started then
             PK.chosen = n
+            PK.setSelection(t)
             PK.sentText = "Questmeister is guiding (" .. tostring(NAV.G.st and NAV.G.st.how or "?") .. ")."
         else
             PK.sentText = "Not started: " .. tostring(why) .. ". Nothing picked yet."
         end
-    elseif not settingOn("shortestPathIntegration", false) then
-        PK.sentText = "Not sent: own navigation is off and Shortest Path Forever integration is off (/questmeister options). Nothing picked yet."
-    elseif not spfApi() then
-        PK.sentText = "Not sent: Shortest Path Forever is not loaded. Nothing picked yet."
     else
-        -- Explicit replace: the merged trip and any route Questmeister sent come off first.
-        if next(NAV.sel) ~= nil then
-            NAV.Clear(true)
-        end
-        NAV.CancelSPF()
-        local accepted, why = Questmeister.RouteTo(#stops == 1 and stops[1] or stops)
-        if accepted then
-            PK.chosen = n
-            NAV.spfOwnedBy = "picker"
-            PK.sentText = "Sent to Shortest Path Forever."
-        else
-            PK.sentText = "Not sent, Shortest Path Forever refused it: " .. tostring(why or "no reason given") .. ". Nothing picked yet."
-        end
+        PK.sentText = "Not started: own navigation is off (/questmeister options). Nothing picked yet."
     end
     if not (PK.chosen and NAV.on("navOwn") and NAV.G) then
         NAV.P(head .. PK.sentText)   -- the guide prints its own one-line next step
@@ -1944,10 +2050,8 @@ end
 -- Short source tag for the active bar.
 function PK.sourceTag(src)
     src = tostring(src or "")
-    if src:match("Questie") then
-        return "Questie"
-    elseif src:match("ForeverDB") then
-        return "ForeverDB"
+    if src:match("Questmeister") then
+        return "Questmeister"
     elseif src:match("game") then
         return "Game map"
     end
@@ -1997,15 +2101,14 @@ function PK.showBar(fresh)
 end
 
 -- Explicit cancel from the box's Clear button: drop the candidates and previews and take
--- the route Questmeister sent off Shortest Path Forever.
+-- stops the active native guide.
 function PK.Cancel()
     local had = PK.cands ~= nil
     if NAV.Pop then
         NAV.Pop.Hide("cleared")
     end
     PK.Clear()
-    NAV.CancelSPF()
-    NAV.P(had and "picker cleared, guide stopped, any Shortest Path route Questmeister sent cancelled." or "picker was already empty; any Shortest Path route Questmeister sent cancelled.")
+    NAV.P(had and "picker cleared, guide stopped." or "picker was already empty.")
 end
 
 function PK.Clear()
@@ -2024,6 +2127,7 @@ function PK.Clear()
     if PK.frame then
         PK.hideDrawn()
     end
+    PK.setSelection(nil) -- no route, no selection
 end
 
 -- Options: picker on/off and how many routes (second column, under navigation).
@@ -2090,7 +2194,7 @@ function PK.BuildOptions(panel, x, y)
         return cb
     end
     y = y - 30
-    local own = check("navOwn", "Questmeister guides picked routes (off: Shortest Path Forever)", y)
+    local own = check("navOwn", "Questmeister guides picked routes", y)
     y = y - 28
     local arrow = check("navLiveArrow", "Live arrow (a timer runs while guiding)", y, function(on)
         if NAV.G then

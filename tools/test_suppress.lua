@@ -415,17 +415,29 @@ for _, b in ipairs(row._clicks or {}) do
     if b == "RightButtonUp" then hasRight = true end
 end
 ok(hasRight, "Lodestar rows register right-click")
+-- 0.2.7.32: the click swap lives in Lanes.lua; load it before the Lodestar click checks (the toc loads Lanes before Lodestar).
+do
+    NAV.STAR = NAV.STAR or "*"
+    NAV.Mark = NAV.Mark or function() return "" end
+    QM.readLiveQuestLog = QM.readLiveQuestLog or function() return {} end
+    QM.setEliteQuestsShown = QM.setEliteQuestsShown or function() end
+    QM.eliteQuestsShown = QM.eliteQuestsShown or function() return false end
+    QM.questReadyForTurnIn = QM.questReadyForTurnIn or function() return false end
+    QM.clickQuestLogButton = QM.clickQuestLogButton or function() end
+    local okPre, errPre = pcall(load, "Lanes.lua")
+    ok(okPre and NAV.TL and NAV.TL.shiftHide ~= nil, "0.2.7.32: Lanes.lua loads before the Lodestar click checks" .. (okPre and "" or (": " .. tostring(errPre))))
+end
 local opened
 local realOpen = QM.OpenSuppressMenu
 QM.OpenSuppressMenu = function(rec) opened = rec; return true end
 local rec = { questID = 200, title = "Lieutenant Fangor" }
 row.entry = { qid = 200, lane = "pick", row = rec }
 row:GetScript("OnClick")(row, "RightButton")
-ok(opened == rec, "right-click on a Lodestar pick row opens the menu for that quest")
+ok(opened == nil, "0.2.7.32: right-click on a Lodestar pick row does not open the menu")
 opened = nil
 row.entry = { qid = 201, lane = "quest", row = { questID = 201 } }
 row:GetScript("OnClick")(row, "RightButton")
-ok(opened and opened.questID == 201, "right-click on a Lodestar questing row opens the menu")
+ok(opened == nil, "0.2.7.32: right-click on a Lodestar questing row does not open the menu")
 opened = nil
 row.entry = { qid = 202, lane = "turn", row = { questID = 202 } }
 row:GetScript("OnClick")(row, "RightButton")
@@ -435,6 +447,13 @@ LS.click = function(entry) clicked = entry end
 row.entry = { qid = 203, lane = "pick", row = { questID = 203 } }
 row:GetScript("OnClick")(row, "LeftButton")
 ok(clicked and clicked.qid == 203 and opened == nil, "left-click still opens Three Lanes on the quest")
+local shiftWas = IsShiftKeyDown
+IsShiftKeyDown = function() return true end
+opened = nil
+row.entry = { qid = 204, lane = "pick", row = { questID = 204 } }
+row:GetScript("OnClick")(row, "LeftButton")
+ok(opened and opened.questID == 204, "0.2.7.32: shift + left click on a Lodestar pick row opens the Suppress menu")
+IsShiftKeyDown = shiftWas
 QM.OpenSuppressMenu = realOpen
 
 -- Lodestar collect drops a suppressed questing row.
@@ -547,7 +566,7 @@ do
             if lane == "turn" then
                 ok(opened2 == nil, "a Turn In row keeps its old right-click")
             else
-                ok(opened2 == rec, "right-click on a " .. lane .. " row opens the menu")
+                ok(opened2 == nil, "0.2.7.32: right-click on a " .. lane .. " row opens the detail card, not the menu")
             end
         end
         local r = T.row("pick", 2)
@@ -587,11 +606,72 @@ ok(clearCalls == 1, "SUPPRESS.clear is called from exactly one place (RescanSupp
 ok(readAll(REPO .. "/Questmeister/Chrome.lua"):match('SetScript%("OnUpdate"') == nil, "no OnUpdate script in Chrome.lua")
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
-ok(toc:match("Version:%s*0%.2%.[67]%.%d") ~= nil, "toc Version is 0.2.6.x")
+ok(toc:match("Version:%s*%d+%.%d+%.%d+%.%d+") ~= nil, "toc has a four-part Version")
 ok(toc:match("Interface:%s*16001") ~= nil, "toc Interface is 16001")
 local files = 0
 for _ in toc:gmatch("\n[%w]+%.lua") do files = files + 1 end
-ok(files == 26, "toc lists 26 Lua files (the 23 from before plus About.lua, TerrainGate.lua and Terrain.lua)")
+ok(files == 26, "toc lists 26 root Lua files")
+
+-- ---------------------------------------------------------------- shift-click and the chat box
+-- The chat box the player last used stays shown after it closes, so a shown
+-- last-used box must not make shift-click link to chat instead of suppressing.
+do
+    local activeKey = "ChatEdit_GetActive" .. "Win" .. "dow"
+    local lastKey = "ChatEdit_GetLastActive" .. "Win" .. "dow"
+    local savedActive, savedLast, savedInsert = _G[activeKey], _G[lastKey], ChatEdit_InsertLink
+    local savedShift = IsShiftKeyDown
+    local typing, inserted = nil, {}
+    local lastBox = { IsShown = function() return true end }
+    _G[activeKey] = function() return typing end
+    _G[lastKey] = function() return lastBox end
+    ChatEdit_InsertLink = function(link) inserted[#inserted + 1] = link; return true end
+    IsShiftKeyDown = function() return true end
+    S.clear()
+
+    -- The menu opener is stubbed above; record which row it gets.
+    local realOpen = QM.OpenSuppressMenu
+    local got
+    QM.OpenSuppressMenu = function(rec) got = rec; return true end
+    local tlRow = NAV.TL.row("pick", 1)
+    tlRow.tlHeader = nil
+    tlRow.questRow = { questID = 701, title = "Shift Pick" }
+    tlRow:GetScript("OnClick")(tlRow, "LeftButton")
+    ok(got ~= nil and got.questID == 701, "shift-click on a Pick Up row opens the Suppress menu while the closed chat box is still shown")
+    -- Press Suppress on the menu.
+    QM.SuppressQuest(701, "Shift Pick")
+    ok(S.is(701), "pressing Suppress stores the shift-clicked quest")
+    local kept = S.filter({ { questID = 701 }, { questID = 702 } })
+    ok(#kept == 1 and kept[1].questID == 702, "the suppressed quest leaves the list")
+    ok(S.clear() == 1 and not S.is(701), "Rescan brings the shift-clicked quest back")
+
+    -- Questing row through shiftHide directly.
+    opened = nil
+    QM.OpenSuppressMenu = function(rec) opened = rec; return true end
+    local qRow = NAV.TL.row("quest", 1)
+    qRow.tlHeader = nil
+    qRow.questRow = { questID = 703, title = "Shift Quest" }
+    qRow:GetScript("OnClick")(qRow, "LeftButton")
+    ok(opened ~= nil and opened.questID == 703 and #inserted == 0, "shift-click on a Questing row opens the Suppress menu, no chat link")
+
+    -- Chat box open for typing: shift-click links the quest, as before.
+    typing = { IsShown = function() return true end }
+    opened = nil
+    inserted = {}
+    qRow:GetScript("OnClick")(qRow, "LeftButton")
+    ok(opened == nil and #inserted == 1 and tostring(inserted[1]):match("703") ~= nil,
+        "shift-click with the chat box open links the quest and opens no menu")
+    typing = nil
+
+    -- Plain click is untouched.
+    opened = nil
+    inserted = {}
+    IsShiftKeyDown = function() return false end
+    ok(NAV.TL.shiftHide("LeftButton", { questID = 704 }, true) == false and opened == nil, "a plain click is not a shift-click")
+
+    QM.OpenSuppressMenu = realOpen
+    IsShiftKeyDown = savedShift
+    _G[activeKey], _G[lastKey], ChatEdit_InsertLink = savedActive, savedLast, savedInsert
+end
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then

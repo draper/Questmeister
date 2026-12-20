@@ -192,14 +192,13 @@ for _, spec in ipairs({
     { "Lanes.lua", "QuestmeisterQuestTextFrame\"" }, { "Panel.lua", "QuestmeisterQuestLogFrame\"" },
     { "PickList.lua", "QuestmeisterQuestPickFrame\"" }, { "NavBar.lua", "QuestmeisterNavBar\"" },
     { "Navigation.lua", "QuestmeisterTripFrame\"" }, { "Guide.lua", "QuestmeisterNavArrow\"" },
-    { "About.lua", "QuestmeisterAboutFrame\"" },
 }) do
     local src = readAll(spec[1])
     local after = src:match(spec[2] .. "[^\n]*\n(.-\n.-\n.-\n)") or ""
     ok(after:match("QM%.scaleFrame") ~= nil, spec[2]:gsub('"', "") .. " asks for the saved scale when created")
 end
 local toc = readAll("Questmeister.toc")
-ok(toc:match("## Version: 0%.2%.7%.6") ~= nil and toc:match("Interface: 16001") ~= nil, "toc is 0.2.7.6 on interface 16001")
+ok(toc:match("## Version: %d+%.%d+%.%d+") ~= nil and toc:match("Interface: 16001") ~= nil, "toc has a version on interface 16001")
 
 io.write(string.format("RESULT %d passed, %d failed\n", passed, failed))
 if failed > 0 then

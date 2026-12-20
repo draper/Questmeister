@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Repository precheck for Questmeister releases.
+
+Run from the repository root:  python3 tools/precheck.py
+Checks the toc, the files that ship, the player readme and the changelog.
+Exit code 1 when any check fails.
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ADDON = os.path.join(ROOT, "Questmeister")
+TOC = os.path.join(ADDON, "Questmeister.toc")
+
+problems = []
+passed = 0
+
+
+def check(cond, message):
+    global passed
+    if cond:
+        passed += 1
+    else:
+        problems.append(message)
+        print("FAIL " + message)
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def toc_fields(text):
+    fields = {}
+    for line in text.splitlines():
+        match = re.match(r"^##\s*([\w-]+):\s*(.*?)\s*$", line)
+        if match:
+            fields[match.group(1)] = match.group(2)
+    return fields
+
+
+def toc_files(text):
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            out.append(line.replace("\\", "/"))
+    return out
+
+
+# Names that must never ship. Written in pieces so this file does not trip its own scan.
+THIRD_PARTY = [
+    "quest" + "ie", "rested" + "xp", "joa" + "na", "shortest ?path ?forever", "open" + "map",
+    "wow" + "head", "zy" + "gor", "tom" + "tom",
+]
+INTERNAL = [
+    "grok" + "bot", "companion " + "addon", "debug" + "meister", "layout" + "meister",
+    "addon" + "inspector", "dex" + "ter", "mall" + "ory", "mol" + "ly",
+    "cla" + "ude", "anthro" + "pic", "open" + "ai", "chat" + "gpt", "cop" + "ilot",
+]
+# The generated quest tables hold game text, where names such as Mallory belong to game characters.
+INTERNAL_GENERATED = [name for name in INTERNAL if not re.search("dex" + "ter|mall" + "ory|mol" + "ly", name)]
+AI_WORDS = [r"\bAI\b", r"artificial intelligence", r"\bassistants?\b", r"\bchatbots?\b", r"\bLLM\b"]
+DEV_COMMANDS = ["nav" + "debug", "nav" + "rec", "nav" + "mark", "verbose", "/questmeister plan", "/questmeister engine",
+                "/questmeister audit", "/questmeister debug", "/qm debug"]
+
+# --- toc ---------------------------------------------------------------------------------
+toc_text = read(TOC)
+fields = toc_fields(toc_text)
+check(fields.get("Interface") == "16001", "toc Interface is 16001")
+check(fields.get("Title") == "Questmeister", "toc Title is Questmeister")
+check(fields.get("Author") == "Ed Draper", "toc Author is Ed Draper")
+check(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", fields.get("Version", "")) is not None, "toc Version has four numbers")
+check(fields.get("SavedVariables") == "QUESTMEISTER_DB", "toc SavedVariables is QUESTMEISTER_DB")
+for banned in ("OptionalDeps", "Dependencies", "RequiredDeps", "LoadOnDemand"):
+    check(banned not in fields, "toc has no " + banned + " line")
+check(len(fields.get("Notes", "")) > 20, "toc has a Notes line")
+
+listed = toc_files(toc_text)
+missing = [name for name in listed if not os.path.isfile(os.path.join(ADDON, name))]
+check(not missing, "every file in the toc exists" + (": " + ", ".join(missing[:5]) if missing else ""))
+check(len(listed) == len(set(listed)), "no file is listed twice in the toc")
+
+shipped = []
+for folder, _dirs, names in os.walk(ADDON):
+    for name in names:
+        rel = os.path.relpath(os.path.join(folder, name), ADDON).replace(os.sep, "/")
+        shipped.append(rel)
+shipped.sort()
+lua_unlisted = [rel for rel in shipped if rel.endswith(".lua") and rel not in listed]
+check(not lua_unlisted, "every Lua file under Questmeister/ is loaded by the toc" + (": " + ", ".join(lua_unlisted[:5]) if lua_unlisted else ""))
+xml_files = [rel for rel in shipped if rel.endswith(".xml")]
+check(len(xml_files) == 1, "exactly one key-assignment xml ships")
+check("README-public.md" in shipped, "README-public.md is present")
+check("qm-icon-64.tga" in shipped, "the icon is present")
+
+# --- shipped file hygiene ----------------------------------------------------------------
+dev_files = [rel for rel in shipped if rel == "README.md" or ".bak" in rel.lower() or rel.lower().endswith(".zip")
+             or "__pycache__" in rel or rel.startswith(".")]
+# README.md is a developer note and is left out of the zip by the release script.
+dev_files = [rel for rel in dev_files if rel != "README.md"]
+check(not dev_files, "no backups, archives or cache files under Questmeister/")
+
+text_ext = (".lua", ".toc", ".xml", ".md", ".txt")
+third = re.compile("|".join(THIRD_PARTY), re.I)
+internal = re.compile("|".join(INTERNAL), re.I)
+internal_generated = re.compile("|".join(INTERNAL_GENERATED), re.I)
+ai_words = re.compile("|".join(AI_WORDS))
+hits = []
+for rel in shipped:
+    if not rel.endswith(text_ext) or rel == "README.md":
+        continue
+    generated = rel.startswith("Data/Gen/")
+    for number, line in enumerate(read(os.path.join(ADDON, rel)).splitlines(), 1):
+        if third.search(line) or (internal_generated if generated else internal).search(line):
+            hits.append("%s:%d" % (rel, number))
+        elif not generated and ai_words.search(line):
+            hits.append("%s:%d" % (rel, number))
+check(not hits, "no third-party, internal or AI wording in shipped files" + (": " + ", ".join(hits[:8]) if hits else ""))
+
+# --- player readme -----------------------------------------------------------------------
+readme = read(os.path.join(ADDON, "README-public.md"))
+check("<" not in readme and ">" not in readme, "README-public.md has no angle brackets (the CurseForge page shows them as text)")
+bad_cmds = [word for word in DEV_COMMANDS if word in readme]
+check(not bad_cmds, "README-public.md lists no developer commands" + (": " + ", ".join(bad_cmds) if bad_cmds else ""))
+check("Ed Draper" in readme, "README-public.md credits Ed Draper")
+
+# --- changelog ---------------------------------------------------------------------------
+version = fields.get("Version", "")
+changelog = read(os.path.join(ROOT, "CHANGELOG.md"))
+section = re.search(r"^## Questmeister " + re.escape(version) + r"\s*$(.*?)(?=^## Questmeister |\Z)", changelog, re.M | re.S)
+check(section is not None, "CHANGELOG.md has a section for version " + version)
+check(section is not None and len(section.group(1).strip()) > 50, "the changelog section for " + version + " is not empty")
+check("<" not in changelog and ">" not in changelog, "CHANGELOG.md has no angle brackets or raw html")
+lines = changelog.splitlines()
+divider_ok = all(i == 0 or lines[i - 1].strip() == "" for i, l in enumerate(lines) if re.fullmatch(r"-{3,}|={3,}", l.strip()))
+check(divider_ok, "CHANGELOG.md has no divider line directly under text")
+check(not (third.search(changelog) or internal.search(changelog) or ai_words.search(changelog)), "CHANGELOG.md has no third-party, internal or AI wording")
+
+print("precheck: %d passed, %d failed" % (passed, len(problems)))
+sys.exit(1 if problems else 0)

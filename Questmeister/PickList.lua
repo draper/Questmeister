@@ -1,19 +1,18 @@
--- Questmeister PickList.lua
+-- Questmeister PickList.lua.
 local _, QM = ...
 local INTEGRATION_DEFAULTS, characterKey, currentZoneName, db, liveQuestRow, pcallVal = QM.INTEGRATION_DEFAULTS, QM.characterKey, QM.currentZoneName, QM.db, QM.liveQuestRow, QM.pcallVal
-local public, questReadyForTurnIn, settingOn, spfApi, turnInStopFor = QM.public, QM.questReadyForTurnIn, QM.settingOn, QM.spfApi, QM.turnInStopFor
+local public, questReadyForTurnIn, settingOn, turnInStopFor = QM.public, QM.questReadyForTurnIn, QM.settingOn, QM.turnInStopFor
 
 -- Quest pick list (0.3.3). Ordered recommendations. Ranked by XP at the
 -- character's level and level fit, with kill-and-turn-in quests above
 -- collect-step quests. Collect-step quests (gather N items, like Seasoned
 -- Wolf Kabobs / Lean Wolf Flanks) are tagged Skip. Faction reputation is
 -- not applied. Each row is a button. A click selects that row and calls
--- Questmeister.RouteTo with the giver's uiMapID and x, y from ForeverDB
+-- Questmeister.RouteTo with the giver's uiMapID and x, y from our compiled tables
 -- 0.80.0 player-seen starts (percentages; RouteTo converts them to 0-1),
--- which calls ShortestPathForever.API.Navigate when the integration
--- checkbox is on. Does not modify Shortest Path Forever.
+-- which calls Questmeister.RouteTo natively.
 -- Dungeon/raid flag: EverlookDB type dungeon or raid, or instance_map
--- not 0. ForeverDB QuestXP.lua ns.qxp.dmul = 1.96 is the dungeon/raid XP
+-- not 0. Dungeon XP multiplier dmul = 1.96 is the dungeon/raid XP
 -- multiplier on the curve, not a per-quest flag. Include dungeon and raid
 -- quests is opt-in under Integrations, default off. Off: those rows are
 -- grayed and cannot be selected. On: they show a Dungeon or Raid tag and
@@ -223,7 +222,7 @@ end
 -- Survivability: elites are demoted when equipped item level is more than
 -- GEAR_LEVEL_SLACK below the character's level. If gear is safe, an elite
 -- whose quest level is within SMALL_QUEST_LEVEL_GAP of the character can
--- stay with the non-elites. No ForeverDB gear scores are used.
+-- stay with the non-elites. No gear scores are used.
 local GEAR_LEVEL_SLACK = 4
 local SMALL_QUEST_LEVEL_GAP = 2
 
@@ -270,7 +269,9 @@ local function liveEquippedItemLevel()
     if slotAvg then
         return slotAvg, slotSrc
     end
-    local g = nil
+    local key = characterKey()
+    local snap = nil -- no saved character snapshots are kept
+    local g = snap and snap.gear
     if type(g) == "table" then
         if type(g.equippedItemLevel) == "number" and g.equippedItemLevel > 0 then
             return g.equippedItemLevel, "snapshot"
@@ -312,6 +313,30 @@ local function eliteGoesLast(questLevel)
     local lvl = playerLevelNow()
     local q = tonumber(questLevel) or lvl
     return math.abs(q - lvl) > SMALL_QUEST_LEVEL_GAP
+end
+
+local function questPickDungeonKind(entry)
+    if type(entry) ~= "table" then
+        return nil
+    end
+    if entry.dungeon then
+        return "Dungeon"
+    end
+    if entry.raid then
+        return "Raid"
+    end
+    local qtype = string.lower(tostring(entry.type or entry.qtype or ""))
+    if qtype == "dungeon" then
+        return "Dungeon"
+    end
+    if qtype == "raid" then
+        return "Raid"
+    end
+    local inst = tonumber(entry.instance_map or entry.instanceMap or entry.instance or 0)
+    if inst and inst > 0 then
+        return "Dungeon"
+    end
+    return nil
 end
 
 local function pickIsElite(entry)
@@ -406,30 +431,6 @@ local function questPickEntry(index)
     return e
 end
 
-local function questPickDungeonKind(entry)
-    if type(entry) ~= "table" then
-        return nil
-    end
-    if entry.dungeon then
-        return "Dungeon"
-    end
-    if entry.raid then
-        return "Raid"
-    end
-    local qtype = string.lower(tostring(entry.type or entry.qtype or ""))
-    if qtype == "dungeon" then
-        return "Dungeon"
-    end
-    if qtype == "raid" then
-        return "Raid"
-    end
-    local inst = tonumber(entry.instance_map or entry.instanceMap or entry.instance or 0)
-    if inst and inst > 0 then
-        return "Dungeon"
-    end
-    return nil
-end
-
 local function dungeonQuestsIncluded()
     return settingOn("includeDungeonQuests", INTEGRATION_DEFAULTS.includeDungeonQuests)
 end
@@ -478,14 +479,7 @@ local function routeQuestPick(entry)
     if type(entry.giver) == "string" and entry.giver ~= "" then
         title = title .. " - " .. entry.giver
     end
-    if not settingOn("shortestPathIntegration", false) then
-        print("|cff88ccffQuestmeister|r turn on Shortest Path Forever integration on the settings panel to route.")
-        return nil
-    end
-    if not spfApi() then
-        print("|cff88ccffQuestmeister|r Shortest Path Forever is not loaded, or it has no Navigate API.")
-        return nil
-    end
+
     local target = {
         map = entry.map or entry.uiMapID,
         x = entry.x,
@@ -518,7 +512,7 @@ local function routeQuestPick(entry)
             note
         ))
     else
-        print("|cff88ccffQuestmeister|r Shortest Path Forever did not accept that route. It refuses Navigate while you are in combat.")
+        print("|cff88ccffQuestmeister|r could not start that route.")
     end
     return accepted
 end
