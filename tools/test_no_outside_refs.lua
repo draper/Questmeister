@@ -12,8 +12,19 @@ end
 local banned = { "Quest" .. "ieFeedAdapter", "Quest" .. "ie", "ForeverDB" .. "_Comp" .. "anion", "ForeverDB", "Quest" .. "ieLoader", "LibQuest" .. "ie" }
 
 local files = {}
-local p = io.popen("rg --files " .. ROOT .. " -g '*.lua' -g '*.toc' -g '*.xml' -g '*.md' | sort")
-for line in p:read("*a"):gmatch("[^\n]+") do files[#files + 1] = line end
+local cmd
+if os.execute("command -v rg >/dev/null 2>&1") == 0 then
+    cmd = "rg --files " .. ROOT .. " -g '*.lua' -g '*.toc' -g '*.xml' -g '*.md' | sort"
+else
+    cmd = "git -C " .. REPO .. " ls-files -- Questmeister | grep -E '\.(lua|toc|xml|md)$' | sort"
+end
+local p = io.popen(cmd)
+for line in p:read("*a"):gmatch("[^\n]+") do
+    if line:sub(1, #REPO + 1) ~= (REPO .. "/") then
+        line = REPO .. "/" .. line
+    end
+    files[#files + 1] = line
+end
 p:close()
 ok(#files > 10, "found shipped files (" .. #files .. ")")
 

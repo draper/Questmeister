@@ -82,12 +82,12 @@ jobs:
             exit 1
           fi
 
-      - name: Install Lua 5.1
+      - name: Install Lua 5.1 and ripgrep
         if: steps.ver.outputs.release == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y lua5.1
+          sudo apt-get install -y lua5.1 ripgrep
 
       - name: Run repo checks
         if: steps.ver.outputs.release == 'true'
