@@ -507,7 +507,7 @@ local qwet, qbad = false, 0
 for _, r in ipairs(headers("quest")) do
   local nm = nameOf(r):lower()
   if has(nm, "wetlands") == 1 then qwet = not isShut(r)
-  elseif not has(nm, "duskwood") and not isShut(r) then qbad = qbad + 1 end
+  elseif not has(nm, "duskwood") and not isShut(r) and not tostring(r.tlHeader):find("^quest:dungeons") then qbad = qbad + 1 end
 end
 ok(qwet and qbad == 0, "opening Wetlands in Questing opens only Wetlands: " .. state("quest"))
 

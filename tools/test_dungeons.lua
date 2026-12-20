@@ -217,13 +217,13 @@ DG.setClosed(true)
 ok(QUESTMEISTER_DB.settings.dungeonsClosed == true and DG.closed(), "group collapse is saved in settings.dungeonsClosed")
 DG.setClosed(false)
 ok(QUESTMEISTER_DB.settings.dungeonsClosed == false and not DG.closed(), "group can reopen")
-ok(not DG.isCollapsed("gnomer"), "dungeons start expanded")
-DG.setCollapsed("gnomer", true)
-ok(DG.isCollapsed("gnomer") and QUESTMEISTER_DB.settings.dungeonsCollapsed.gnomer == true, "sub-header collapse is saved per dungeon")
-c = DG.collect(opts({}))
-ok(groupOf(c, "gnomer").collapsed == true and groupOf(c, "sm").collapsed == false, "collected groups carry their collapse state")
+ok(DG.isCollapsed("gnomer"), "dungeons start collapsed")
 DG.setCollapsed("gnomer", false)
-ok(QUESTMEISTER_DB.settings.dungeonsCollapsed.gnomer == nil, "expanding clears the saved flag")
+ok(not DG.isCollapsed("gnomer") and QUESTMEISTER_DB.settings.dungeonsCollapsed.gnomer == false, "expanding a dungeon is saved per dungeon")
+c = DG.collect(opts({}))
+ok(groupOf(c, "gnomer").collapsed == false and groupOf(c, "sm").collapsed == true, "collected groups carry their collapse state")
+DG.setCollapsed("gnomer", true)
+ok(DG.isCollapsed("gnomer") and QUESTMEISTER_DB.settings.dungeonsCollapsed.gnomer == true, "collapsing it again is saved")
 
 -- 3. Level-up notice
 local function fresh(db)
@@ -251,7 +251,6 @@ ok(DG.noticed("sm") and QUESTMEISTER_DB.dungeons.noticed["Tester-Realm"].sm == 3
 
 -- Show opens the group and the sub-header
 DG.setClosed(true)
-DG.setCollapsed("sm", true)
 local focus = DG.show("sm")
 ok(focus and focus.group == "quest:dungeons" and focus.dungeon == "sm", "Show reports where to scroll")
 ok(not DG.closed() and not DG.isCollapsed("sm") and #DG.active == 0, "Show opens the group, expands the dungeon and closes the notice")
@@ -355,6 +354,37 @@ DG.show("bfd")
 DG.later("stock")
 ok(#DG.active == 2, "each notice closes on its own")
 
+-- Header keys and saved toggles (the panel saves header clicks through these)
+fresh()
+ok(DG.headerKey("sm") == "quest:dungeons:sm", "dungeon header key")
+ok(DG.onHeaderToggle(DG.KEY, false) and DG.closed() == true, "closing the group header is saved")
+ok(DG.onHeaderToggle(DG.KEY, true) and DG.closed() == false, "opening the group header is saved")
+ok(DG.onHeaderToggle(DG.headerKey("sm"), true) and DG.isCollapsed("sm") == false, "expanding a dungeon header is saved")
+ok(DG.onHeaderToggle(DG.headerKey("sm"), false) and DG.isCollapsed("sm") == true, "collapsing a dungeon header is saved")
+ok(DG.onHeaderToggle("quest:zone:elwynn", true) == false and DG.onHeaderToggle(DG.headerKey("nope"), true) == false, "other headers are left alone")
+
+-- Pruning open notices when the quests change
+fresh()
+shown = DG.onLevelUp(30, opts({ prevLevel = 29 }))
+ok(#shown == 1 and #DG.active == 1, "a notice is open")
+ok(#DG.prune(opts({ level = 30 })) == 0 and #DG.active == 1, "pruning keeps a notice that still has quests to pick up")
+DG.prune(opts({ level = 30, completed = { [96800] = true } }))
+ok(#DG.active == 1 and DG.active[1].count == 1 and DG.active[1].text == "Scarlet Monastery is in range \194\183 1 quest to pick up", "pruning refreshes the count")
+local dropped = DG.prune(opts({ level = 30, completed = doneAll }))
+ok(#dropped == 1 and dropped[1] == "sm" and #DG.active == 0, "pruning drops a notice with nothing left to pick up")
+shown = DG.onLevelUp(30, opts({ prevLevel = 29 }))
+ok(#shown == 0, "a dropped notice is not raised again")
+fresh()
+DG.onLevelUp(30, opts({ prevLevel = 29 }))
+ok(#DG.prune(opts({ level = 45 })) == 1 and #DG.active == 0, "pruning drops a notice once the player is past the range")
+
+-- Notice placement: above the tracker unless that reaches the top fifth of the screen
+ok(DG.GAP == 8, "the notice sits 8 px from the tracker")
+ok(DG.placement(500, 1080, 1) == "above", "placement: room above the tracker")
+ok(DG.placement(1000, 1080, 1) == "below", "placement: a tracker near the top puts the notice below it")
+ok(DG.placement(500, 1080, 1) == "above" and DG.placement(500, 1080, 4) == "below", "placement: a tall stack that would reach the top fifth goes below")
+ok(DG.placement(nil, 1080, 1) == "free" and DG.placement(500, nil, 1) == "free", "placement: no tracker or no screen size leaves it free")
+
 -- Events
 fresh()
 ok(#DG.handleEvent("PLAYER_ENTERING_WORLD", nil, opts({ level = 29 })) == 0 and DG.lastLevel == 29, "entering the world records the level")
@@ -406,14 +436,21 @@ saved[1][3] = 0
 ok(DG.lockedOut("sm") == false, "an expired lockout does not count")
 GetNumSavedInstances, GetSavedInstanceInfo = nil, nil
 
--- Wiring: the engine stays out of the live panel until the design is approved
+-- Wiring: the engine stays pure; DungeonPanel.lua draws it and forwards the game events; Lanes.lua calls the painter.
 local function readAll(p) local f = io.open(p, "rb") local s = f:read("*a") f:close() return s end
-for _, f in ipairs({ "Lanes.lua", "Panel.lua", "Chrome.lua", "Buttons.lua", "Core.lua", "Slash.lua", "Hero.lua" }) do
-    local src = readAll(REPO .. "/Questmeister/" .. f)
-    ok(not src:find("QM.Dungeons", 1, true) and not src:find("DungeonData", 1, true), f .. " does not use the dungeons engine yet")
-end
 local engine = readAll(REPO .. "/Questmeister/Dungeons.lua")
 ok(not engine:find("CreateFrame", 1, true) and not engine:find("RegisterEvent", 1, true), "the engine creates no frames and registers no events")
+local panelSrc = readAll(REPO .. "/Questmeister/DungeonPanel.lua")
+for _, e in ipairs({ "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED" }) do
+    ok(panelSrc:find('"' .. e .. '"', 1, true) ~= nil, "DungeonPanel.lua listens for " .. e)
+end
+ok(panelSrc:find("DG.handleEvent(event, arg1)", 1, true) ~= nil, "DungeonPanel.lua forwards the level-up, combat and world events to the engine")
+local lanesSrc = readAll(REPO .. "/Questmeister/Lanes.lua")
+ok(lanesSrc:find("NAV.TL.paintDungeons", 1, true) ~= nil and lanesSrc:find("onHeaderToggle", 1, true) ~= nil, "Lanes.lua draws the group and saves header clicks through the engine")
+local pq = lanesSrc:match("function NAV%.TL%.paintQuest%(groups%).-\nfunction ")
+local posAtt, posDg, posZone = pq:find("paintAttuneHead", 1, true), pq:find("paintDungeons", 1, true), pq:find("for _, z in ipairs(zones)", 1, true)
+ok(posAtt and posDg and posZone and posAtt < posDg and posDg < posZone, "paintQuest draws DUNGEONS after ATTUNEMENTS and before the zone groups")
+ok(not panelSrc:find("includeDungeonQuests", 1, true) and not engine:find("includeDungeonQuests", 1, true), "the group does not read the pick-list dungeon toggle")
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
 local posData, posEngine, posAttune = toc:find("DungeonData.lua", 1, true), toc:find("Dungeons.lua", 1, true), toc:find("Attunements.lua", 1, true)
 ok(posData and posEngine and posAttune and posData > posAttune and posData < posEngine, "toc loads DungeonData.lua then Dungeons.lua after Attunements.lua")

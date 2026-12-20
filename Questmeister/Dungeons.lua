@@ -1,6 +1,6 @@
 -- Questmeister dungeons: the DUNGEONS group under ATTUNEMENTS and the level-up range notice.
--- Pure Lua 5.1 state and text; it builds no frames and registers no events. The panel and the notice
--- widgets call into QM.Dungeons once the design is approved.
+-- Pure Lua 5.1 state and text; it builds no frames and registers no events. DungeonPanel.lua draws the
+-- group in Three Lanes and the notice above the Lodestar, and forwards the game events to handleEvent.
 -- Data lives in DungeonData.lua; tools/test_dungeons.lua checks it against the compiled quest tables.
 local _, QM = ...
 
@@ -13,6 +13,9 @@ DG.DASH = "\226\128\147"
 DG.COLORS = { violet = "A58BFF", muted = "7590AC", secondary = "A9C0D6", done = "47D18C", blue = "56B4FF" }
 DG.GIVER_FALLBACK = "Quest giver"
 DG.EYEBROW = "DUNGEON UNLOCKED"
+DG.GAP = 8            -- px between the notice and the tracker, and between stacked notices
+DG.NOTICE_H = 124     -- notice height in px
+DG.TOP_MARGIN = 0.2   -- a notice never sits in the top fifth of the screen
 
 -- Runtime state that lives only for this session.
 DG.pending = {}
@@ -107,10 +110,11 @@ function DG.setClosed(v)
     settings().dungeonsClosed = v and true or false
 end
 
+-- Dungeons start collapsed (a sub-header and its one-line summary); a saved false means the player expanded it.
 function DG.isCollapsed(key)
     local db = QUESTMEISTER_DB
     local t = type(db) == "table" and type(db.settings) == "table" and db.settings.dungeonsCollapsed
-    return type(t) == "table" and t[key] == true
+    return not (type(t) == "table" and t[key] == false)
 end
 
 function DG.setCollapsed(key, v)
@@ -118,7 +122,7 @@ function DG.setCollapsed(key, v)
     if type(s.dungeonsCollapsed) ~= "table" then
         s.dungeonsCollapsed = {}
     end
-    s.dungeonsCollapsed[key] = v and true or nil
+    s.dungeonsCollapsed[key] = v and true or false
 end
 
 -- One entry per character; the key is name-realm.
@@ -507,6 +511,61 @@ end
 -- "Later": closes the notice. The dungeon was recorded when the notice appeared, so it does not return for this character.
 function DG.later(key)
     return removeActive(key)
+end
+
+-- Header keys: the group is DG.KEY, each dungeon is DG.KEY .. ":" .. dungeon key.
+function DG.headerKey(key)
+    return DG.KEY .. ":" .. key
+end
+
+-- A header click: open is the new state. Saved with the other settings.
+function DG.onHeaderToggle(headerKey, open)
+    if headerKey == DG.KEY then
+        DG.setClosed(not open)
+        return true
+    end
+    local prefix = DG.KEY .. ":"
+    if type(headerKey) == "string" and headerKey:sub(1, #prefix) == prefix then
+        local key = headerKey:sub(#prefix + 1)
+        if DG.find(key) then
+            DG.setCollapsed(key, not open)
+            return true
+        end
+    end
+    return false
+end
+
+-- Drops notices whose dungeon left the range or has nothing left to pick up; refreshes the counts.
+function DG.prune(opts)
+    local dropped = {}
+    local level = (opts and opts.level) or DG.playerLevel() or DG.lastLevel
+    for i = #DG.active, 1, -1 do
+        local n = DG.active[i]
+        local d = DG.find(n.key)
+        local count = d and DG.inRange(d, level) and readyCount(d, level, opts) or 0
+        if count == 0 then
+            table.remove(DG.active, i)
+            dropped[#dropped + 1] = n.key
+        elseif count ~= n.count then
+            n.count = count
+            n.text = DG.noticeText(d.name, count)
+        end
+    end
+    return dropped
+end
+
+-- "above" while the notice stack stays out of the top fifth of the screen; otherwise "below" the tracker.
+-- trackerTop is the tracker's top edge measured up from the bottom of the screen.
+function DG.placement(trackerTop, screenH, stackCount)
+    if type(trackerTop) ~= "number" or type(screenH) ~= "number" or screenH <= 0 then
+        return "free"
+    end
+    local count = stackCount or 1
+    local stackH = count * DG.NOTICE_H + count * DG.GAP
+    if screenH - (trackerTop + stackH) >= DG.TOP_MARGIN * screenH then
+        return "above"
+    end
+    return "below"
 end
 
 -- Event entry point for the panel wiring: PLAYER_LEVEL_UP, PLAYER_REGEN_ENABLED, PLAYER_ENTERING_WORLD.

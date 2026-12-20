@@ -32,6 +32,7 @@ RoadRoute.lua
 Minimap.lua
 Popup.lua
 Lodestar.lua
+DungeonPanel.lua
 Slash.lua
 Core/Events.lua
 Core/Bus.lua
