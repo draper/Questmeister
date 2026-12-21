@@ -60,7 +60,7 @@ end
 local function resetRow(r)
     r.dgReset = nil
     r:SetAlpha(1)
-    for _, k in ipairs({ "dgTick", "dgNote", "dgBarBg", "dgBarFill", "dgGo" }) do
+    for _, k in ipairs({ "dgTick", "dgNote", "dgCount", "dgBarBg", "dgBarFill", "dgGo" }) do
         if r[k] then
             r[k]:Hide()
         end
@@ -115,7 +115,8 @@ function UI.paintGroupHead(r, c, y)
     return open
 end
 
--- One dungeon: "Name · range · X of Y picked up", a progress pill, and when collapsed a one-line summary.
+-- One dungeon: "Name · range" on line 1 (never wraps; WoW cuts it with "..." if the name is too long),
+-- "X of Y picked up" on line 2, a progress pill on the right, and when collapsed a one-line summary.
 function UI.paintSubHead(r, g, y, open)
     local summary = (not open) and DG.collapsedSummary(g) or nil
     place(r, y, summary and UI.SUB_H_SUMMARY or UI.SUB_H, UI.INDENT)
@@ -135,12 +136,20 @@ function UI.paintSubHead(r, g, y, open)
     r.title:SetPoint("TOPRIGHT", r, "TOPRIGHT", -(UI.PILL_W + 12), -6)
     r.title:SetJustifyV("TOP")
     if r.title.SetWordWrap then
-        r.title:SetWordWrap(true)
+        r.title:SetWordWrap(false)
     end
     if r.title.SetMaxLines then
-        r.title:SetMaxLines(2)
+        r.title:SetMaxLines(1)
     end
-    r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. DG.headerText(g, true))
+    r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. DG.headerTitle(g, true))
+    local count = fs(r, "dgCount", 10, SECOND)
+    count:ClearAllPoints()
+    count:SetPoint("TOPLEFT", r, "TOPLEFT", 24, -20)
+    count:SetPoint("TOPRIGHT", r, "TOPRIGHT", -(UI.PILL_W + 12), -20)
+    count:SetJustifyH("LEFT")
+    count:SetTextColor(SECOND[1], SECOND[2], SECOND[3])
+    count:SetText(DG.countText(g))
+    count:Show()
     r.info:ClearAllPoints()
     r.info:SetPoint("TOPRIGHT", r, "TOPRIGHT", -6, -6)
     r.info:SetWidth(UI.PILL_W)

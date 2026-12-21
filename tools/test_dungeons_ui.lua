@@ -90,7 +90,15 @@ local function newObj(objType)
     o.GetParent = function() return UIParent end
     o.GetTexture = function() return nil end
     o.GetMapID = function() return 1429 end
-    o.CreateFontString = function() return newObj("FontString") end
+    o.CreateFontString = function()
+        local fsObj = newObj("FontString")
+        fsObj.SetWordWrap = function(self, v) self._wrap = v end
+        fsObj.SetMaxLines = function(self, v) self._maxLines = v end
+        fsObj._pts = {}
+        fsObj.SetPoint = function(self, ...) self._pts[#self._pts + 1] = { ... } end
+        fsObj.ClearAllPoints = function(self) self._pts = {} end
+        return fsObj
+    end
     o.CreateTexture = function() return newObj("Texture") end
     o.CreateLine = function() return newObj("Line") end
     o.GetCanvas = function(self)
@@ -421,7 +429,11 @@ end
 ok(#heads == c.inRange, "one sub-header per dungeon in range (" .. #heads .. ")")
 for i, g in ipairs(c.groups) do
     local h = heads[i]
-    ok(h and plain(h.title:GetText()):find(plain(DG.headerText(g)), 1, true) ~= nil, g.key .. " sub-header reads Name " .. DG.DOT .. " range " .. DG.DOT .. " X of Y picked up: " .. tostring(h and plain(h.title:GetText())))
+    ok(h and plain(h.title:GetText()):find(plain(DG.headerTitle(g)), 1, true) ~= nil and h.dgCount and h.dgCount:GetText() == DG.countText(g), g.key .. " sub-header reads Name " .. DG.DOT .. " range on line 1 and X of Y picked up on line 2: " .. tostring(h and plain(h.title:GetText())) .. " / " .. tostring(h and h.dgCount and h.dgCount:GetText()))
+    ok(plain(DG.headerTitle(g)) .. DG.DOT .. DG.countText(g) == plain(DG.headerText(g)), g.key .. " the two lines together are the spec text " .. DG.headerText(g))
+    ok(h and h.title._wrap == false and h.title._maxLines == 1, g.key .. " sub-header title is one line (no wrap)")
+    ok(h and h.dgCount._shown and h.dgCount._wrap == false and h.dgCount._pts[#h.dgCount._pts][1] == "TOPRIGHT", g.key .. " count line is one line and stops short of the progress pill")
+    ok(h and h.title._pts[#h.title._pts][1] == "TOPRIGHT", g.key .. " title is bounded on the right, so WoW cuts it with ... instead of wrapping")
     ok(h and h.info:GetText() == g.picked .. " / " .. g.total, g.key .. " shows the progress count")
 end
 

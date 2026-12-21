@@ -288,15 +288,29 @@ local function hex(color, text)
     return "|cff" .. color .. text .. "|r"
 end
 
--- "Name · range · X of Y picked up"; colored = true wraps the range in violet and dots in muted.
-function DG.headerText(g, colored)
-    local dot, range, count = DG.DOT, DG.rangeText(g.d), g.picked .. " of " .. g.total .. " picked up"
+-- "Name · range" and "X of Y picked up": the two halves of the sub-header. The 270 px lane shows them
+-- on two deliberate lines; read together they are the spec text "Name · range · X of Y picked up".
+function DG.headerTitle(g, colored)
+    local range = DG.rangeText(g.d)
     if colored then
-        dot = hex(DG.COLORS.muted, dot)
         range = hex(DG.COLORS.violet, range)
+        return g.d.name .. hex(DG.COLORS.muted, DG.DOT) .. range
+    end
+    return g.d.name .. DG.DOT .. range
+end
+
+function DG.countText(g, colored)
+    local count = g.picked .. " of " .. g.total .. " picked up"
+    if colored then
         count = hex(DG.COLORS.secondary, count)
     end
-    return g.d.name .. dot .. range .. dot .. count
+    return count
+end
+
+-- "Name · range · X of Y picked up"; colored = true wraps the range in violet and dots in muted.
+function DG.headerText(g, colored)
+    local dot = colored and hex(DG.COLORS.muted, DG.DOT) or DG.DOT
+    return DG.headerTitle(g, colored) .. dot .. DG.countText(g, colored)
 end
 
 function DG.progressText(g)
