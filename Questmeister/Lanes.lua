@@ -24,9 +24,11 @@ NAV.TL = {
     INK = { 16 / 255, 22 / 255, 28 / 255 },
     OFFWHITE = { 0.773, 0.816, 0.847 }, -- #C5D0D8
     MUTE = { 0.400, 0.439, 0.482 },    -- #66707B
-    CHECK = "|TInterface\\Buttons\\UI-CheckBox-Check:16:16:0:0:32:32:0:32:0:32:255:40:40|t",
+    STEEL_HI = { 0.75, 0.81, 0.87 },   -- steel text on the dark banner
+    CHECK_GREEN = "|TInterface\\Buttons\\UI-CheckBox-Check:14:14:0:0:32:32:0:32:0:32:80:230:110|t",
     UP = "|TInterface\\Buttons\\Arrow-Up-Up:12:12:0:-2|t",
-    DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12:0:2|t",
+    DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12:0:-2|t",
+    FIG_H = 166, FIG_PAD = 6, FIG_GAP = 10, -- Turn In footer height, its bottom inset, gap above it
     OPEN = "|TInterface\\Buttons\\UI-MinusButton-Up:14:14|t",
     SHUT = "|TInterface\\Buttons\\UI-PlusButton-Up:14:14|t",
     DOT = "\194\183",
@@ -1188,7 +1190,7 @@ function NAV.TL.ensure()
     T.lanes.quest = T.lane(f, "Quest", 2, "QUESTING", "Interface\\GossipFrame\\IncompleteQuestIcon",
         { 0.10, 0.07, 0.16 }, { T.VIOLET[1], T.VIOLET[2], T.VIOLET[3] })
     T.lanes.turn = T.lane(f, "Turn", 3, "TURN IN", "Interface\\RaidFrame\\ReadyCheck-Ready",
-        { 0.04, 0.12, 0.08 }, { T.GREEN[1], T.GREEN[2], T.GREEN[3] }, 206)
+        { 0.04, 0.12, 0.08 }, { T.GREEN[1], T.GREEN[2], T.GREEN[3] }, T.FIG_H + T.FIG_PAD + T.FIG_GAP)
     T.pools.pick, T.pools.quest, T.pools.turn = T.pools.Pick, T.pools.Quest, T.pools.Turn
     T.buildFigures(T.lanes.turn)
 
@@ -1227,34 +1229,54 @@ function NAV.TL.paintRescan()
 end
 
 -- Fixed figures under the Turn In list: XP, bar, banner, Best set, buttons.
+-- Top to bottom: Current XP (left) and Next level (right), the XP bar (purple = current XP,
+-- green = XP the listed turn-ins add), Still needed / Turn-ins listed, the banner, Best set,
+-- the note, and the buttons. The footer has an opaque fill so rows scrolling underneath never show.
 function NAV.TL.buildFigures(p)
     local T = NAV.TL
-    local g = CreateFrame("Frame", nil, p)
-    g:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 8, 6)
-    g:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -8, 6)
-    g:SetHeight(196)
+    local g = CreateFrame("Frame", nil, p, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    g:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 8, T.FIG_PAD)
+    g:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -8, T.FIG_PAD)
+    g:SetHeight(T.FIG_H)
+    pcall(function()
+        g:SetFrameLevel(p:GetFrameLevel() + 10)
+    end)
+    T.bd(g, 0.03, 0.09, 0.06, 1, 0, 0, 0, 0)
     local sep = g:CreateTexture(nil, "ARTWORK")
     sep:SetHeight(1)
-    sep:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -2)
-    sep:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -2)
-    sep:SetColorTexture(0.20, 0.62, 0.28, 0.8)
-    g.nextL = T.fs(g, "GameFontHighlightSmall", 11, 0.85, 0.85, 0.85)
-    g.nextL:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -10)
+    sep:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
+    sep:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, 0)
+    sep:SetColorTexture(0.20, 0.62, 0.28, 0.9)
+    g.sep = sep
     g.curL = T.fs(g, "GameFontHighlightSmall", 11, 0.85, 0.85, 0.85)
-    g.curL:SetJustifyH("RIGHT")
-    g.curL:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -10)
-    local bar = CreateFrame("StatusBar", nil, g)
-    bar:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -28)
-    bar:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -28)
-    bar:SetHeight(10)
-    bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-    bar:SetStatusBarColor(0.58, 0.30, 0.85)
-    bar:SetMinMaxValues(0, 1)
-    bar:SetValue(0)
-    local bbg = bar:CreateTexture(nil, "BACKGROUND")
-    bbg:SetAllPoints(bar)
-    bbg:SetColorTexture(0.12, 0.08, 0.16, 1)
-    g.bar = bar
+    g.curL:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -8)
+    g.nextL = T.fs(g, "GameFontHighlightSmall", 11, 0.85, 0.85, 0.85)
+    g.nextL:SetJustifyH("RIGHT")
+    g.nextL:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -8)
+    -- Bar: a 1 px bordered track holding two StatusBars. The green one (turn-in preview) sits
+    -- under the purple one (current XP), so green shows from where purple ends. Both are
+    -- value-driven, so there is no pixel width to compute.
+    local box = CreateFrame("Frame", nil, g, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    box:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -25)
+    box:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -25)
+    box:SetHeight(14)
+    T.bd(box, 0.07, 0.05, 0.11, 1, 0.30, 0.38, 0.34, 1)
+    g.barBox = box
+    local function mkBar(r, gr, b, a)
+        local sb = CreateFrame("StatusBar", nil, box)
+        sb:SetPoint("TOPLEFT", box, "TOPLEFT", 1, -1)
+        sb:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -1, 1)
+        sb:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        sb:SetStatusBarColor(r, gr, b, a)
+        sb:SetMinMaxValues(0, 1)
+        sb:SetValue(0)
+        return sb
+    end
+    g.turnBar = mkBar(0.18, 0.78, 0.36, 0.85)
+    g.bar = mkBar(0.58, 0.30, 0.85, 1)
+    pcall(function()
+        g.bar:SetFrameLevel(g.turnBar:GetFrameLevel() + 1)
+    end)
     g.needL = T.fs(g, "GameFontHighlightSmall", 11, 0.85, 0.85, 0.85)
     g.needL:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -44)
     g.listL = T.fs(g, "GameFontHighlightSmall", 11, 0.85, 0.85, 0.85)
@@ -1269,15 +1291,15 @@ function NAV.TL.buildFigures(p)
     ban.text:SetJustifyH("CENTER")
     g.ban = ban
     g.bestL = T.fs(g, "GameFontNormal", 12, 0.12, 1, 0.12)
-    g.bestL:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -94)
-    g.bestL:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -94)
+    g.bestL:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -92)
+    g.bestL:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -92)
     g.note = T.fs(g, "GameFontDisableSmall", 10, 0.65, 0.65, 0.65)
     if g.note.SetWordWrap then
         g.note:SetWordWrap(true)
     end
-    g.note:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -112)
-    g.note:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -112)
-    g.note:SetHeight(40)
+    g.note:SetPoint("TOPLEFT", g, "TOPLEFT", 0, -108)
+    g.note:SetPoint("TOPRIGHT", g, "TOPRIGHT", 0, -108)
+    g.note:SetHeight(28)
     g.note:SetJustifyV("TOP")
     local function mk(label, w, fn)
         local b = CreateFrame("Button", nil, g, "UIPanelButtonTemplate")
@@ -1302,7 +1324,7 @@ function NAV.TL.buildFigures(p)
         Questmeister.RefreshQuestLog()
         NAV.UpdateReadout()
     end)
-    g.best:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, 2)
+    g.best:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, 4)
     g.route = mk("Route best set", 100, function()
         NAV.RouteBestSet()
     end)
@@ -1327,9 +1349,11 @@ function NAV.TL.paintFigures()
     NAV.StripResum()
     if st.status == "max" or st.status or not st.xp then
         local why = (st.status == "max") and "Max level: no XP to go." or "XP not readable right now."
-        g.nextL:SetText(why)
-        g.curL:SetText("")
+        g.curL:SetText(why)
+        g.nextL:SetText("")
         g.bar:SetValue(0)
+        g.turnBar:SetValue(0)
+        g.turnBar:Hide()
         g.needL:SetText("")
         g.listL:SetText("")
         g.ban:Hide()
@@ -1342,10 +1366,21 @@ function NAV.TL.paintFigures()
         total = total + it.xp
     end
     local target = st.target or st.need or 0
-    g.nextL:SetText("Next level |cffffffff" .. NAV.comma(st.xpMax) .. "|r")
     g.curL:SetText("Current XP |cffffffff" .. NAV.comma(st.xp) .. "|r")
-    g.bar:SetMinMaxValues(0, math.max(1, st.xpMax))
-    g.bar:SetValue(st.xp)
+    g.nextL:SetText("Next level |cffffffff" .. NAV.comma(st.xpMax) .. "|r")
+    local barMax = math.max(1, st.xpMax)
+    g.bar:SetMinMaxValues(0, barMax)
+    g.bar:SetValue(math.min(st.xp, barMax))
+    -- Green preview: the checked turn-ins' XP, or every listed turn-in when none are checked.
+    local turnXP = (st.checkedXP or 0) > 0 and st.checkedXP or total
+    g.turnBar:SetMinMaxValues(0, barMax)
+    if turnXP > 0 and st.xp < st.xpMax then
+        g.turnBar:SetValue(math.min(barMax, st.xp + turnXP))
+        g.turnBar:Show()
+    else
+        g.turnBar:SetValue(0)
+        g.turnBar:Hide()
+    end
     g.needL:SetText("Still needed |cffffffff" .. NAV.comma(target) .. "|r" .. (st.nextCap and " (2 lv)" or ""))
     g.listL:SetText("Turn-ins listed |cff1eff00+" .. NAV.comma(total) .. "|r")
     local sum = st.checkedXP or 0
@@ -1356,7 +1391,7 @@ function NAV.TL.paintFigures()
         g.ban.text:SetText(T.UP .. " READY TO LEVEL " .. T.DOT .. " " .. NAV.comma(sum - target) .. " XP TO SPARE")
     else
         T.bd(g.ban, 0.10, 0.11, 0.13, 1, 0.45, 0.50, 0.56, 1)
-        g.ban.text:SetTextColor(T.STEEL[1], T.STEEL[2], T.STEEL[3])
+        g.ban.text:SetTextColor(T.STEEL_HI[1], T.STEEL_HI[2], T.STEEL_HI[3])
         g.ban.text:SetText(T.DOWN .. " " .. NAV.comma(target - sum) .. " XP short of the next level")
     end
     local nb = #(st.best or {})
@@ -1364,9 +1399,9 @@ function NAV.TL.paintFigures()
     if #(st.items or {}) == 0 then
         bestText = "|cffaaaaaaNothing ready with known XP.|r"
     elseif total < target then
-        bestText = string.format("%s Best set: all %d +%s (short %s)", T.CHECK, #st.items, NAV.comma(total), NAV.comma(target - total))
+        bestText = string.format("%s Best set: all %d +%s (short %s)", T.CHECK_GREEN, #st.items, NAV.comma(total), NAV.comma(target - total))
     else
-        bestText = string.format("%s Best set (%d quest%s) +%s", T.CHECK, nb, nb == 1 and "" or "s", NAV.comma(st.bestXP or 0))
+        bestText = string.format("%s Best set (%d quest%s) +%s", T.CHECK_GREEN, nb, nb == 1 and "" or "s", NAV.comma(st.bestXP or 0))
     end
     g.bestL:SetText(bestText)
     local note = {}
