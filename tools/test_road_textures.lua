@@ -61,7 +61,7 @@ ok(b ~= nil and src:find("-- road textures: end", e, true) ~= nil, "the generate
 
 local gen, handNodes = {}, 0
 for key, n in pairs(R.nodes) do
-    if key:match("^tx%d+_%d+$") then gen[key] = n else handNodes = handNodes + 1 end
+    if key:match("^tx%d+_%d+$") then gen[key] = n elseif not key:match("^pass_") then handNodes = handNodes + 1 end
 end
 local genCount = 0
 for _ in pairs(gen) do genCount = genCount + 1 end
@@ -91,6 +91,7 @@ local function world(n)
     local r = REGION[n[1]]
     return r[4] - n[3] / 100 * (r[4] - r[2]), r[5] - n[2] / 100 * (r[5] - r[3])
 end
+local LINKS = { ["tx1417_64 wl_span"] = true, ["dw_stv tx1434_38"] = true, ["tx1448_0 tx1450_30"] = true }
 local bad, long, dup, self, seen, handEdges, genEdges = 0, 0, 0, 0, {}, 0, 0
 local adj = {}
 for _, e in ipairs(R.edges) do
@@ -105,7 +106,9 @@ for _, e in ipairs(R.edges) do
         seen[k] = true
         adj[a] = adj[a] or {}; adj[c] = adj[c] or {}
         adj[a][#adj[a] + 1] = c; adj[c][#adj[c] + 1] = a
-        if gen[a] or gen[c] then
+        if a:match("^pass_") or c:match("^pass_") or LINKS[k] then
+            -- cross-zone road links and their pass nodes (checked by test_cross_zone_roads.lua)
+        elseif gen[a] or gen[c] then
             genEdges = genEdges + 1
             if REGION[na[1]] and REGION[nc[1]] then
                 local ax, ay = world(na)
