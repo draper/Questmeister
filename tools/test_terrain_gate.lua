@@ -9,7 +9,7 @@ local frames = {}
 local timers = {}
 local tickers = {}
 local chatLog = {}
-local buildStr = "71309"
+local buildStr = "71542"
 local pos = { map = 1429, mx = 0.42, my = 0.65, uy = 1300, ux = 1260, uz = 45.2, inst = 0 }
 local zoneName, subName = "Elwynn Forest", "Goldshire"
 local swim, fly, mount, closed = false, nil, false, false
@@ -20,7 +20,7 @@ local frames = {}
 local timers = {}
 local tickers = {}
 local chatLog = {}
-local buildStr = "71309"
+local buildStr = "71542"
 local pos = { map = 1429, mx = 0.42, my = 0.65, uy = 1300, ux = 1260, uz = 45.2, inst = 0 }
 local zoneName, subName = "Elwynn Forest", "Goldshire"
 local swim, fly, mount, closed = false, nil, false, false
@@ -362,7 +362,7 @@ local function walk(dx, dy)
 end
 
 -- ---------------------------------------------------------------- world: real map regions
--- uiMap = { instance, world x min, world y min, world x max, world y max }
+-- uiMap = { instance, world x min, world y min, world x max, world y max } (build 1.60.1.71542 for the zones the road textures added)
 local REGION = {
     [1426] = { 0, -7160.42, -3122.92, -3877.08, 1802.08 },
     [1429] = { 0, -10254.17, -1935.42, -7939.58, 1535.42 },
@@ -375,6 +375,25 @@ local REGION = {
     [1440] = { 1, 829.17, -4066.67, 4672.92, 1700.00 },
     [1442] = { 1, -339.58, -1637.50, 2916.67, 3245.83 },
     [1453] = { 0, -9154.17, -14.58, -7995.83, 1722.92 },
+    [1411] = { 1, -1716.67, -7250.00, 1808.33, -1962.50 },
+    [1412] = { 1, -3835.42, -3675.00, 266.67, 2479.17 },
+    [1413] = { 1, -5143.75, -7510.42, 1612.50, 2622.92 },
+    [1416] = { 0, -366.67, -2016.67, 1500.00, 783.33 },
+    [1417] = { 0, -2533.33, -4466.67, -133.33, -866.67 },
+    [1419] = { 0, -12800.00, -4591.67, -10566.67, -1241.67 },
+    [1420] = { 0, 825.00, -1485.42, 3837.50, 3033.33 },
+    [1421] = { 0, -1133.33, -750.00, 1666.67, 3450.00 },
+    [1422] = { 0, 500.00, -3883.33, 3366.67, 416.67 },
+    [1423] = { 0, 825.00, -6558.33, 3691.67, -2256.25 },
+    [1424] = { 0, -1733.33, -2133.33, 400.00, 1066.67 },
+    [1425] = { 0, -1100.00, -5425.00, 1466.67, -1575.00 },
+    [1434] = { 0, -15422.92, -4160.42, -11168.75, 2220.83 },
+    [1435] = { 0, -11150.00, -4516.67, -9620.83, -2222.92 },
+    [1438] = { 1, 8437.50, -1277.08, 11831.25, 3814.58 },
+    [1444] = { 1, -7000.00, -1508.33, -2366.67, 5441.67 },
+    [1445] = { 1, -5533.33, -6225.00, -2033.33, -975.00 },
+    [1448] = { 1, 3300.00, -4108.33, 7133.33, 1641.67 },
+    [1450] = { 1, 6952.08, -3689.58, 8491.67, -1381.25 },
 }
 local shift = 0
 C_Map.GetWorldPosFromMapPos = function(m, v)
@@ -448,8 +467,9 @@ ok(G.cliffAt(0, -4900, -980) ~= nil, "the Ironforge area is read terrain now (sh
 -- ---------------------------------------------------------------- 3. road edges
 reset()
 local g = G.graph()
-ok(g.edges == 315, "all 315 road edges stay (" .. tostring(g.edges) .. ")")
-ok(g.cliffClosed == nil and g.edges == 315, "the gate never closes a road edge, the bridge over the moat stays")
+local nEdges = #qm0.NAV_ROADS.edges
+ok(g.edges == nEdges, "all " .. nEdges .. " road edges stay (" .. tostring(g.edges) .. ")")
+ok(g.cliffClosed == nil and g.edges == nEdges, "the gate never closes a road edge, the bridge over the moat stays")
 ok(G.crossing(gate, voh) == "cliff", "the terrain under that bridge reads as a cliff, so the keep list matters")
 
 -- an approximate edge the terrain shows a cliff on, with no structure known: closed
@@ -514,7 +534,7 @@ ok(G.crossing(gate, voh) == "unknown" and G.terrainStatus():match("^terrain gate
 shift = 0
 reset()
 ok(G.terrain() ~= nil, "the gate comes back once the conversion matches")
-ok(qm0.NAV_ROADS.clientBuild == 71309 and qm0.NAV_ROADS.version == 2, "road data stamps unchanged (71309, version 2)")
+ok(qm0.NAV_ROADS.clientBuild == 71542 and qm0.NAV_ROADS.version == 2, "road data stamps unchanged (71542, version 2)")
 
 -- ---------------------------------------------------------------- 0.2.7.28: Thelgen Rock entrance and road detours
 do
