@@ -646,6 +646,9 @@ function G.Start(stops, meta)
     G.flightLegs(G.st, 1)
     G.planLeg()
     G.listen()
+    if NAV.PK and NAV.PK.hookMap then
+        NAV.PK.hookMap()
+    end
     local st = G.st
     local here0 = NAV.playerPos()
     -- One chat line when the guide starts (never repeated by updates): the next step, then a
@@ -681,6 +684,7 @@ function G.planLeg()
     local stop = st.stops[st.idx]
     if not here then
         st.path, st.pi, st.how, st.legYards = { { map = stop.map, x = stop.x, y = stop.y, title = stop.title, stop = true } }, 1, "position unknown", nil
+        G.syncRoute()
         return
     end
     world(here)
@@ -693,6 +697,54 @@ function G.planLeg()
     end
     st.pi = 1
     st.inst = here.wi
+    G.syncRoute()
+end
+
+function G.syncRoute()
+    local st = G.st
+    if not st then
+        return
+    end
+    if not (NAV.on("navRouteV2") and NAV.Route and NAV.Route.Build) then
+        st.route = nil
+        if NAV.RL and NAV.RL.SetRoute then
+            NAV.RL.SetRoute(nil)
+        end
+        return
+    end
+    local here = NAV.playerPos()
+    st.route = NAV.Route.Build(here or (st.path and st.path[1]), st.stops, {
+        idx = st.idx,
+        path = st.path,
+        how = st.how,
+        yards = st.legYards,
+        pt = st.pi or 1,
+        id = st.num,
+        blocked = G.blocked,
+        arriveNode = G.ARRIVE_NODE,
+        arriveStop = G.ARRIVE_STOP,
+        stray = G.STRAY_YARDS,
+        completeLegs = false,
+        plan = G.plan,
+    })
+    local leg = st.route and st.route.legs and st.route.legs[1]
+    if leg and leg.pts and leg.pts ~= st.path and leg.mode ~= "flight" then
+        st.path = leg.pts
+        if leg.mode == "direct" then
+            st.how = "direct"
+        elseif leg.mode == "roads" or leg.mode == "walk" then
+            st.how = "roads"
+        end
+        st.legYards = leg.yards
+        st.pi = 1
+        if st.route.at then
+            st.route.at.leg = 1
+            st.route.at.pt = 1
+        end
+    end
+    if NAV.RL and NAV.RL.SetRoute then
+        NAV.RL.SetRoute(st.route)
+    end
 end
 
 -- The rest of the walk from the current point: yards from p.
@@ -707,10 +759,63 @@ local function remaining(st, here)
     return d
 end
 
+function G.onTaxi()
+    if not UnitOnTaxi then
+        return false
+    end
+    local v = UnitOnTaxi("player")
+    if public then
+        v = public(v)
+    end
+    return v and true or false
+end
+
+-- Hide route dots on a taxi flight, and while the current stop is the flight itself
+-- (the walk-to-flight-master leg is the last walk drawn).
+function G.hideRouteDots()
+    local st = G.st
+    if not st then
+        return true
+    end
+    if st.route and NAV.on("navRouteV2") and NAV.Route and NAV.Route.Drawable then
+        local leg = st.route.legs and st.route.legs[st.route.at.leg]
+        return not NAV.Route.Drawable(leg, G.onTaxi())
+    end
+    if G.onTaxi() then
+        return true
+    end
+    local cur = st.stops[st.idx]
+    if st.how == "flight" or (cur and cur.verb == "fly") then
+        return true
+    end
+    return false
+end
+
 -- One look at where the player is. Called from events only (and the live arrow when on).
 function G.Check(reason)
     local st = G.st
     if not st then
+        return
+    end
+    local onTaxi = G.onTaxi()
+    if st.wasOnTaxi and not onTaxi then
+        st.wasOnTaxi = false
+        local landed = NAV.playerPos()
+        if landed then
+            world(landed)
+            G.dropFlights(st, landed)
+            local cur = st.stops[st.idx]
+            if cur and cur.verb == "fly" then
+                local near = yards(landed, cur)
+                if near and near <= (cur.arrive or 150) then
+                    return G.arrive()
+                end
+            end
+            G.planLeg()
+        end
+    elseif onTaxi then
+        st.wasOnTaxi = true
+        G.refresh()
         return
     end
     local here = NAV.playerPos()
@@ -725,20 +830,34 @@ function G.Check(reason)
     -- Already in the stop's zone (walked, flew, or took a portal): the flight legs are not needed.
     G.dropFlights(st, here)
     -- Skip ahead to the nearest point still ahead (the player may have walked past some).
-    local bestJ, bestD
-    for j = st.pi, #st.path do
-        local d = yards(here, st.path[j])
-        -- 0.2.7.13.1: never jump ahead to a point (the goal above all) whose straight walk from here
-        -- crosses a cliff face; the road nodes in between are the way around the ridge.
-        if d and j > st.pi and G.blocked and G.blocked(here, st.path[j]) then
-            d = nil
-        end
-        if d and (not bestD or d < bestD) then
-            bestJ, bestD = j, d
+    local usedRoute = false
+    if st.route and NAV.on("navRouteV2") and NAV.Route and NAV.Route.Advance then
+        local yLeft = NAV.Route.Advance(st.route, here)
+        if yLeft ~= nil then
+            usedRoute = true
+            local at = st.route.at
+            local leg = st.route.legs and st.route.legs[at.leg]
+            if at and leg and leg.pts == st.path and at.pt and at.pt > st.pi and at.pt <= #st.path then
+                st.pi = at.pt
+            end
         end
     end
-    if bestJ and bestJ > st.pi then
-        st.pi = bestJ
+    if not usedRoute then
+        local bestJ, bestD
+        for j = st.pi, #st.path do
+            local d = yards(here, st.path[j])
+            -- 0.2.7.13.1: never jump ahead to a point (the goal above all) whose straight walk from here
+            -- crosses a cliff face; the road nodes in between are the way around the ridge.
+            if d and j > st.pi and G.blocked and G.blocked(here, st.path[j]) then
+                d = nil
+            end
+            if d and (not bestD or d < bestD) then
+                bestJ, bestD = j, d
+            end
+        end
+        if bestJ and bestJ > st.pi then
+            st.pi = bestJ
+        end
     end
     local target = st.path[st.pi]
     local d = yards(here, target)
@@ -941,21 +1060,24 @@ function G.PathFor(num)
     if not (st and st.num == num) then
         return nil
     end
-    -- A flight leg is a straight line from the player to the landing point. A taxi flight does
-    -- not fly straight, so those dots would show a way nobody travels (over mountains, lakes
-    -- and walls). While the current leg is the flight itself, no route dots are drawn; the
-    -- dots come back with the walk after landing. An empty list (not nil) so the map does not
-    -- fall back to the route's stops.
-    local cur = st.stops[st.idx]
-    if st.how == "flight" or (cur and cur.verb == "fly") then
+    if st.route and NAV.on("navRouteV2") and NAV.Route and NAV.Route.RemainingPoints then
+        return NAV.Route.RemainingPoints(st.route, G.onTaxi()) or {}
+    end
+    -- Walk-to-flight-master draws this leg only. The flight itself, and a taxi in the air,
+    -- draw no route dots (a straight line to the landing is not the path flown). An empty
+    -- list (not nil) so the map does not fall back to the route's stops.
+    if G.hideRouteDots() then
         return {}
     end
     local out = {}
     for k = st.pi, #st.path do
         out[#out + 1] = st.path[k]
     end
-    for k = st.idx + 1, #st.stops do
-        out[#out + 1] = st.stops[k]
+    local cur = st.stops[st.idx]
+    if not (cur and cur.verb == "flightstart") then
+        for k = st.idx + 1, #st.stops do
+            out[#out + 1] = st.stops[k]
+        end
     end
     return out
 end
@@ -1051,6 +1173,14 @@ end
 
 -- Everything that follows the player: the arrow and the minimap dots.
 function G.live()
+    local st = G.st
+    if st then
+        local onTaxi = G.onTaxi()
+        if onTaxi ~= (st.wasOnTaxi and true or false) then
+            G.Check("taxi")
+            return
+        end
+    end
     G.arrowUpdate()
     if NAV.MM then
         NAV.MM.update()
@@ -1255,6 +1385,10 @@ G.REC_MAX = 5000
 G.SAMP_VER = 1
 G.SAMP_TICK = 1
 G.PACK_MAX = 120000
+G.PACK_CHUNK = 8000
+G.PACK_WARN = 0.8
+G.REC_YARDS = 5
+G.REC_HEADING = 20 * math.pi / 180
 G.TILE_YD = 1600 / 3
 
 local KCODE = { tick = 0, start = 1, stop = 2, zone = 3, mark = 4 }
@@ -1454,6 +1588,13 @@ function G.capture()
     if hasZ then
         flags = flags + 16
     end
+    local facing
+    if type(GetPlayerFacing) == "function" then
+        local ok, v = pcall(GetPlayerFacing)
+        if ok and type(v) == "number" then
+            facing = v
+        end
+    end
     return {
         map = here.map,
         x = math.floor(here.x * 1000 + 0.5) / 10,
@@ -1464,6 +1605,7 @@ function G.capture()
         zone = zoneName, sub = subName,
         flags = flags,
         closed = closed,
+        facing = facing,
         t = nowTime(),
     }
 end
@@ -1482,16 +1624,135 @@ function G.packReset()
     G.packState = nil
 end
 
+function G.packHead(r)
+    return string.format("QM1|%d|%s|%d", r.dataVer or G.SAMP_VER, tostring(r.clientBuild or 0), r.session or 0)
+end
+
+function G.packEnsure(r)
+    if type(r.packChunks) ~= "table" then
+        r.packChunks = {}
+    end
+    if type(r.packed) ~= "string" or r.packed == "" then
+        r.packed = G.packHead(r)
+        r.packChunks = { "" }
+        return
+    end
+    if #r.packChunks == 0 then
+        local packed = r.packed
+        local headEnd = 1
+        for i = 1, #packed do
+            if string.sub(packed, i, i) == ";" then
+                headEnd = i
+                break
+            end
+        end
+        if string.sub(packed, 1, 4) == "QM1|" then
+            if headEnd > 1 and string.sub(packed, headEnd, headEnd) == ";" then
+                r.packChunks = { string.sub(packed, headEnd) }
+            else
+                r.packChunks = { "" }
+            end
+        else
+            r.packChunks = { packed }
+        end
+    end
+end
+
+function G.packJoin(r)
+    local head = G.packHead(r)
+    if type(r.packed) == "string" and string.sub(r.packed, 1, 4) == "QM1|" then
+        local cut = string.find(r.packed, ";", 1, true)
+        if cut then
+            head = string.sub(r.packed, 1, cut - 1)
+        else
+            head = r.packed
+        end
+    end
+    r.packed = head .. table.concat(r.packChunks or {})
+end
+
+function G.packCount(packed)
+    local n = 0
+    if type(packed) ~= "string" then
+        return 0
+    end
+    for _ in string.gmatch(packed, ";[AD],") do
+        n = n + 1
+    end
+    return n
+end
+
+function G.recWarn(r, kind)
+    if type(r) ~= "table" then
+        return
+    end
+    if kind == "80" then
+        if r.warn80 then
+            return
+        end
+        r.warn80 = true
+        P("road recording is at 80% of its sample buffer; oldest samples will roll off when it fills.")
+    elseif kind == "wrap" then
+        if r.warnWrap then
+            return
+        end
+        r.warnWrap = true
+        P("road recording buffer wrapped; oldest samples were dropped so recording continues.")
+    end
+end
+
+function G.packDropOldest(r)
+    G.packEnsure(r)
+    if #r.packChunks <= 1 then
+        -- One chunk left: drop its oldest half of samples, keep the newest walk.
+        local body = r.packChunks[1] or ""
+        local marks = {}
+        local i = 1
+        while true do
+            local at = string.find(body, ";", i, true)
+            if not at then
+                break
+            end
+            marks[#marks + 1] = at
+            i = at + 1
+        end
+        if #marks >= 2 then
+            local cut = marks[math.max(2, math.floor(#marks / 2))]
+            r.packChunks[1] = string.sub(body, cut)
+        else
+            r.packChunks[1] = ""
+        end
+    else
+        table.remove(r.packChunks, 1)
+    end
+    G.packJoin(r)
+    r.nPack = G.packCount(r.packed)
+    G.packReset()
+    G.recWarn(r, "wrap")
+end
+
+function G.packFit(r, extra)
+    G.packEnsure(r)
+    extra = extra or 0
+    local warnAt = math.floor(G.PACK_MAX * G.PACK_WARN)
+    if #r.packed >= warnAt then
+        G.recWarn(r, "80")
+    end
+    while (#r.packed + extra > G.PACK_MAX or (r.nPack or 0) >= G.REC_MAX) and (#(r.packed or "") > 8) do
+        local before = r.packed
+        G.packDropOldest(r)
+        if r.packed == before then
+            break
+        end
+    end
+end
+
 function G.packAppend(r, cap, kname)
     if type(r) ~= "table" or type(cap) ~= "table" then
         return false
     end
-    if type(r.packed) ~= "string" then
-        r.packed = string.format("QM1|%d|%s|%d", r.dataVer or G.SAMP_VER, tostring(r.clientBuild or 0), r.session or 0)
-    end
-    if #r.packed >= G.PACK_MAX or (r.nPack or 0) >= G.REC_MAX then
-        return false
-    end
+    G.packEnsure(r)
+    G.packFit(r, 80)
     local k = KCODE[kname] or 0
     local x10 = math.floor((cap.x or 0) * 10 + 0.5)
     local y10 = math.floor((cap.y or 0) * 10 + 0.5)
@@ -1542,12 +1803,23 @@ function G.packAppend(r, cap, kname)
             zfield, colField, rowField,
             cap.flags or 0, k, zix, six)
     end
-    if #r.packed + #chunk > G.PACK_MAX then
-        return false
+    G.packFit(r, #chunk)
+    local chunks = r.packChunks
+    local last = chunks[#chunks] or ""
+    if #last >= G.PACK_CHUNK then
+        chunks[#chunks + 1] = ""
+        last = ""
+        -- A new chunk starts with an absolute row so a later wrap still decodes.
+        G.packReset()
+        return G.packAppend(r, cap, kname)
     end
-    r.packed = r.packed .. chunk
+    chunks[#chunks] = last .. chunk
+    G.packJoin(r)
     G.packState = { t10 = t10, map = cap.map or 0, x10 = x10, y10 = y10, z10 = z10, col = col, row = row }
     r.nPack = (r.nPack or 0) + 1
+    if #r.packed >= math.floor(G.PACK_MAX * G.PACK_WARN) then
+        G.recWarn(r, "80")
+    end
     return true
 end
 
@@ -1666,23 +1938,52 @@ function G.syncRecTicker()
     end
 end
 
+function G.headingDelta(a, b)
+    if type(a) ~= "number" or type(b) ~= "number" then
+        return 0
+    end
+    local d = math.abs(a - b) % (2 * math.pi)
+    if d > math.pi then
+        d = 2 * math.pi - d
+    end
+    return d
+end
+
+function G.movedEnough(cap)
+    local last = G.recLast
+    if not last then
+        return true
+    end
+    if type(cap.wx) == "number" and type(last.wx) == "number" and type(cap.wy) == "number" and type(last.wy) == "number" then
+        local dx, dy = cap.wx - last.wx, cap.wy - last.wy
+        if math.sqrt(dx * dx + dy * dy) >= G.REC_YARDS then
+            return true
+        end
+    end
+    if G.headingDelta(cap.facing, last.facing) >= G.REC_HEADING then
+        return true
+    end
+    return false
+end
+
 function G.record(what, label)
     local r = G.rec()
     if not r.on and what ~= "mark" then
         return false
     end
     G.stampRec(r)
-    if (r.nPack or 0) >= G.REC_MAX then
-        return false
-    end
     local cap = G.capture()
     if not cap then
         return false
     end
+    if what == "tick" and not G.movedEnough(cap) then
+        return false
+    end
     local eventPt = (what ~= "tick")
     if eventPt then
-        if #r.pts >= G.REC_MAX then
-            return false
+        while #r.pts >= G.REC_MAX do
+            table.remove(r.pts, 1)
+            G.recWarn(r, "wrap")
         end
         r.pts[#r.pts + 1] = {
             m = cap.map, x = cap.x, y = cap.y,
@@ -1690,6 +1991,7 @@ function G.record(what, label)
         }
     end
     G.packAppend(r, cap, what)
+    G.recLast = { wx = cap.wx, wy = cap.wy, facing = cap.facing }
     return true
 end
 
@@ -1702,6 +2004,7 @@ function G.RecordCommand(arg)
         G.stampRec(r)
         if type(r.packed) == "string" and r.packed ~= "" then
             r.packed = r.packed .. string.format(";S,%d", r.session)
+            r.packChunks = nil
         end
         G.packReset()
         G.listen()
@@ -1714,11 +2017,15 @@ function G.RecordCommand(arg)
     elseif arg == "clear" then
         r.pts = {}
         r.packed = nil
+        r.packChunks = nil
         r.places = nil
         r.nPack = nil
         r.clientBuild = nil
         r.dataVer = nil
+        r.warn80 = nil
+        r.warnWrap = nil
         G.packReset()
+        G.recLast = nil
         if r.on then
             G.stampRec(r)
         end
@@ -2106,6 +2413,13 @@ function G.Command(arg)
             NAV.Pop.Hide("setting off")
         end
         P("next-step popup " .. (arg == "popup on" and "on" or "off"))
+    elseif arg == "routev2 on" or arg == "routev2 off" then
+        db().settings.navRouteV2 = (arg == "routev2 on")
+        if G.st then
+            G.syncRoute()
+            G.refresh()
+        end
+        P("shared route " .. (arg == "routev2 on" and "on" or "off"))
     elseif arg == "minimap on" or arg == "minimap off" then
         db().settings.navMinimap = (arg == "minimap on")
         G.syncTicker()
@@ -2133,7 +2447,7 @@ function G.Command(arg)
             P(NAV.PK.ClickStatus())
         end
     else
-        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | mapclick on|off|test | pulse on | pulse off | reload]")
+        P("/questmeister nav [status | refresh | replan | stop | on | off | arrow on | arrow off | roads on | roads off | flights on | flights off | routev2 on | routev2 off | bar panel|minimap|top | popup on | popup off | minimap on | minimap off | minimap inside on|off|auto | mapclick on|off|test | pulse on | pulse off | reload]")
     end
 end
 

@@ -180,6 +180,10 @@ function MM.update()
     if not (st and NAV.on("navMinimap")) then
         return MM.hide(st and "setting off" or "no route")
     end
+    if G.hideRouteDots and G.hideRouteDots() then
+        MM.sample = {}
+        return MM.hide(G.onTaxi and G.onTaxi() and "taxi" or "flight")
+    end
     local f = ensure()
     if not f then
         return MM.hide("no minimap")
@@ -211,16 +215,37 @@ function MM.update()
     local color = st.color or MM.COLOR
     local stop = st.stops[st.idx]
     local path = st.path or {}
+    local list
+    if st.route and NAV.on("navRouteV2") and NAV.Route and NAV.Route.RemainingPoints then
+        list = NAV.Route.RemainingPoints(st.route, G.onTaxi and G.onTaxi())
+    end
     -- The rest of this leg, from the player to the stop, on the player's continent.
     local pts = { here }
-    for k = st.pi or 1, #path do
-        local p = path[k]
-        if G.world(p) and p.wi == here.wi then
-            pts[#pts + 1] = p
-        else
-            break
+    local source = list or {}
+    if list then
+        for i = 1, #source do
+            local p = source[i]
+            if G.world(p) and p.wi == here.wi then
+                pts[#pts + 1] = p
+            else
+                break
+            end
+        end
+    else
+        for k = st.pi or 1, #path do
+            local p = path[k]
+            if G.world(p) and p.wi == here.wi then
+                pts[#pts + 1] = p
+            else
+                break
+            end
+        end
+        source = {}
+        for k = st.pi or 1, #path do
+            source[#source + 1] = path[k]
         end
     end
+    MM.sample = source
     local dotsAt = {}
     local spacing = MM.SPACING_PX / scale
     local carry = MM.START_PX / scale

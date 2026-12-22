@@ -77,6 +77,7 @@ local NAV = {
         pickerAutoBest = true,      -- Dec 5 2026: with several routes, route 1 (the best) starts at once; click another to switch
         pickerAutoOne = true,       -- Dec 5 2026: a click with exactly one known route starts it (nothing to choose)
         navOwn = true,              -- Questmeister guides picked routes natively (Guide.lua)
+        navRouteV2 = true,          -- one route object shared by the world map and the minimap
         navLiveArrow = true,        -- live arrow under the route bar; uses the guide's ticker (Dec 5: on by default)
         navBarAt = "panel",         -- Dec 5 2026: where the route bar sits: panel | minimap | top (NavBar.lua)
         navRoads = true,            -- 0.2.2: follow the road graph (RoadData.lua) where a zone has one

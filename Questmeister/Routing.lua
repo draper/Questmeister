@@ -153,6 +153,12 @@ function Questmeister.RouteTo(a, b, c, d)
             num = 1, title = stops[1].title, stage = "quest",
         })
         if started then
+            if nav.PK and nav.PK.hookMap then
+                nav.PK.hookMap()
+            end
+            if nav.PK and nav.PK.Draw then
+                nav.PK.Draw()
+            end
             return true
         end
         return false, tostring(why or "native guide could not start that route")

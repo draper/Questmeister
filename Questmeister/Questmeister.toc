@@ -23,6 +23,10 @@ Lanes.lua
 ZoneClearUI.lua
 Navigation.lua
 Buttons.lua
+Terrain.lua
+Solver.lua
+Route.lua
+RouteLayer.lua
 Picker.lua
 NavBar.lua
 RoadData.lua
@@ -36,6 +40,9 @@ Popup.lua
 Lodestar.lua
 DungeonPanel.lua
 Slash.lua
+Data/RoadsEK.lua
+Data/RoadsKal.lua
+Data/TerrainMask.lua
 Core/Events.lua
 Core/Bus.lua
 Data/Entities.lua
