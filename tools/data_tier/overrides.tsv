@@ -634,3 +634,5 @@
 96919	tag	pvp		2026-12-18	PvP Season Journey quest
 96920	tag	pvp		2026-12-18	PvP Season Journey quest
 96921	tag	pvp		2026-12-18	PvP Season Journey quest
+92459	prereqsAll	92458	yes	2026-12-20	Alliance follow-up needs only Heart of Disruption 92458; 96984 is the Horde variant and excludes it
+97287	prereqsAll	96984	yes	2026-12-20	Horde follow-up needs only Heart of Disruption 96984; 92458 is the Alliance variant and excludes it

@@ -1,8 +1,10 @@
 -- Questmeister attunement / key chain quest IDs.
--- Sources: game quest data and public quest references.
--- verified = true: seen in WoW Forever by players (player-verified data).
--- verified = false: Classic reference only, or Forever-specific with sparse details.
--- Full details (levels, NPCs, zones, sources) are in attunement-quests.csv.
+-- verified = true: the quest is in the compiled quest data (Data/Gen) with the same faction,
+-- and its prerequisites agree with the step order. tools/test_attunement_data.lua checks this.
+-- verified = false: kept for later, never shown. Molten Core 7848 and 7487 are two IDs for one
+-- quest and neither has been seen offered in game. Blackwing Lair, Naxxramas and the Barrow Deeps
+-- chain have not been confirmed in game. 7487, 96265, 96266 and 97252 are not in Data/Gen yet.
+-- Step 0 rows show dim as optional and never count as steps.
 QM_ATTUNEMENTS = {
   [4182] = {chain="Onyxia (Alliance)", step=1, faction="A", verified=true},
   [4183] = {chain="Onyxia (Alliance)", step=2, faction="A", verified=true},
