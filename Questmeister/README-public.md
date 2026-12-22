@@ -6,7 +6,7 @@ Questmeister ships its own built-in quest database, road network and flight path
 
 ## What it does
 
-- **Three Lanes panel:** three columns, Pick Up, Questing and Turn In, grouped by zone. Click a zone header to open or close it. The zone you are in opens first. Click a quest to route there.
+- **Three Lanes panel:** three columns, Pick Up, Questing and Turn In, grouped by zone. Click a zone header to open or close it. The zone you are in opens first. The Global tab ranks pickups from every zone with the same score. Click a quest to route there.
 - **Quest ranking:** quests are scored by XP per minute, travel distance, how well they cluster with other quests nearby, chain follow-ups and leveling guide favor. Quests you cannot take, PvP quests and elite quests are hidden by default. Turn elites on or off with `/questmeister elites on` or `/questmeister elites off`.
 - **Hunting goal:** rank for XP with `/questmeister goal xp`, or for reputation with `/questmeister goal rep [faction]`.
 - **Lodestar:** a small panel under the minimap with the next few steps, each with a lane color and the distance.

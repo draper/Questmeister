@@ -859,6 +859,45 @@ function NAV.TL.isClassQuest(qid)
     return false
 end
 
+-- Global tab: every pickup the Zone Feed already ranks, from every zone, sorted
+-- by that same score. Eligibility, XP per minute, travel, elite and dungeon
+-- rules, and the hunting goal all come from ZF.zoneFeedCompute. Per-zone caps
+-- stay on the Zones tab. Copies are ranked here so the Zone Feed cache is left
+-- as it was.
+function NAV.TL.globalPicks(allRows, showElites)
+    local result = ZF.zoneFeedCompute(allRows)
+    if not result or result.status ~= "ok" then
+        return nil, (result and result.message) or "Reading Questmeister's quest list. Global pickups fill in within a few seconds."
+    end
+    local SUP = QM.SUPPRESS
+    local list = {}
+    local function take(rows)
+        for _, rec in ipairs(rows or {}) do
+            if rec and (showElites or not rec.isElite) and not (SUP and SUP.is(rec.questID)) then
+                local copy = {}
+                for k, v in pairs(rec) do
+                    copy[k] = v
+                end
+                list[#list + 1] = copy
+            end
+        end
+    end
+    take(result.current)
+    for _, z in ipairs(result.others or {}) do
+        take(z.rows)
+    end
+    table.sort(list, function(a, b)
+        if a.score ~= b.score then
+            return a.score > b.score
+        end
+        return a.questID < b.questID
+    end)
+    for n, rec in ipairs(list) do
+        rec.rank = n
+    end
+    return list
+end
+
 
 function NAV.TL.rowIsSelected(r)
     if not r or not r.questRow then
@@ -949,8 +988,8 @@ end
 function NAV.TL.paintTabs()
     local T = NAV.TL
     local f = T.frame
-    f.tabClass.text:SetText("Class: " .. T.className())
-    for _, b in ipairs({ f.tabZones, f.tabClass }) do
+    f.tabGlobal.text:SetText("Global")
+    for _, b in ipairs({ f.tabZones, f.tabGlobal }) do
         local active = b.tab == T.tab
         if active then
             T.bd(b, 0.07, 0.10, 0.14, 1, T.CYAN[1], T.CYAN[2], T.CYAN[3], 1)
@@ -1128,8 +1167,8 @@ function NAV.TL.ensure()
     end
     f.tabZones = tabButton("zones", "Zones", 80)
     f.tabZones:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -50)
-    f.tabClass = tabButton("class", "Class", 120)
-    f.tabClass:SetPoint("LEFT", f.tabZones, "RIGHT", 6, 0)
+    f.tabGlobal = tabButton("global", "Global", 120)
+    f.tabGlobal:SetPoint("LEFT", f.tabZones, "RIGHT", 6, 0)
 
     -- key: level box = quest level, star = top pick (XP per minute)
     local key = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -1177,7 +1216,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabClass, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabGlobal, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
@@ -1702,10 +1741,10 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: hide"
         y = y - T.QUEST_ROW_PITCH
     end
-    if T.tab == "class" then
-        local list, msg = T.classPicks(allRows, showElites)
-        local k = "class:"
-        if header(k, T.className() .. " quests", true, list and #list or 0) then
+    if T.tab == "global" then
+        local list, msg = T.globalPicks(allRows, showElites)
+        local k = "global:"
+        if header(k, "All quests", true, list and #list or 0) then
             if not list then
                 n = n + 1
                 local r = T.row("pick", n)
@@ -1717,6 +1756,17 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
                 r.title:SetText("|cffaaaaaa" .. tostring(msg) .. "|r")
                 r.info:SetText("")
                 y = y - 32
+            elseif #list == 0 then
+                n = n + 1
+                local r = T.row("pick", n)
+                T.place(r, y, 18)
+                r.lvl:Hide()
+                r.title:ClearAllPoints()
+                r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
+                r.title:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+                r.title:SetText("|cffaaaaaanothing to pick up right now|r")
+                r.info:SetText("")
+                y = y - 20
             else
                 for i, rec in ipairs(list) do
                     if i > 40 then
@@ -3539,7 +3589,7 @@ function NAV.TL.paintQuest(groups)
         end
     end
     local dgQuest, dgQuestQids = nil, nil
-    if QM.Dungeons and QM.Dungeons.collectForLane and T.tab ~= "class" then
+    if QM.Dungeons and QM.Dungeons.collectForLane then
         local okQ, resQ = pcall(QM.Dungeons.collectForLane, "quest", { logRows = logRows })
         if okQ and resQ then
             dgQuest, dgQuestQids = resQ, resQ.qids
@@ -3551,7 +3601,7 @@ function NAV.TL.paintQuest(groups)
         local list = {}
         for _, row in ipairs(g.rows or {}) do
             local qid = row.questID
-            if qid and not seen[qid] and not (dgQuestQids and dgQuestQids[qid]) and not questReadyForTurnIn(row) and (T.tab ~= "class" or T.isClassQuest(qid)) then
+            if qid and not seen[qid] and not (dgQuestQids and dgQuestQids[qid]) and not questReadyForTurnIn(row) then
                 seen[qid] = true
                 -- Our compiled tables do not mark dungeon quests.
                 local dArea, dName
@@ -3595,7 +3645,7 @@ function NAV.TL.paintQuest(groups)
     -- quests in the log; hidden entirely when there are none.
     local AT = QM.Attune
     local ag = nil
-    if AT and T.tab ~= "class" then
+    if AT then
         local okA, res = pcall(AT.collect, readLiveQuestLog())
         ag = okA and res or nil
     end
@@ -3637,7 +3687,7 @@ function NAV.TL.paintQuest(groups)
     end
     -- DUNGEONS group directly under ATTUNEMENTS (DungeonPanel.lua). Active incomplete dungeon quests only.
     local dgDrew = false
-    if NAV.TL.paintDungeons and QM.Dungeons and T.tab ~= "class" and dgQuest then
+    if NAV.TL.paintDungeons and QM.Dungeons and dgQuest then
         local okD, ny, nn, drew, dCount = pcall(NAV.TL.paintDungeons, y, n, dgQuest, byID)
         if okD then
             y, n, dgDrew = ny, nn, drew
@@ -3735,7 +3785,7 @@ function NAV.TL.paintQuest(groups)
         r.title:ClearAllPoints()
         r.title:SetPoint("LEFT", r, "LEFT", 6, 0)
         r.title:SetPoint("RIGHT", r, "RIGHT", -4, 0)
-        r.title:SetText("|cffaaaaaa" .. (T.tab == "class" and "No class quests in progress." or "Nothing in progress.") .. "|r")
+        r.title:SetText("|cffaaaaaaNothing in progress.|r")
         r.info:SetText("")
         y = y - 32
     end
@@ -3820,7 +3870,7 @@ function NAV.TL.paintTurn(allRows)
     end
     -- Partition ready-to-turn-in dungeon quests into the #47D18C DUNGEONS group (zero duplicates).
     local dgTurn, dgTurnQids = nil, nil
-    if T.paintDungeonsTurn and QM.Dungeons and QM.Dungeons.collectForLane and T.tab ~= "class" then
+    if T.paintDungeonsTurn and QM.Dungeons and QM.Dungeons.collectForLane then
         local okT, resT = pcall(QM.Dungeons.collectForLane, "turn", { logRows = allRows })
         if okT and resT then
             dgTurn, dgTurnQids = resT, resT.qids
