@@ -557,6 +557,34 @@ for _, tr in ipairs(dmTurnRows) do
     ok(tr.info and tr.info:GetText() ~= "", "Turn In dungeon row has NPC/zone subline")
 end
 
+-- 2d-align. DUNGEONS root header and sub-headers align flush left (x=0, full width) with root zone headers across all 3 lanes
+do
+    local function xOffsets(r)
+        local leftX, rightX
+        for _, pt in ipairs((r and r._pts) or {}) do
+            if pt[1] == "TOPLEFT" then leftX = pt[4] end
+            if pt[1] == "TOPRIGHT" then rightX = pt[4] end
+        end
+        return leftX, rightX
+    end
+    for _, lane in ipairs({ "pick", "quest", "turn" }) do
+        local _, dgHead = indexOfHeader(DG.laneKey(lane), lane)
+        local dlx, drx = xOffsets(dgHead)
+        ok(dlx == 0 and drx == 0, lane .. " DUNGEONS root header sits flush left/right (x=" .. tostring(dlx) .. "," .. tostring(drx) .. ")")
+        local _, dgSub = indexOfHeader(DG.headerKey("dm", lane), lane)
+        local slx, srx = xOffsets(dgSub)
+        ok(slx == 0 and srx == 0, lane .. " DUNGEONS sub-header sits flush left/right (x=" .. tostring(slx) .. "," .. tostring(srx) .. ")")
+        -- Compare against a root zone header in the same lane when present
+        for _, r in ipairs(shownRows(lane)) do
+            if r.tlHeader and not tostring(r.tlHeader):find("dungeons", 1, true) and r.tlHeader ~= qm.Attune.KEY then
+                local zlx, zrx = xOffsets(r)
+                ok(dlx == zlx and drx == zrx, lane .. " DUNGEONS root header x-offsets match root zone header (" .. tostring(dlx) .. "==" .. tostring(zlx) .. ", " .. tostring(drx) .. "==" .. tostring(zrx) .. ")")
+                break
+            end
+        end
+    end
+end
+
 -- 2e. ZERO duplicate quest rows across ALL 3 columns (including outdoor zones)
 do
     local seenAll, dupes = {}, 0

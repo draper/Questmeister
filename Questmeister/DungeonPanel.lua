@@ -25,7 +25,7 @@ local SECOND = { 0.663, 0.753, 0.839 }     -- #A9C0D6
 local MUTED = { 0.459, 0.565, 0.675 }      -- #7590AC
 local CHECK = "|TInterface\\Buttons\\UI-CheckBox-Check:14:14:0:0:32:32:0:32:0:32:71:209:140|t"
 
-UI.INDENT = 10     -- the DUNGEONS group sits this far right of the ATTUNEMENTS edge
+UI.INDENT = 0      -- root-level group sits flush left with zone headers across all three lanes
 UI.GROUP_H = 28
 UI.SUB_H = 38
 UI.SUB_H_SUMMARY = 50
