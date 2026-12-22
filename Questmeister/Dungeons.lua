@@ -8,9 +8,15 @@ local DG = {}
 QM.Dungeons = DG
 
 DG.KEY = "quest:dungeons"
+DG.LANE_KEYS = { pick = "pick:dungeons", quest = "quest:dungeons", turn = "turn:dungeons" }
 DG.DOT = " \194\183 "
 DG.DASH = "\226\128\147"
 DG.COLORS = { violet = "A58BFF", muted = "7590AC", secondary = "A9C0D6", done = "47D18C", blue = "56B4FF" }
+DG.LANE_COLORS = { pick = "56B4FF", quest = "A58BFF", turn = "47D18C" }
+
+function DG.laneKey(lane)
+    return DG.LANE_KEYS[lane] or DG.KEY
+end
 DG.GIVER_FALLBACK = "Quest giver"
 DG.EYEBROW = "DUNGEON UNLOCKED"
 DG.GAP = 8            -- px between the notice and the tracker, and between stacked notices
@@ -101,28 +107,68 @@ local function store()
     return s
 end
 
-function DG.closed()
+function DG.closed(lane)
     local db = QUESTMEISTER_DB
-    return type(db) == "table" and type(db.settings) == "table" and db.settings.dungeonsClosed == true
+    if type(db) ~= "table" or type(db.settings) ~= "table" then
+        return false
+    end
+    if lane == "pick" or lane == "turn" then
+        local byLane = db.settings.dungeonsClosedByLane
+        return type(byLane) == "table" and byLane[lane] == true
+    end
+    return db.settings.dungeonsClosed == true
 end
 
-function DG.setClosed(v)
-    settings().dungeonsClosed = v and true or false
+function DG.setClosed(v, lane)
+    local val = v and true or false
+    local s = settings()
+    if lane == "pick" or lane == "turn" then
+        if type(s.dungeonsClosedByLane) ~= "table" then
+            s.dungeonsClosedByLane = {}
+        end
+        s.dungeonsClosedByLane[lane] = val
+    elseif lane == "quest" then
+        s.dungeonsClosed = val
+    else
+        s.dungeonsClosed = val
+        if type(s.dungeonsClosedByLane) == "table" then
+            s.dungeonsClosedByLane.pick = val
+            s.dungeonsClosedByLane.turn = val
+        end
+    end
 end
 
 -- Dungeons start collapsed (a sub-header and its one-line summary); a saved false means the player expanded it.
-function DG.isCollapsed(key)
+function DG.isCollapsed(key, lane)
     local db = QUESTMEISTER_DB
     local t = type(db) == "table" and type(db.settings) == "table" and db.settings.dungeonsCollapsed
-    return not (type(t) == "table" and t[key] == false)
+    if type(t) ~= "table" then
+        return true
+    end
+    if lane == "pick" or lane == "turn" then
+        local lk = lane .. ":" .. key
+        if t[lk] ~= nil then
+            return t[lk] ~= false
+        end
+    end
+    return t[key] ~= false
 end
 
-function DG.setCollapsed(key, v)
+function DG.setCollapsed(key, v, lane)
+    local val = v and true or false
     local s = settings()
     if type(s.dungeonsCollapsed) ~= "table" then
         s.dungeonsCollapsed = {}
     end
-    s.dungeonsCollapsed[key] = v and true or false
+    if lane == "pick" or lane == "turn" then
+        s.dungeonsCollapsed[lane .. ":" .. key] = val
+    elseif lane == "quest" then
+        s.dungeonsCollapsed[key] = val
+    else
+        s.dungeonsCollapsed[key] = val
+        s.dungeonsCollapsed["pick:" .. key] = nil
+        s.dungeonsCollapsed["turn:" .. key] = nil
+    end
 end
 
 -- One entry per character; the key is name-realm.
@@ -156,24 +202,46 @@ end
 
 -- Quest state ----------------------------------------------------------------------------------
 
--- opts.log / opts.completed may be sets (qid -> true) or opts.inLog / opts.done may be functions.
+-- opts.log / opts.completed / opts.readyToTurnIn may be sets (qid -> true), opts.logRows may be
+-- live quest log rows, or opts.inLog / opts.done / opts.isReady may be functions.
 local function stateFns(opts)
     opts = opts or {}
-    local inLog, done = opts.inLog, opts.done
+    local logById = nil
+    if type(opts.logRows) == "table" then
+        logById = {}
+        for _, r in ipairs(opts.logRows) do
+            if type(r) == "table" and r.questID then
+                logById[r.questID] = r
+            end
+        end
+    end
+    local function apiInLog(q)
+        local idx
+        if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+            idx = safe(C_QuestLog.GetLogIndexForQuestID, q)
+        elseif GetQuestLogIndexByID then
+            idx = safe(GetQuestLogIndexByID, q)
+        end
+        return type(idx) == "number" and idx > 0
+    end
+    local function apiIsComplete(q)
+        local v
+        if C_QuestLog and C_QuestLog.IsComplete then
+            v = safe(C_QuestLog.IsComplete, q)
+        elseif IsQuestComplete then
+            v = safe(IsQuestComplete, q)
+        end
+        return v == true
+    end
+    local inLog, done, isReady = opts.inLog, opts.done, opts.isReady
     if type(inLog) ~= "function" then
         local set = opts.log
         if type(set) == "table" then
             inLog = function(q) return set[q] == true end
+        elseif logById then
+            inLog = function(q) return logById[q] ~= nil or apiInLog(q) end
         else
-            inLog = function(q)
-                local idx
-                if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
-                    idx = safe(C_QuestLog.GetLogIndexForQuestID, q)
-                elseif GetQuestLogIndexByID then
-                    idx = safe(GetQuestLogIndexByID, q)
-                end
-                return type(idx) == "number" and idx > 0
-            end
+            inLog = apiInLog
         end
     end
     if type(done) ~= "function" then
@@ -192,7 +260,27 @@ local function stateFns(opts)
             end
         end
     end
-    return inLog, done
+    if type(isReady) ~= "function" then
+        local set = opts.readyToTurnIn or opts.complete
+        if type(set) == "table" then
+            isReady = function(q) return set[q] == true end
+        elseif logById then
+            local readyFn = QM.questReadyForTurnIn
+            isReady = function(q)
+                local r = logById[q]
+                if r then
+                    if type(readyFn) == "function" then
+                        return readyFn(r) == true
+                    end
+                    return r.isComplete == true
+                end
+                return apiIsComplete(q)
+            end
+        else
+            isReady = apiIsComplete
+        end
+    end
+    return inLog, done, isReady
 end
 
 -- Class and race come from the player; when unknown, the row is not filtered out on that field.
@@ -290,10 +378,11 @@ end
 
 -- "Name · range" and "X of Y picked up": the two halves of the sub-header. The 270 px lane shows them
 -- on two deliberate lines; read together they are the spec text "Name · range · X of Y picked up".
-function DG.headerTitle(g, colored)
+function DG.headerTitle(g, colored, lane)
     local range = DG.rangeText(g.d)
     if colored then
-        range = hex(DG.COLORS.violet, range)
+        local col = DG.LANE_COLORS[lane or "quest"] or DG.COLORS.violet
+        range = hex(col, range)
         return g.d.name .. hex(DG.COLORS.muted, DG.DOT) .. range
     end
     return g.d.name .. DG.DOT .. range
@@ -315,6 +404,28 @@ end
 
 function DG.progressText(g)
     return g.picked .. " / " .. g.total
+end
+
+function DG.pickProgressText(g)
+    if (g.picked or 0) == 0 then
+        return "0 / " .. g.total
+    end
+    return (g.unpicked or 0) .. " left"
+end
+
+function DG.turnProgressText(g)
+    return (g.readyToTurnIn or 0) .. " ready"
+end
+
+function DG.turnCountText(g)
+    return plural(g.readyToTurnIn or 0, "quest", "quests") .. " ready to turn in"
+end
+
+function DG.questCollapsedSummary(g)
+    if (g.activeIncomplete or 0) == 0 then
+        return nil
+    end
+    return plural(g.activeIncomplete, "quest", "quests") .. " in progress"
 end
 
 -- "Southshore & Ironforge · 4 quests ready" for a collapsed sub-header.
@@ -345,37 +456,75 @@ function DG.badgeText(c)
     return (c and c.inRange or 0) .. " in range"
 end
 
+function DG.laneBadgeText(c, lane)
+    if lane == "turn" then
+        return plural(c and c.questCount or 0, "turn-in", "turn-ins")
+    elseif lane == "quest" then
+        return (c and c.inRange or 0) .. " active"
+    end
+    return DG.badgeText(c)
+end
+
 -- Collection ---------------------------------------------------------------------------------
 
 -- status: picked (in the log or done), ready (can be picked up now), early (level too low), locked (prerequisite open).
 local STATUS_ORDER = { ready = 1, early = 2, locked = 3, picked = 4 }
 
-function DG.collectOne(d, level, fac, inLog, done, class, race)
-    local g = { d = d, key = d.key, rows = {}, picked = 0, total = 0, ready = 0 }
+function DG.collectOne(d, level, fac, inLog, done, class, race, isReady)
+    local g = {
+        d = d, key = d.key, rows = {}, pickRows = {}, questRows = {}, turnRows = {},
+        picked = 0, total = 0, ready = 0, unpicked = 0, activeIncomplete = 0, readyToTurnIn = 0, completed = 0,
+    }
     for _, q in ipairs(d.quests or {}) do
         if forPlayer(q, fac, class, race) then
-            local status
-            if done(q.id) or inLog(q.id) then
+            local isDone = done(q.id) == true
+            local isInLog = inLog(q.id) == true
+            local isTurnIn = isInLog and (not isDone) and (type(isReady) == "function" and isReady(q.id) == true)
+            local isActive = isInLog and (not isDone) and (not isTurnIn)
+            local status, lane
+            if isDone or isInLog then
                 status = "picked"
+                if isDone then
+                    lane = nil
+                elseif isTurnIn then
+                    lane = "turn"
+                else
+                    lane = "quest"
+                end
             elseif level and level < q.req then
                 status = "early"
+                lane = "pick"
             elseif not prereqsMet(q, done) then
                 status = "locked"
+                lane = "pick"
             else
                 status = "ready"
+                lane = "pick"
             end
             g.total = g.total + 1
             if status == "picked" then
                 g.picked = g.picked + 1
-            elseif status == "ready" then
-                g.ready = g.ready + 1
+                if isDone then
+                    g.completed = g.completed + 1
+                elseif isTurnIn then
+                    g.readyToTurnIn = g.readyToTurnIn + 1
+                elseif isActive then
+                    g.activeIncomplete = g.activeIncomplete + 1
+                end
+            else
+                g.unpicked = g.unpicked + 1
+                if status == "ready" then
+                    g.ready = g.ready + 1
+                end
             end
-            g.rows[#g.rows + 1] = {
+            local row = {
                 qid = q.id, name = q.name, level = q.lvl, req = q.req,
                 chip = "L" .. q.lvl, giver = DG.giverName(q), town = q.town,
                 travel = DG.travelNote(q, d), cost = DG.travelCost(q, d),
                 status = status, picked = status == "picked", faction = q.f,
+                lane = lane, readyToTurnIn = isTurnIn, activeIncomplete = isActive, completed = isDone,
             }
+            g.rows[#g.rows + 1] = row
         end
     end
     table.sort(g.rows, function(a, b)
@@ -390,6 +539,15 @@ function DG.collectOne(d, level, fac, inLog, done, class, race)
         end
         return a.qid < b.qid
     end)
+    for _, row in ipairs(g.rows) do
+        if row.lane == "pick" then
+            g.pickRows[#g.pickRows + 1] = row
+        elseif row.lane == "quest" then
+            g.questRows[#g.questRows + 1] = row
+        elseif row.lane == "turn" then
+            g.turnRows[#g.turnRows + 1] = row
+        end
+    end
     g.collapsed = DG.isCollapsed(d.key)
     g.header = DG.headerText(g)
     return g
@@ -401,11 +559,11 @@ function DG.collect(opts)
     local level = opts.level or DG.playerLevel()
     local fac = opts.faction or DG.faction()
     local class, race = opts.class or DG.playerClass(), opts.race or DG.playerRace()
-    local inLog, done = stateFns(opts)
+    local inLog, done, isReady = stateFns(opts)
     local groups = {}
     for _, d in ipairs(DG.list()) do
         if DG.inRange(d, level) then
-            local g = DG.collectOne(d, level, fac, inLog, done, class, race)
+            local g = DG.collectOne(d, level, fac, inLog, done, class, race, isReady)
             if g.total > 0 then
                 groups[#groups + 1] = g
             end
@@ -421,6 +579,56 @@ function DG.collect(opts)
         return a.d.name < b.d.name
     end)
     return { groups = groups, inRange = #groups, closed = DG.closed(), level = level }
+end
+
+-- Lane-scoped DUNGEONS group:
+--   "pick"  -> in-range dungeons with unpicked > 0 (unpicked quests only)
+--   "quest" -> dungeons with activeIncomplete > 0 (in-log incomplete quests only)
+--   "turn"  -> dungeons with readyToTurnIn > 0 (ready-to-turn-in quests only)
+-- Returns nil when a lane has 0 matching dungeon quests.
+function DG.collectForLane(lane, opts)
+    opts = opts or {}
+    local level = opts.level or DG.playerLevel()
+    local fac = opts.faction or DG.faction()
+    local class, race = opts.class or DG.playerClass(), opts.race or DG.playerRace()
+    local inLog, done, isReady = stateFns(opts)
+    local groups, qids, questCount = {}, {}, 0
+    for _, d in ipairs(DG.list()) do
+        local eligible = (lane ~= "pick") or DG.inRange(d, level)
+        if eligible then
+            local g = DG.collectOne(d, level, fac, inLog, done, class, race, isReady)
+            local laneRows = (lane == "pick" and g.pickRows) or (lane == "quest" and g.questRows) or (lane == "turn" and g.turnRows) or {}
+            if #laneRows > 0 then
+                g.collapsed = DG.isCollapsed(d.key, lane)
+                groups[#groups + 1] = g
+                questCount = questCount + #laneRows
+                for _, row in ipairs(laneRows) do
+                    qids[row.qid] = true
+                end
+            end
+        end
+    end
+    if #groups == 0 then
+        return nil
+    end
+    table.sort(groups, function(a, b)
+        if a.d.lo ~= b.d.lo then
+            return a.d.lo < b.d.lo
+        end
+        return a.d.name < b.d.name
+    end)
+    return {
+        lane = lane, groups = groups, inRange = #groups, questCount = questCount,
+        qids = qids, closed = DG.closed(lane), level = level,
+    }
+end
+
+function DG.collectLanes(opts)
+    return {
+        pick = DG.collectForLane("pick", opts),
+        quest = DG.collectForLane("quest", opts),
+        turn = DG.collectForLane("turn", opts),
+    }
 end
 
 -- Level-up notice ---------------------------------------------------------------------------------
@@ -527,23 +735,29 @@ function DG.later(key)
     return removeActive(key)
 end
 
--- Header keys: the group is DG.KEY, each dungeon is DG.KEY .. ":" .. dungeon key.
-function DG.headerKey(key)
-    return DG.KEY .. ":" .. key
+-- Header keys: per-lane group key (pick:dungeons / quest:dungeons / turn:dungeons), and <laneKey>:<dungeonKey>.
+function DG.headerKey(key, lane)
+    return DG.laneKey(lane) .. ":" .. key
 end
 
 -- A header click: open is the new state. Saved with the other settings.
 function DG.onHeaderToggle(headerKey, open)
-    if headerKey == DG.KEY then
-        DG.setClosed(not open)
-        return true
+    if type(headerKey) ~= "string" then
+        return false
     end
-    local prefix = DG.KEY .. ":"
-    if type(headerKey) == "string" and headerKey:sub(1, #prefix) == prefix then
-        local key = headerKey:sub(#prefix + 1)
-        if DG.find(key) then
-            DG.setCollapsed(key, not open)
+    for _, lane in ipairs({ "pick", "quest", "turn" }) do
+        local base = DG.LANE_KEYS[lane]
+        if headerKey == base then
+            DG.setClosed(not open, lane)
             return true
+        end
+        local prefix = base .. ":"
+        if headerKey:sub(1, #prefix) == prefix then
+            local key = headerKey:sub(#prefix + 1)
+            if DG.find(key) then
+                DG.setCollapsed(key, not open, lane)
+                return true
+            end
         end
     end
     return false

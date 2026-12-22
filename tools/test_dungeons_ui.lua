@@ -400,146 +400,246 @@ local logRows = {
     { questID = 174, title = "The Lost Ingots", level = 29 },
 }
 local logged = {}
+local completedMap = {}
+local completeInLog = {}
 C_QuestLog.GetNumQuestLogEntries = function() return #logRows end
 C_QuestLog.GetInfo = function(i) local e = logRows[i]; if not e then return nil end; local c = {}; for k, v in pairs(e) do c[k] = v end; c.isHeader = e.isHeader or false; return c end
 C_QuestLog.GetLogIndexForQuestID = function(q) return logged[q] end
-C_QuestLog.IsQuestFlaggedCompleted = function(q) return false end
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return completedMap[q] == true end
+C_QuestLog.IsComplete = function(q) return completeInLog[q] == true end
 for i = 1, 200 do runDue() end
 
 local function plain(s) return (tostring(s):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
 local function shownRows(lane) local out = {} for _, r in ipairs(T.pools[lane] or {}) do if r._shown then out[#out + 1] = r end end return out end
-local function indexOfHeader(key) for i, r in ipairs(shownRows("quest")) do if r.tlHeader == key then return i, r end end end
+local function indexOfHeader(key, lane)
+    for i, r in ipairs(shownRows(lane or "quest")) do if r.tlHeader == key then return i, r end end
+end
+local function subRowsOf(lane, hk)
+    local list = shownRows(lane)
+    local startIdx = 0
+    for i, r in ipairs(list) do if r.tlHeader == hk then startIdx = i break end end
+    local out = {}
+    if startIdx > 0 then
+        for i = startIdx + 1, #list do
+            if list[i].tlHeader then break end
+            out[#out + 1] = list[i]
+        end
+    end
+    return out
+end
 local function paint() T.ensure(); T.frame:Show(); T.paint() end
 
--- 1. The group renders under the other groups
+-- 1. Zero picked up (level 30): DUNGEONS appears ONLY in PICK UP (at bottom, #56B4FF), NEVER in QUESTING or TURN IN
 paint()
-local c = DG.collect({})
-ok(c ~= nil and c.inRange >= 2, "level 30 has dungeons in range (" .. tostring(c and c.inRange) .. ")")
-local gi, gRow = indexOfHeader(DG.KEY)
-ok(gi ~= nil, "the DUNGEONS group header is drawn in the Questing lane")
-ok(gRow and plain(gRow.title:GetText()):find("DUNGEONS", 1, true) ~= nil, "the bar reads DUNGEONS")
-ok(gRow and plain(gRow.info:GetText()) == c.inRange .. " in range", "the badge counts the dungeons in range: " .. tostring(gRow and gRow.info:GetText()))
-ok(gRow and gRow.dgTick and gRow.dgTick._shown, "the group bar has its violet edge tick")
+local cPick = DG.collectForLane("pick", {})
+ok(cPick ~= nil and cPick.inRange >= 2, "level 30 has dungeons in Pick Up (" .. tostring(cPick and cPick.inRange) .. ")")
+local gi, gRow = indexOfHeader(DG.laneKey("pick"), "pick")
+ok(gi ~= nil, "the DUNGEONS group header is drawn in the Pick Up lane")
+ok(gRow and plain(gRow.title:GetText()):find("DUNGEONS", 1, true) ~= nil, "the Pick Up bar reads DUNGEONS")
+ok(gRow and plain(gRow.info:GetText()) == cPick.inRange .. " in range", "the Pick Up badge counts the dungeons in range: " .. tostring(gRow and gRow.info:GetText()))
+ok(gRow and gRow.dgTick and gRow.dgTick._shown, "the Pick Up group bar has its blue edge tick")
+-- Pick Up DUNGEONS sits at the bottom, below outdoor zone headers
+local lastOutdoorPick = 0
+for i, r in ipairs(shownRows("pick")) do
+    if r.tlHeader and r.tlHeader:find("^zone:") then lastOutdoorPick = i end
+end
+ok(lastOutdoorPick < gi, "Pick Up DUNGEONS sits below outdoor zone headers (" .. lastOutdoorPick .. " < " .. tostring(gi) .. ")")
+-- Empty QUESTING and TURN IN hide DUNGEONS header completely
+ok(indexOfHeader(DG.laneKey("quest"), "quest") == nil, "Questing hides DUNGEONS header when activeIncomplete == 0")
+ok(indexOfHeader(DG.laneKey("turn"), "turn") == nil, "Turn In hides DUNGEONS header when readyToTurnIn == 0")
 
--- sub-headers: exact text, progress, one per dungeon in range
+-- Pick Up sub-headers at 0/N: exact text, progress, collapsed summary
 local heads = {}
-for _, r in ipairs(shownRows("quest")) do
-    if r.tlHeader and r.tlHeader:find("^quest:dungeons:") then heads[#heads + 1] = r end
+for _, r in ipairs(shownRows("pick")) do
+    if r.tlHeader and r.tlHeader:find("^pick:dungeons:") then heads[#heads + 1] = r end
 end
-ok(#heads == c.inRange, "one sub-header per dungeon in range (" .. #heads .. ")")
-for i, g in ipairs(c.groups) do
+ok(#heads == cPick.inRange, "one sub-header per dungeon in range in Pick Up (" .. #heads .. ")")
+for i, g in ipairs(cPick.groups) do
     local h = heads[i]
-    ok(h and plain(h.title:GetText()):find(plain(DG.headerTitle(g)), 1, true) ~= nil and h.dgCount and h.dgCount:GetText() == DG.countText(g), g.key .. " sub-header reads Name " .. DG.DOT .. " range on line 1 and X of Y picked up on line 2: " .. tostring(h and plain(h.title:GetText())) .. " / " .. tostring(h and h.dgCount and h.dgCount:GetText()))
-    ok(plain(DG.headerTitle(g)) .. DG.DOT .. DG.countText(g) == plain(DG.headerText(g)), g.key .. " the two lines together are the spec text " .. DG.headerText(g))
+    ok(h and plain(h.title:GetText()):find(plain(DG.headerTitle(g)), 1, true) ~= nil and h.dgCount and h.dgCount:GetText() == DG.countText(g), g.key .. " sub-header reads Name " .. DG.DOT .. " range on line 1 and X of Y picked up on line 2")
+    ok(h and h.title:GetText():find("|cff56B4FF", 1, true) ~= nil, g.key .. " Pick Up sub-header tints range #56B4FF")
     ok(h and h.title._wrap == false and h.title._maxLines == 1, g.key .. " sub-header title is one line (no wrap)")
-    ok(h and h.dgCount._shown and h.dgCount._wrap == false and h.dgCount._pts[#h.dgCount._pts][1] == "TOPRIGHT", g.key .. " count line is one line and stops short of the progress pill")
-    ok(h and h.title._pts[#h.title._pts][1] == "TOPRIGHT", g.key .. " title is bounded on the right, so WoW cuts it with ... instead of wrapping")
-    ok(h and h.info:GetText() == g.picked .. " / " .. g.total, g.key .. " shows the progress count")
+    ok(h and h.dgCount._shown and h.dgCount._wrap == false and h.dgCount._pts[#h.dgCount._pts][1] == "TOPRIGHT", g.key .. " count line stops short of the progress pill")
+    ok(h and h.info:GetText() == "0 / " .. g.total, g.key .. " at 0 picked up shows 0 / " .. g.total)
 end
 
--- dungeons start collapsed: sub-headers with their one-line summary, no pickup rows
+-- dungeons start collapsed in Pick Up: sub-headers with their one-line summary, no pickup rows
 do
     local pickups = 0
-    for _, r in ipairs(shownRows("quest")) do
+    for _, r in ipairs(shownRows("pick")) do
         if r.questRow and r.questRow.dungeon then pickups = pickups + 1 end
     end
-    ok(pickups == 0 and heads[1].title:GetText():find("PlusButton", 1, true) ~= nil, "dungeons start collapsed")
-    ok(heads[1]:GetHeight() == UI.SUB_H_SUMMARY and heads[1].dgNote:GetText() == DG.collapsedSummary(c.groups[1]), "a collapsed sub-header shows its summary")
+    ok(pickups == 0 and heads[1].title:GetText():find("PlusButton", 1, true) ~= nil, "dungeons start collapsed in Pick Up")
+    ok(heads[1]:GetHeight() == UI.SUB_H_SUMMARY and heads[1].dgNote:GetText() == DG.collapsedSummary(cPick.groups[1]), "a collapsed Pick Up sub-header shows its giver summary")
 end
-for _, g in ipairs(c.groups) do DG.setCollapsed(g.key, false) end
+
+-- Expand dungeons in Pick Up and verify pickup rows + click-to-route
+for _, g in ipairs(cPick.groups) do DG.setCollapsed(g.key, false) end
 paint()
-c = DG.collect({})
-heads = {}
-for _, r in ipairs(shownRows("quest")) do
-    if r.tlHeader and r.tlHeader:find("^quest:dungeons:") then heads[#heads + 1] = r end
-end
-
--- 2. Pickup rows
-local g1 = c.groups[1]
-local rows = {}
-local startIdx = 0
-for i, r in ipairs(shownRows("quest")) do
-    if r == heads[1] then startIdx = i end
-end
-local list = shownRows("quest")
-for i = startIdx + 1, #list do
-    if list[i].tlHeader then break end
-    rows[#rows + 1] = list[i]
-end
-ok(#rows == #g1.rows, "the first dungeon lists every quest (" .. #rows .. " of " .. #g1.rows .. ")")
+local g1 = cPick.groups[1]
+local rows = subRowsOf("pick", DG.headerKey(g1.key, "pick"))
+ok(#rows == #g1.pickRows, "expanded Pick Up dungeon lists every unpicked quest (" .. #rows .. " of " .. #g1.pickRows .. ")")
 local first = rows[1]
-ok(first and first.lvl.text:GetText() == g1.rows[1].chip, "row carries the level chip " .. g1.rows[1].chip)
-ok(first and plain(first.title:GetText()):find(g1.rows[1].name, 1, true) ~= nil, "row carries the quest title")
-ok(first and plain(first.info:GetText()):find(g1.rows[1].giver, 1, true) ~= nil and plain(first.info:GetText()):find(g1.rows[1].town, 1, true) ~= nil, "row carries the giver and town")
-ok(first and plain(first.dgNote:GetText()) == g1.rows[1].travel and first.dgNote._shown, "row carries the travel note")
-ok(first and first.questRow and first.questRow.available == true and first.questRow.questID == g1.rows[1].qid, "an unpicked row routes to its giver like a Pick Up row")
-ok(first and first:GetHeight() == UI.ROW_H, "a pickup row is " .. UI.ROW_H .. " px tall")
-ok(first and first._alpha == 1, "an unpicked row is fully bright")
-
--- clicking a row selects it for routing
+ok(first and first.lvl.text:GetText() == g1.pickRows[1].chip, "row carries the level chip " .. g1.pickRows[1].chip)
+ok(first and plain(first.title:GetText()):find(g1.pickRows[1].name, 1, true) ~= nil, "row carries the quest title")
+ok(first and plain(first.info:GetText()):find(g1.pickRows[1].giver, 1, true) ~= nil and plain(first.info:GetText()):find(g1.pickRows[1].town, 1, true) ~= nil, "row carries the giver and town")
+ok(first and plain(first.dgNote:GetText()) == g1.pickRows[1].travel and first.dgNote._shown, "row carries the travel note")
+ok(first and first.questRow and first.questRow.available == true and first.questRow.questID == g1.pickRows[1].qid, "an unpicked row routes to its giver like a Pick Up row")
+ok(first and first:GetHeight() == UI.ROW_H and first._alpha == 1, "an unpicked row is bright and " .. UI.ROW_H .. " px tall")
 local okClick = pcall(first._scripts.OnClick, first, "LeftButton")
-ok(okClick and (NAV.sel[g1.rows[1].qid] ~= nil or T.selQid == g1.rows[1].qid), "clicking a pickup row adds it to the trip")
+ok(okClick and (NAV.sel[g1.pickRows[1].qid] ~= nil or T.selQid == g1.pickRows[1].qid), "clicking a pickup row adds it to the trip")
 NAV.Clear(true)
 
--- a quest in the log counts as picked up: dim, not clickable, sorted last
-local pickedQid = g1.rows[1].qid
-logged[pickedQid] = 1
+-- 2. Partial dungeon split across all 3 columns:
+-- Level 20 Alliance: Wailing Caverns (0/3, unpicked only) + The Deadmines (5 of 6 picked up:
+-- 1 unpicked [92753], 3 active incomplete [166,167,168], 2 ready to turn in [214,2040]).
+level = 20
+completedMap = { [155] = true, [2041] = true, [92752] = true }
+local savedLogRows = logRows
+logRows = {
+    { isHeader = true, title = "Westfall" },
+    { questID = 166, title = "The Defias Brotherhood", level = 22 },
+    { questID = 167, title = "Oh Brother...", level = 20 },
+    { questID = 168, title = "Collecting Memories", level = 18 },
+    { questID = 214, title = "Red Silk Bandanas", level = 17, isComplete = true },
+    { questID = 2040, title = "Underground Assault", level = 20, isComplete = true },
+    { isHeader = true, title = "Duskwood" },
+    { questID = 174, title = "The Lost Ingots", level = 29 },
+}
+logged = { [166] = 2, [167] = 3, [168] = 4, [214] = 5, [2040] = 6, [174] = 8 }
+completeInLog = { [214] = true, [2040] = true }
+DG.setCollapsed("wc", true)
+DG.setCollapsed("dm", false)
 paint()
-c = DG.collect({})
-g1 = c.groups[1]
-list = shownRows("quest")
-rows, startIdx = {}, 0
-for i, r in ipairs(list) do if r.tlHeader == DG.headerKey(g1.key) then startIdx = i end end
-for i = startIdx + 1, #list do if list[i].tlHeader then break end rows[#rows + 1] = list[i] end
-local last = rows[#rows]
-ok(g1.picked >= 1 and last and last.questRow == nil and last._alpha == UI.DIM, "a picked-up row is dimmed and not clickable")
-ok(last and plain(last.title:GetText()):find(g1.rows[#g1.rows].name, 1, true) ~= nil, "picked-up rows sort last")
-ok(last and last.dgNote:GetText() == "Picked up", "picked-up note")
-ok(last and last.dgGo and not last.dgGo._shown, "no route chevron on a picked-up row")
-logged[pickedQid] = nil
 
--- 3. Order: ATTUNEMENTS, then DUNGEONS, then the zone groups
+-- 2a. Wailing Caverns (0/3) lives ONLY in Pick Up with "0 / 3" and giver subline
+local _, wcSubP = indexOfHeader(DG.headerKey("wc", "pick"), "pick")
+ok(wcSubP ~= nil, "0/3 Wailing Caverns appears in Pick Up")
+ok(wcSubP and wcSubP.info:GetText() == "0 / 3", "0/3 WC shows '0 / 3' pill")
+ok(wcSubP and wcSubP.dgNote._shown and wcSubP.dgNote:GetText() == "Inside Wailing Caverns" .. DG.DOT .. "2 quests ready", "0/3 WC shows giver subline: " .. tostring(wcSubP and wcSubP.dgNote:GetText()))
+ok(indexOfHeader(DG.headerKey("wc", "quest"), "quest") == nil, "0/3 WC never appears in Questing")
+ok(indexOfHeader(DG.headerKey("wc", "turn"), "turn") == nil, "0/3 WC never appears in Turn In")
+
+-- 2b. Partial Deadmines in PICK UP: only 1 unpicked quest (92753) with "1 left"
+local _, dmSubP = indexOfHeader(DG.headerKey("dm", "pick"), "pick")
+ok(dmSubP ~= nil and dmSubP.info:GetText() == "1 left", "partial DM in Pick Up shows compact count '1 left': " .. tostring(dmSubP and dmSubP.info:GetText()))
+local dmPickRows = subRowsOf("pick", DG.headerKey("dm", "pick"))
+ok(#dmPickRows == 1 and dmPickRows[1].questRow and dmPickRows[1].questRow.questID == 92753, "partial DM in Pick Up shows only the 1 unpicked quest (92753)")
+
+-- 2c. Partial Deadmines in QUESTING: #A58BFF group, 5 / 6 progress bar, only 3 active incomplete quests
+local qi, qGroup = indexOfHeader(DG.laneKey("quest"), "quest")
+local _, dmSubQ = indexOfHeader(DG.headerKey("dm", "quest"), "quest")
+ok(qi ~= nil and qGroup and qGroup.dgTick and qGroup.dgTick._shown, "Questing shows #A58BFF DUNGEONS group when activeIncomplete > 0")
+ok(dmSubQ ~= nil and dmSubQ.info:GetText() == "5 / 6", "partial DM in Questing keeps 5 / 6 progress bar: " .. tostring(dmSubQ and dmSubQ.info:GetText()))
+ok(dmSubQ and dmSubQ.title:GetText():find("|cffA58BFF", 1, true) ~= nil, "Questing sub-header tints range #A58BFF")
+local dmQuestRows = subRowsOf("quest", DG.headerKey("dm", "quest"))
+ok(#dmQuestRows == 3, "partial DM in Questing shows only the 3 active incomplete quests (" .. #dmQuestRows .. ")")
+
+-- 2d. Partial Deadmines in TURN IN: #47D18C group, standard Turn In checkboxes, level badges, NPC/zone lines, XP folded into Turn In total without double-counting
+local ti, tGroup = indexOfHeader(DG.laneKey("turn"), "turn")
+local _, dmSubT = indexOfHeader(DG.headerKey("dm", "turn"), "turn")
+ok(ti ~= nil and tGroup and tGroup.dgTick and tGroup.dgTick._shown, "Turn In shows #47D18C DUNGEONS group when readyToTurnIn > 0")
+ok(dmSubT ~= nil and dmSubT.info:GetText() == "2 ready", "partial DM in Turn In shows '2 ready': " .. tostring(dmSubT and dmSubT.info:GetText()))
+ok(dmSubT and dmSubT.title:GetText():find("|cff47D18C", 1, true) ~= nil, "Turn In sub-header tints range #47D18C")
+local dmTurnRows = subRowsOf("turn", DG.headerKey("dm", "turn"))
+ok(#dmTurnRows == 2, "partial DM in Turn In shows only the 2 ready-to-turn-in quests (" .. #dmTurnRows .. ")")
+local st = NAV.stripState or {}
+local expectedTurnXP = 0
+for _, it in ipairs(st.items or {}) do expectedTurnXP = expectedTurnXP + (it.xp or 0) end
+ok(expectedTurnXP > 0 and T.lastCounts.best == expectedTurnXP, "Turn In total XP includes dungeon turn-ins without double-counting (" .. tostring(T.lastCounts.best) .. " vs " .. tostring(expectedTurnXP) .. ")")
+ok(T.lastCounts.ready == 2, "Turn In ready count is 2 (" .. tostring(T.lastCounts.ready) .. ")")
+local figs = T.lanes.turn.figs
+ok(figs and plain(figs.listL:GetText()):find(NAV.comma(expectedTurnXP), 1, true) ~= nil, "Turn In footer lists exact total XP: " .. tostring(figs and plain(figs.listL:GetText())))
+ok(figs and plain(figs.nextL:GetText()):find("Next level", 1, true) ~= nil, "Turn In Next level footer renders cleanly")
+for _, tr in ipairs(dmTurnRows) do
+    ok(tr.qmCheck and tr.qmCheck._shown, "Turn In dungeon row has standard checkbox")
+    ok(tr.lvl and tr.lvl:IsShown(), "Turn In dungeon row has level badge")
+    ok(tr.info and tr.info:GetText() ~= "", "Turn In dungeon row has NPC/zone subline")
+end
+
+-- 2e. ZERO duplicate quest rows across ALL 3 columns (including outdoor zones)
+do
+    local seenAll, dupes = {}, 0
+    for _, lane in ipairs({ "pick", "quest", "turn" }) do
+        for _, r in ipairs(shownRows(lane)) do
+            local qid = r.questRow and r.questRow.questID
+            if qid and (qid == 166 or qid == 167 or qid == 168 or qid == 214 or qid == 2040 or qid == 92753) then
+                if seenAll[qid] then dupes = dupes + 1 end
+                seenAll[qid] = lane
+            end
+        end
+    end
+    ok(dupes == 0, "zero duplicate Deadmines quest rows across all 3 columns (" .. dupes .. " dupes)")
+    ok(seenAll[92753] == "pick" and seenAll[166] == "quest" and seenAll[167] == "quest" and seenAll[168] == "quest" and seenAll[214] == "turn" and seenAll[2040] == "turn", "every Deadmines quest appears in its exact single column")
+end
+
+-- 3. Order in Questing: ATTUNEMENTS, then DUNGEONS, then outdoor zone groups
 logRows[#logRows + 1] = { questID = 4743, title = "Seal of Ascension", level = 58 }
 paint()
-local ai = indexOfHeader(qm.Attune.KEY)
-local di = indexOfHeader(DG.KEY)
+local ai = indexOfHeader(qm.Attune.KEY, "quest")
+local di = indexOfHeader(DG.laneKey("quest"), "quest")
 local zi
 for i, r in ipairs(shownRows("quest")) do
     if r.tlHeader and r.tlHeader:find("^quest:") and not r.tlHeader:find("^quest:dungeons") and r.tlHeader ~= qm.Attune.KEY and not zi then zi = i end
 end
-ok(ai and di and ai < di, "DUNGEONS sits right under ATTUNEMENTS")
-ok(not zi or di < zi, "the zone groups follow DUNGEONS")
+ok(ai and di and ai < di, "Questing DUNGEONS sits right under ATTUNEMENTS")
+ok(not zi or di < zi, "outdoor zone groups follow DUNGEONS in Questing")
 logRows[#logRows] = nil
+
+-- 4. All picked-up quests complete (unpicked == 0, activeIncomplete == 0, readyToTurnIn == 6):
+-- Deadmines leaves Questing and Pick Up, appears ONLY in Turn In; Questing hides DUNGEONS header!
+logRows = {
+    { isHeader = true, title = "Westfall" },
+    { questID = 166, title = "The Defias Brotherhood", level = 22, isComplete = true },
+    { questID = 167, title = "Oh Brother...", level = 20, isComplete = true },
+    { questID = 168, title = "Collecting Memories", level = 18, isComplete = true },
+    { questID = 214, title = "Red Silk Bandanas", level = 17, isComplete = true },
+    { questID = 2040, title = "Underground Assault", level = 20, isComplete = true },
+    { questID = 92753, title = "Destruction in Deadmines", level = 18, isComplete = true },
+}
+logged = { [166] = 2, [167] = 3, [168] = 4, [214] = 5, [2040] = 6, [92753] = 7 }
+completeInLog = { [166] = true, [167] = true, [168] = true, [214] = true, [2040] = true, [92753] = true }
 paint()
-ok(indexOfHeader(qm.Attune.KEY) == nil and indexOfHeader(DG.KEY) ~= nil, "DUNGEONS draws without any attunement quest in the log")
+ok(indexOfHeader(DG.headerKey("dm", "pick"), "pick") == nil, "all-ready DM leaves Pick Up")
+ok(indexOfHeader(DG.laneKey("quest"), "quest") == nil, "all-ready DM leaves Questing and hides Questing DUNGEONS header")
+local dmAllTurnRows = subRowsOf("turn", DG.headerKey("dm", "turn"))
+ok(#dmAllTurnRows == 6, "all-ready DM appears ONLY in Turn In with all 6 quests (" .. #dmAllTurnRows .. ")")
 
--- 4. Collapse toggles are saved
-local _, sub = indexOfHeader(DG.headerKey(g1.key))
+-- Restore level 30 baseline for collapse & notice tests
+level = 30
+logRows = savedLogRows
+logged = {}
+completedMap = {}
+completeInLog = {}
+DG.setClosed(false)
+for _, d in ipairs(DG.list()) do DG.setCollapsed(d.key, true) end
+paint()
+
+-- 5. Collapse toggles are saved in QUESTMEISTER_DB (Pick Up lane)
+local c30 = DG.collectForLane("pick", {})
+local g30 = c30.groups[1]
+local _, sub = indexOfHeader(DG.headerKey(g30.key, "pick"), "pick")
 sub._scripts.OnClick(sub, "LeftButton")
-ok(QUESTMEISTER_DB.settings.dungeonsCollapsed and QUESTMEISTER_DB.settings.dungeonsCollapsed[g1.key] == true, "collapsing a dungeon is saved in QUESTMEISTER_DB")
-_, sub = indexOfHeader(DG.headerKey(g1.key))
-ok(sub and plain(sub.title:GetText()):find(g1.d.name, 1, true) ~= nil and sub.title:GetText():find("PlusButton", 1, true) ~= nil, "a collapsed dungeon shows the closed chevron")
-ok(sub and sub:GetHeight() >= UI.SUB_H, "a collapsed dungeon keeps its sub-header")
-local summary = DG.collapsedSummary(DG.collect({}).groups[1])
-ok(summary == nil or (sub.dgNote._shown and sub.dgNote:GetText() == summary), "a collapsed dungeon shows its one-line summary")
+ok(DG.isCollapsed(g30.key, "pick") == false, "expanding a Pick Up dungeon saves state")
+_, sub = indexOfHeader(DG.headerKey(g30.key, "pick"), "pick")
 sub._scripts.OnClick(sub, "LeftButton")
-ok(DG.isCollapsed(g1.key) == false, "expanding it again clears the saved state")
-_, gRow = indexOfHeader(DG.KEY)
+ok(DG.isCollapsed(g30.key, "pick") == true, "collapsing a Pick Up dungeon saves state")
+_, gRow = indexOfHeader(DG.laneKey("pick"), "pick")
 gRow._scripts.OnClick(gRow, "LeftButton")
-ok(QUESTMEISTER_DB.settings.dungeonsClosed == true, "closing the group is saved in QUESTMEISTER_DB")
+ok(DG.closed("pick") == true, "closing Pick Up DUNGEONS is saved")
 local anySub = false
-for _, r in ipairs(shownRows("quest")) do if r.tlHeader and r.tlHeader:find("^quest:dungeons:") then anySub = true end end
-ok(not anySub, "a closed group hides its dungeons")
-_, gRow = indexOfHeader(DG.KEY)
+for _, r in ipairs(shownRows("pick")) do if r.tlHeader and r.tlHeader:find("^pick:dungeons:") then anySub = true end end
+ok(not anySub, "a closed DUNGEONS group hides its dungeons")
+_, gRow = indexOfHeader(DG.laneKey("pick"), "pick")
 gRow._scripts.OnClick(gRow, "LeftButton")
-ok(QUESTMEISTER_DB.settings.dungeonsClosed == false and indexOfHeader(DG.headerKey(g1.key)), "reopening the group brings the dungeons back")
+ok(DG.closed("pick") == false and indexOfHeader(DG.headerKey(g30.key, "pick"), "pick") ~= nil, "reopening Pick Up DUNGEONS brings the dungeons back")
 
--- 5. Independent of the pick-list toggle
+-- 6. Independent of the pick-list toggle
 for _, v in ipairs({ true, false }) do
     QUESTMEISTER_DB.settings.includeDungeonQuests = v
     paint()
-    local _, row = indexOfHeader(DG.KEY)
-    ok(row ~= nil and row.info:GetText() == c.inRange .. " in range", "the group does not depend on Include dungeon and raid quests (" .. tostring(v) .. ")")
+    local _, row = indexOfHeader(DG.laneKey("pick"), "pick")
+    ok(row ~= nil and row.info:GetText() == c30.inRange .. " in range", "the group does not depend on Include dungeon and raid quests (" .. tostring(v) .. ")")
 end
 
 -- 6. Events are registered and reach the engine
@@ -615,14 +715,14 @@ local smN
 for _, f in pairs(UI.notices) do if f.key == "sm" and f._shown then smN = f end end
 ok(smN ~= nil, "Scarlet Monastery gets a notice at level 30")
 if smN then
-    local lane = T.lanes.quest
+    local lane = T.lanes.pick
     lane.scroll._h = 100
     smN.show._scripts.OnClick(smN.show)
     ok(T.frame._shown, "Show opens Questmeister")
-    ok(DG.closed() == false and DG.isCollapsed("sm") == false, "Show expands DUNGEONS and that dungeon")
+    ok(DG.closed("pick") == false and DG.isCollapsed("sm", "pick") == false, "Show expands DUNGEONS and that dungeon")
     ok(not smN._shown and #DG.active == 0, "Show closes the notice")
-    ok(indexOfHeader(DG.headerKey("sm")) ~= nil, "the dungeon sub-header is drawn")
-    ok(lane.scroll._vs ~= nil and lane.scroll._vs >= 0 and UI.scrollKey == nil, "Show scrolls the Questing lane to the dungeon")
+    ok(indexOfHeader(DG.headerKey("sm", "pick"), "pick") ~= nil, "the dungeon sub-header is drawn in Pick Up")
+    ok(lane.scroll._vs ~= nil and lane.scroll._vs >= 0 and UI.scrollKey == nil, "Show scrolls the Pick Up lane to the dungeon")
 end
 
 -- tracker near the top of the screen: the stack hangs below it, never in the top fifth

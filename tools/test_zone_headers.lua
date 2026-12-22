@@ -476,7 +476,7 @@ for _, r in ipairs(headers("pick")) do
   local nm = nameOf(r)
   if has(nm:lower(), "duskwood") == 1 then
     if not isShut(r) then opened = opened + 1 end
-  elseif not isShut(r) and not has(nm:lower(), "ironforge") then
+  elseif not isShut(r) and not has(nm:lower(), "ironforge") and not tostring(r.tlHeader):find("^pick:dungeons") then
     wrong[#wrong + 1] = nm
   end
 end
@@ -495,7 +495,7 @@ local wet, others = false, 0
 for _, r in ipairs(headers("pick")) do
   local nm = nameOf(r):lower()
   if has(nm, "wetlands") == 1 then wet = not isShut(r)
-  elseif not has(nm, "ironforge") and not isShut(r) then others = others + 1 end
+  elseif not has(nm, "ironforge") and not isShut(r) and not tostring(r.tlHeader):find("^pick:dungeons") then others = others + 1 end
 end
 ok(wet and others == 0, "opening Wetlands in Pick Up opens only Wetlands: " .. state("pick"))
 

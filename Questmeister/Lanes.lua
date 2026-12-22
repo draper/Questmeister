@@ -1728,10 +1728,17 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         end
         total = list and #list or 0
     else
+        local dgPick, dgPickQids = nil, nil
+        if T.paintDungeonsPick and QM.Dungeons and QM.Dungeons.collectForLane then
+            local okP, resP = pcall(QM.Dungeons.collectForLane, "pick", { logRows = allRows })
+            if okP and resP then
+                dgPick, dgPickQids = resP, resP.qids
+            end
+        end
         for _, g in ipairs(groups) do
             local picks = {}
             for _, rec in ipairs(g.recs or {}) do
-                if rec.available then
+                if rec.available and not (dgPickQids and dgPickQids[rec.questID]) then
                     picks[#picks + 1] = rec
                 end
             end
@@ -1774,6 +1781,16 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
                         end
                     end
                 end
+            end
+        end
+        -- DUNGEONS group at the bottom of Pick Up, below outdoor zones (unpicked quests only).
+        if dgPick and T.paintDungeonsPick then
+            local okD, ny, nn, drew, dCount = pcall(T.paintDungeonsPick, y, n, dgPick)
+            if okD and drew then
+                y, n = ny, nn
+                total = total + (dCount or 0)
+            elseif not okD and log then
+                log("dungeons pick paint error: " .. tostring(ny))
             end
         end
     end
@@ -3514,13 +3531,27 @@ function NAV.TL.paintQuest(groups)
     local suggest = T.questSuggest or NAV.suggest
     local zones = {}
     local openKey, firstKey
+    local logRows = readLiveQuestLog()
+    local byID = {}
+    for _, row in ipairs(logRows or {}) do
+        if row.questID then
+            byID[row.questID] = row
+        end
+    end
+    local dgQuest, dgQuestQids = nil, nil
+    if QM.Dungeons and QM.Dungeons.collectForLane and T.tab ~= "class" then
+        local okQ, resQ = pcall(QM.Dungeons.collectForLane, "quest", { logRows = logRows })
+        if okQ and resQ then
+            dgQuest, dgQuestQids = resQ, resQ.qids
+        end
+    end
     -- Dungeon quests leave their zone group and go under their dungeon node.
     local dungeons, dungeonOrder = {}, {}
     for _, g in ipairs(groups) do
         local list = {}
         for _, row in ipairs(g.rows or {}) do
             local qid = row.questID
-            if qid and not seen[qid] and not questReadyForTurnIn(row) and (T.tab ~= "class" or T.isClassQuest(qid)) then
+            if qid and not seen[qid] and not (dgQuestQids and dgQuestQids[qid]) and not questReadyForTurnIn(row) and (T.tab ~= "class" or T.isClassQuest(qid)) then
                 seen[qid] = true
                 -- Our compiled tables do not mark dungeon quests.
                 local dArea, dName
@@ -3604,12 +3635,13 @@ function NAV.TL.paintQuest(groups)
             end
         end
     end
-    -- DUNGEONS group directly under ATTUNEMENTS (DungeonPanel.lua). Independent of the pick-list dungeon toggle.
+    -- DUNGEONS group directly under ATTUNEMENTS (DungeonPanel.lua). Active incomplete dungeon quests only.
     local dgDrew = false
-    if NAV.TL.paintDungeons and QM.Dungeons and T.tab ~= "class" then
-        local okD, ny, nn, drew = pcall(NAV.TL.paintDungeons, y, n)
+    if NAV.TL.paintDungeons and QM.Dungeons and T.tab ~= "class" and dgQuest then
+        local okD, ny, nn, drew, dCount = pcall(NAV.TL.paintDungeons, y, n, dgQuest, byID)
         if okD then
             y, n, dgDrew = ny, nn, drew
+            count = count + (dCount or 0)
         elseif log then
             log("dungeons paint error: " .. tostring(ny))
         end
@@ -3710,9 +3742,6 @@ function NAV.TL.paintQuest(groups)
     T.hideFrom("quest", n)
     c:SetHeight(math.max(10, -y + 4))
     T.syncThumb(T.lanes.quest)
-    if T.dgFinish then
-        T.dgFinish()
-    end
     return count
 end
 -- 0.2.7.16: Turn In zone header, 24 tall. Left: zone in caps (11 px, #87CCFF) and
@@ -3789,9 +3818,32 @@ function NAV.TL.paintTurn(allRows)
     for _, e in ipairs(list) do
         e.row = byID[e.it.qid] or { questID = e.it.qid, title = e.it.title }
     end
+    -- Partition ready-to-turn-in dungeon quests into the #47D18C DUNGEONS group (zero duplicates).
+    local dgTurn, dgTurnQids = nil, nil
+    if T.paintDungeonsTurn and QM.Dungeons and QM.Dungeons.collectForLane and T.tab ~= "class" then
+        local okT, resT = pcall(QM.Dungeons.collectForLane, "turn", { logRows = allRows })
+        if okT and resT then
+            dgTurn, dgTurnQids = resT, resT.qids
+        end
+    end
+    local outdoorList, dgList = {}, {}
+    for _, e in ipairs(list) do
+        if dgTurnQids and dgTurnQids[e.it.qid] then
+            dgList[#dgList + 1] = e
+        else
+            outdoorList[#outdoorList + 1] = e
+        end
+    end
     -- 0.2.7.16: grouped by the zone where each quest is turned in (QM.TurnGroups).
     local here = NAV.playerPos and NAV.playerPos() or nil
-    local order = QM.TurnGroups.build(list, here, isHere)
+    local order = QM.TurnGroups.build(outdoorList, here, isHere)
+    local dgEntryByQid = {}
+    if #dgList > 0 then
+        QM.TurnGroups.build(dgList, here, isHere)
+        for _, e in ipairs(dgList) do
+            dgEntryByQid[e.it.qid] = e
+        end
+    end
     local suggest = T.questSuggest or NAV.suggest
     local starQid
     if #list > 0 then
@@ -3862,6 +3914,15 @@ function NAV.TL.paintTurn(allRows)
             end
         end
     end
+    if dgTurn and T.paintDungeonsTurn then
+        local okD, ny, nn, drew, dgBest = pcall(T.paintDungeonsTurn, y, n, dgTurn, dgEntryByQid, starQid)
+        if okD and drew then
+            y, n = ny, nn
+            best = best + (dgBest or 0)
+        elseif not okD and log then
+            log("dungeons turn paint error: " .. tostring(ny))
+        end
+    end
     if n == 0 then
         n = n + 1
         local r = T.row("turn", n)
@@ -3921,6 +3982,9 @@ function NAV.TL.paintInner()
     local picks = T.paintPick(groups, label, allRows, showElites)
     local inProgress = T.paintQuest(groups)
     local ready, best = T.paintTurn(allRows)
+    if T.dgFinish then
+        T.dgFinish()
+    end
     local parts = {
         string.format("|cff1eff00%d ready to turn in|r", ready),
         string.format("%d to pick up", picks),
