@@ -8,7 +8,7 @@ local frames = {}
 local timers = {}
 local tickers = {}
 local chatLog = {}
-local buildStr = "71309"
+local buildStr = "71542"
 local pos = { map = 1429, mx = 0.42, my = 0.65, uy = 1300, ux = 1260, uz = 45.2, inst = 0 }
 local zoneName, subName = "Elwynn Forest", "Goldshire"
 local swim, fly, mount, closed = false, nil, false, false
@@ -308,7 +308,7 @@ fire("PLAYER_LOGIN")
 local G = qm.NAV.G
 assert(type(G) == "table" and type(G.CheckClient) == "function", "Guide check is missing")
 assert(type(G.packAppend) == "function" and type(G.packDecode) == "function", "pack helpers missing")
-assert(qm.NAV_ROADS and qm.NAV_ROADS.clientBuild == 71309, "RoadData clientBuild should be 71309")
+assert(qm.NAV_ROADS and qm.NAV_ROADS.clientBuild == 71542, "RoadData clientBuild should be 71542")
 assert(qm.NAV_ROADS.version == 2, "RoadData data version should stay 2")
 
 local failed = 0
@@ -325,7 +325,7 @@ end
 
 -- 1) encode / decode round trip
 G.packReset()
-local packSrc = { dataVer = 1, clientBuild = 71309, session = 3, pts = {} }
+local packSrc = { dataVer = 1, clientBuild = 71542, session = 3, pts = {} }
 G.stampRec(packSrc)
 local caps = {
     { map = 1429, x = 42.0, y = 65.0, z = 45.2, hasZ = true, col = 29, row = 29, zone = "Elwynn Forest", sub = "Goldshire", flags = 16, t = 1000.0 },
@@ -339,7 +339,7 @@ G.packAppend(packSrc, caps[3], "zone")
 G.packAppend(packSrc, caps[4], "stop")
 local dec, err = G.packDecode(packSrc)
 ok(dec and not err and #dec.samples == 4, "decode yields 4 samples")
-ok(dec and dec.ver == 1 and dec.clientBuild == 71309, "header ver and clientBuild")
+ok(dec and dec.ver == 1 and dec.clientBuild == 71542, "header ver and clientBuild")
 local function close(a, b, eps)
     return type(a) == "number" and type(b) == "number" and math.abs(a - b) <= (eps or 0.05)
 end
@@ -365,10 +365,10 @@ G.resetClientWarn()
 chatLog = {}
 buildStr = "71139"
 local r1 = G.CheckClient()
-ok(r1 and r1.mismatch == true and r1.cur == 71139 and r1.stamped == 71309, "mismatch result fields")
+ok(r1 and r1.mismatch == true and r1.cur == 71139 and r1.stamped == 71542, "mismatch result fields")
 ok(#chatLog == 1, "mismatch posts one chat line")
 local msg1 = chatLog[1] or ""
-ok(string.match(msg1, "71309") and string.match(msg1, "71139"), "mismatch message names both builds")
+ok(string.match(msg1, "71542") and string.match(msg1, "71139"), "mismatch message names both builds")
 ok(not string.match(msg1, "RaidWarning") and not string.match(msg1, "UIErrorsFrame"), "warning is chat only")
 local n1 = #chatLog
 G.CheckClient()
@@ -379,7 +379,7 @@ io.write("WARN_MISMATCH ", msg1, "\n")
 -- 3) unresolved node warning, once per session
 G.resetClientWarn()
 chatLog = {}
-buildStr = "71309"
+buildStr = "71542"
 qm.NAV_ROADS.nodes.bad_test = { 9999, 10.0, 10.0, "Broken test node" }
 G.g = nil
 local r2 = G.CheckClient()
@@ -399,14 +399,14 @@ G.resetClientWarn()
 chatLog = {}
 QUESTMEISTER_DB.navRecord = { on = false, session = 0, pts = {} }
 G.packReset()
-buildStr = "71309"
+buildStr = "71542"
 pos.map, pos.mx, pos.my = 1429, 0.42, 0.65
 pos.uy, pos.ux, pos.uz, pos.inst = 1300, 1260, 45.2, 0
 zoneName, subName = "Elwynn Forest", "Goldshire"
 swim, mount, closed = false, false, false
 
 G.RecordCommand("on")
-ok(G.rec().clientBuild == 71309 and G.rec().dataVer == 1, "recording is stamped at start")
+ok(G.rec().clientBuild == 71542 and G.rec().dataVer == 1, "recording is stamped at start")
 -- event samples plus ticker samples
 fire("PLAYER_STARTED_MOVING")
 advance(1, 3) -- three ticker ticks at 1 s, position will step

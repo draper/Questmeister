@@ -10,7 +10,7 @@ local frames = {}
 local timers = {}
 local tickers = {}
 local chatLog = {}
-local buildStr = "71309"
+local buildStr = "71542"
 local pos = { map = 1429, mx = 0.42, my = 0.65, uy = 1300, ux = 1260, uz = 45.2, inst = 0 }
 local zoneName, subName = "Elwynn Forest", "Goldshire"
 local swim, fly, mount, closed = false, nil, false, false
@@ -315,7 +315,7 @@ fire("PLAYER_LOGIN")
 
 local G = qm.NAV.G
 assert(type(G) == "table" and type(G.plan) == "function" and type(G.graph) == "function", "Guide planner is missing")
-assert(qm.NAV_ROADS and qm.NAV_ROADS.clientBuild == 71309, "RoadData clientBuild should stay 71309")
+assert(qm.NAV_ROADS and qm.NAV_ROADS.clientBuild == 71542, "RoadData clientBuild should stay 71542")
 assert(qm.NAV_ROADS.version == 2, "RoadData data version should stay 2")
 
 
