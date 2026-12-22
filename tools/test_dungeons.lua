@@ -455,5 +455,72 @@ local toc = readAll(REPO .. "/Questmeister/Questmeister.toc")
 local posData, posEngine, posAttune = toc:find("DungeonData.lua", 1, true), toc:find("Dungeons.lua", 1, true), toc:find("Attunements.lua", 1, true)
 ok(posData and posEngine and posAttune and posData > posAttune and posData < posEngine, "toc loads DungeonData.lua then Dungeons.lua after Attunements.lua")
 
+-- 4. Three-column classification (PICK UP / QUESTING / TURN IN)
+fresh()
+do
+    -- 0 / 3 Wailing Caverns (Alliance, level 20, nothing picked up): ONLY in PICK UP
+    local o20 = opts({ level = 20, faction = "A", log = {}, completed = {}, readyToTurnIn = {} })
+    local lanes0 = DG.collectLanes(o20)
+    ok(lanes0.pick ~= nil, "0/3 WC: Pick Up lane has dungeons")
+    ok(lanes0.quest == nil, "0/3 WC: Questing lane is nil when no active incomplete dungeon quests")
+    ok(lanes0.turn == nil, "0/3 WC: Turn In lane is nil when no ready-to-turn-in dungeon quests")
+    local wcPick = groupOf(lanes0.pick, "wc")
+    ok(wcPick ~= nil and wcPick.picked == 0 and wcPick.total == 3 and wcPick.unpicked == 3, "WC at 0/3 appears in Pick Up with 3 unpicked")
+    ok(DG.pickProgressText(wcPick) == "0 / 3", "WC at 0/3 shows '0 / 3' count: " .. tostring(DG.pickProgressText(wcPick)))
+    ok(DG.collapsedSummary(wcPick) == "Inside Wailing Caverns" .. DG.DOT .. "2 quests ready", "WC keeps giver subline: " .. tostring(DG.collapsedSummary(wcPick)))
+
+    -- Partial Deadmines (5 of 6 picked up: 1 unpicked [92753], 3 active incomplete [166,167,168], 2 ready to turn in [214,2040])
+    local oPartial = opts({
+        level = 20, faction = "A",
+        log = { [166] = true, [167] = true, [168] = true, [214] = true, [2040] = true },
+        completed = { [155] = true, [2041] = true, [92752] = true },
+        readyToTurnIn = { [214] = true, [2040] = true },
+    })
+    local lp = DG.collectLanes(oPartial)
+    local dmP = groupOf(lp.pick, "dm")
+    local dmQ = groupOf(lp.quest, "dm")
+    local dmT = groupOf(lp.turn, "dm")
+    ok(dmP ~= nil and #dmP.pickRows == 1 and dmP.pickRows[1].qid == 92753, "partial DM: Pick Up has only the 1 unpicked quest (92753)")
+    ok(DG.pickProgressText(dmP) == "1 left", "partial DM: Pick Up compact count is '1 left': " .. tostring(DG.pickProgressText(dmP)))
+    ok(dmQ ~= nil and #dmQ.questRows == 3 and dmQ.activeIncomplete == 3, "partial DM: Questing has only the 3 active incomplete quests")
+    ok(DG.progressText(dmQ) == "5 / 6", "partial DM: Questing keeps 5 / 6 progress text")
+    ok(dmT ~= nil and #dmT.turnRows == 2 and dmT.readyToTurnIn == 2, "partial DM: Turn In has only the 2 ready-to-turn-in quests")
+    ok(DG.turnProgressText(dmT) == "2 ready", "partial DM: Turn In pill reads '2 ready'")
+    -- Zero duplicate quest IDs across columns for Deadmines
+    local seenCols = {}
+    local dupes = 0
+    for _, r in ipairs(dmP.pickRows) do if seenCols[r.qid] then dupes = dupes + 1 end seenCols[r.qid] = "pick" end
+    for _, r in ipairs(dmQ.questRows) do if seenCols[r.qid] then dupes = dupes + 1 end seenCols[r.qid] = "quest" end
+    for _, r in ipairs(dmT.turnRows) do if seenCols[r.qid] then dupes = dupes + 1 end seenCols[r.qid] = "turn" end
+    ok(dupes == 0 and seenCols[92753] == "pick" and seenCols[166] == "quest" and seenCols[167] == "quest" and seenCols[168] == "quest" and seenCols[214] == "turn" and seenCols[2040] == "turn", "partial DM: every quest belongs to exactly one column with zero duplicates")
+    -- Wailing Caverns (still 0/3) lives ONLY in Pick Up, never Questing or Turn In
+    ok(groupOf(lp.pick, "wc") ~= nil and groupOf(lp.quest, "wc") == nil and groupOf(lp.turn, "wc") == nil, "0/3 WC stays only in Pick Up while partial DM splits across all 3 columns")
+
+    -- All picked-up quests complete (unpicked == 0, activeIncomplete == 0, readyToTurnIn == 6): leaves Questing & Pick Up, ONLY in Turn In
+    local oAllReady = opts({
+        level = 20, faction = "A",
+        log = { [166] = true, [167] = true, [168] = true, [214] = true, [2040] = true, [92753] = true },
+        completed = {},
+        readyToTurnIn = { [166] = true, [167] = true, [168] = true, [214] = true, [2040] = true, [92753] = true },
+    })
+    local lDone = DG.collectLanes(oAllReady)
+    ok(groupOf(lDone.pick, "dm") == nil, "all-ready DM leaves Pick Up")
+    ok(lDone.quest == nil, "all-ready DM leaves Questing (Questing lane nil)")
+    local dmOnlyT = groupOf(lDone.turn, "dm")
+    ok(dmOnlyT ~= nil and #dmOnlyT.turnRows == 6, "all-ready DM appears ONLY in Turn In with all 6 quests")
+
+    -- Per-lane header keys and collapse persistence
+    ok(DG.laneKey("pick") == "pick:dungeons" and DG.laneKey("quest") == "quest:dungeons" and DG.laneKey("turn") == "turn:dungeons", "per-lane group header keys")
+    ok(DG.headerKey("dm", "pick") == "pick:dungeons:dm" and DG.headerKey("dm", "turn") == "turn:dungeons:dm", "per-lane dungeon sub-header keys")
+    ok(DG.onHeaderToggle("pick:dungeons", false) and DG.closed("pick") and not DG.closed("quest") and not DG.closed("turn"), "closing Pick Up DUNGEONS does not close Questing or Turn In")
+    ok(DG.onHeaderToggle("turn:dungeons:dm", true) and not DG.isCollapsed("dm", "turn") and DG.isCollapsed("dm", "pick"), "expanding a dungeon in Turn In is saved independently of Pick Up")
+    DG.setClosed(false)
+    ok(not DG.closed("pick") and not DG.closed("quest") and not DG.closed("turn"), "DG.setClosed(false) opens all lanes")
+    -- Triad accent colors in headerTitle
+    ok(DG.headerTitle(dmP, true, "pick"):find("|cff56B4FF", 1, true) ~= nil, "Pick Up headerTitle tints range #56B4FF")
+    ok(DG.headerTitle(dmQ, true, "quest"):find("|cffA58BFF", 1, true) ~= nil, "Questing headerTitle tints range #A58BFF")
+    ok(DG.headerTitle(dmT, true, "turn"):find("|cff47D18C", 1, true) ~= nil, "Turn In headerTitle tints range #47D18C")
+end
+
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then os.exit(1) end

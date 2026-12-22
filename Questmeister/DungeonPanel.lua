@@ -1,8 +1,6 @@
--- Questmeister DungeonPanel.lua: draws the DUNGEONS group in Three Lanes (Questing lane, right under
--- ATTUNEMENTS) and the level-up notice above the Lodestar, and forwards the game events to QM.Dungeons.
+-- Questmeister DungeonPanel.lua: draws the collapsible DUNGEONS group across Three Lanes (Pick Up,
+-- Questing, and Turn In) and the level-up notice above the Lodestar, and forwards game events to QM.Dungeons.
 -- State, text and data live in Dungeons.lua and DungeonData.lua; this file only builds frames.
--- Mockup: Questmeister Item 16 (approved). Three Lanes columns are 270 px wide, so the pickup row stacks
--- the title, the giver and town, and the travel note on three lines instead of the mockup's columns.
 local _, QM = ...
 local NAV = QM.NAV
 local DG = QM.Dungeons
@@ -14,6 +12,11 @@ DG.UI = UI
 local VIOLET = { 0.647, 0.545, 1.0 }       -- #A58BFF
 local BLUE = { 0.337, 0.706, 1.0 }         -- #56B4FF
 local GREEN = { 0.278, 0.820, 0.549 }      -- #47D18C
+local LANE_ACCENT = {
+    pick = BLUE,
+    quest = VIOLET,
+    turn = GREEN,
+}
 local PLATE = { 0.043, 0.090, 0.188 }      -- #0B1730
 local WELL = { 0.016, 0.031, 0.071 }       -- #040812
 local RIM = { 0.529, 0.800, 1.0 }          -- #87CCFF
@@ -22,7 +25,7 @@ local SECOND = { 0.663, 0.753, 0.839 }     -- #A9C0D6
 local MUTED = { 0.459, 0.565, 0.675 }      -- #7590AC
 local CHECK = "|TInterface\\Buttons\\UI-CheckBox-Check:14:14:0:0:32:32:0:32:0:32:71:209:140|t"
 
-UI.INDENT = 10     -- the DUNGEONS group sits this far right of the ATTUNEMENTS edge
+UI.INDENT = 0      -- root-level group sits flush left with zone headers across all three lanes
 UI.GROUP_H = 28
 UI.SUB_H = 38
 UI.SUB_H_SUMMARY = 50
@@ -87,16 +90,19 @@ local function place(r, y, h, dx)
     end
 end
 
--- The DUNGEONS bar: violet rim, a violet-to-blue edge tick, chevron, label and the "N in range" badge.
-function UI.paintGroupHead(r, c, y)
+-- The DUNGEONS bar: triad-tinted rim, edge tick, chevron, label and lane badge.
+function UI.paintGroupHead(r, c, y, lane)
+    lane = lane or (c and c.lane) or "quest"
+    local accent = LANE_ACCENT[lane] or VIOLET
+    local hk = DG.laneKey(lane)
     place(r, y, UI.GROUP_H, UI.INDENT)
-    T.bd(r, PLATE[1], PLATE[2], PLATE[3], 1, VIOLET[1], VIOLET[2], VIOLET[3], 0.55)
+    T.bd(r, PLATE[1], PLATE[2], PLATE[3], 1, accent[1], accent[2], accent[3], 0.55)
     r.lvl:Hide()
     local open = not c.closed
-    T.open[DG.KEY] = open
-    r.tlHeader, r.tlCurrent = DG.KEY, true
+    T.open[hk] = open
+    r.tlHeader, r.tlCurrent = hk, true
     local tick = tex(r, "dgTick")
-    tick:SetColorTexture(VIOLET[1], VIOLET[2], VIOLET[3], 1)
+    tick:SetColorTexture(accent[1], accent[2], accent[3], 1)
     tick:ClearAllPoints()
     tick:SetPoint("LEFT", r, "LEFT", 4, 0)
     tick:SetSize(3, 14)
@@ -108,25 +114,39 @@ function UI.paintGroupHead(r, c, y)
     r.title:SetPoint("RIGHT", r.info, "LEFT", -4, 0)
     r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. hex(TEXT, "DUNGEONS"))
     r.info:SetJustifyH("RIGHT")
-    r.info:SetTextColor(VIOLET[1], VIOLET[2], VIOLET[3])
-    r.info:SetText(DG.badgeText(c))
+    r.info:SetTextColor(accent[1], accent[2], accent[3])
+    r.info:SetText(DG.laneBadgeText(c, lane))
     T.fitRow(r, false)
-    r.tlTip = (open and "Click to close." or "Click to open.") .. "\nDungeons in your level range and the quests to pick up for them."
+    local tipDesc = lane == "pick" and "Dungeons in your level range with quests to pick up."
+        or lane == "turn" and "Completed dungeon quests ready to turn in."
+        or "Active dungeon quests in your quest log."
+    r.tlTip = (open and "Click to close." or "Click to open.") .. "\n" .. tipDesc
     return open
 end
 
--- One dungeon: "Name · range" on line 1 (never wraps; WoW cuts it with "..." if the name is too long),
--- "X of Y picked up" on line 2, a progress pill on the right, and when collapsed a one-line summary.
-function UI.paintSubHead(r, g, y, open)
-    local summary = (not open) and DG.collapsedSummary(g) or nil
+local function subHeadSummary(g, lane)
+    if lane == "pick" then
+        return DG.collapsedSummary(g)
+    elseif lane == "quest" then
+        return DG.questCollapsedSummary(g)
+    end
+    return nil
+end
+
+-- One dungeon sub-header: "Name · range" on line 1, status/count on line 2, right pill + progress bar,
+-- and when collapsed a one-line summary when applicable.
+function UI.paintSubHead(r, g, y, open, lane)
+    lane = lane or "quest"
+    local accent = LANE_ACCENT[lane] or VIOLET
+    local summary = (not open) and subHeadSummary(g, lane) or nil
     place(r, y, summary and UI.SUB_H_SUMMARY or UI.SUB_H, UI.INDENT)
     if open then
-        T.bd(r, PLATE[1], PLATE[2], PLATE[3], 1, RIM[1], RIM[2], RIM[3], 0.85)
+        T.bd(r, PLATE[1], PLATE[2], PLATE[3], 1, accent[1], accent[2], accent[3], 0.85)
     else
         T.bd(r, PLATE[1], PLATE[2], PLATE[3], 1, 0.22, 0.27, 0.32, 1)
     end
     r.lvl:Hide()
-    local hk = DG.headerKey(g.key)
+    local hk = DG.headerKey(g.key, lane)
     T.open[hk] = open
     r.tlHeader, r.tlCurrent = hk, true
     pcall(r.title.SetFont, r.title, "Fonts\\FRIZQT__.TTF", 11, "")
@@ -141,21 +161,30 @@ function UI.paintSubHead(r, g, y, open)
     if r.title.SetMaxLines then
         r.title:SetMaxLines(1)
     end
-    r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. DG.headerTitle(g, true))
+    r.title:SetText((open and T.OPEN or T.SHUT) .. " " .. DG.headerTitle(g, true, lane))
     local count = fs(r, "dgCount", 10, SECOND)
     count:ClearAllPoints()
     count:SetPoint("TOPLEFT", r, "TOPLEFT", 24, -20)
     count:SetPoint("TOPRIGHT", r, "TOPRIGHT", -(UI.PILL_W + 12), -20)
     count:SetJustifyH("LEFT")
     count:SetTextColor(SECOND[1], SECOND[2], SECOND[3])
-    count:SetText(DG.countText(g))
+    count:SetText(lane == "turn" and DG.turnCountText(g) or DG.countText(g))
     count:Show()
     r.info:ClearAllPoints()
     r.info:SetPoint("TOPRIGHT", r, "TOPRIGHT", -6, -6)
     r.info:SetWidth(UI.PILL_W)
     r.info:SetJustifyH("RIGHT")
-    r.info:SetTextColor(SECOND[1], SECOND[2], SECOND[3])
-    r.info:SetText(DG.progressText(g))
+    if lane == "pick" then
+        local pillCol = (g.picked or 0) > 0 and BLUE or SECOND
+        r.info:SetTextColor(pillCol[1], pillCol[2], pillCol[3])
+        r.info:SetText(DG.pickProgressText(g))
+    elseif lane == "turn" then
+        r.info:SetTextColor(GREEN[1], GREEN[2], GREEN[3])
+        r.info:SetText(DG.turnProgressText(g))
+    else
+        r.info:SetTextColor(SECOND[1], SECOND[2], SECOND[3])
+        r.info:SetText(DG.progressText(g))
+    end
     local bg = tex(r, "dgBarBg")
     bg:SetColorTexture(WELL[1], WELL[2], WELL[3], 1)
     bg:ClearAllPoints()
@@ -169,13 +198,13 @@ function UI.paintSubHead(r, g, y, open)
     local w = g.total > 0 and math.floor(UI.PILL_W * g.picked / g.total + 0.5) or 0
     fill:SetSize(math.max(w, 1), 4)
     fill:SetShown(w > 0)
-    local note = fs(r, "dgNote", 10, BLUE)
+    local note = fs(r, "dgNote", 10, accent)
     note:ClearAllPoints()
     if summary then
         note:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 8, 6)
         note:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -6, 6)
         note:SetJustifyH("LEFT")
-        note:SetTextColor(BLUE[1], BLUE[2], BLUE[3])
+        note:SetTextColor(accent[1], accent[2], accent[3])
         note:SetText(summary)
         note:Show()
     else
@@ -241,55 +270,226 @@ function UI.paintRow(r, row, g, y)
     end
 end
 
--- Draws the group at y in the Questing lane. Returns the new y, the new row number, and whether anything was drawn.
-function T.paintDungeons(y, n)
-    local c = DG.collect({})
-    UI.rowY = {}
+-- One active incomplete dungeon quest row in the Questing lane.
+function UI.paintQuestRow(r, row, g, y, liveRow)
+    place(r, y, T.QUEST_ROW_H, UI.INDENT)
+    T.bd(r, WELL[1], WELL[2], WELL[3], 1, 0.20, 0.25, 0.31, 1)
+    local qRow = liveRow or { questID = row.qid, title = row.name, level = row.level, dungeon = g.key }
+    r.questRow = qRow
+    T.setLevel(r.lvl, qRow.level or row.level)
+    r.lvl:ClearAllPoints()
+    r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
+    local title = tostring(qRow.title or row.name)
+    r.title:SetText(NAV.Mark(row.qid) .. title .. (qRow.isElite and " |cffff8000+|r" or ""))
+    local txt = ""
+    if liveRow and T.progress then
+        local _, ptxt = T.progress(liveRow)
+        txt = ptxt or ""
+    end
+    if txt == "" then
+        txt = tostring(row.giver) .. " " .. T.DOT .. " " .. tostring(row.town)
+    end
+    r.info:SetText(txt)
+    r.info:SetTextColor(0.70, 0.82, 0.90)
+    T.fitRow(r, false)
+    T.twoLineRow(r)
+    if r.bar then
+        r.bar:Hide()
+    end
+    local lines = {}
+    for _, o in ipairs((liveRow and liveRow.objectives) or {}) do
+        lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
+    end
+    r.tlTip = title .. "  (" .. g.d.name .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
+        "\nClick: add to the trip and route to the next objective. Right-click: details " .. T.DOT .. " Shift-click: hide"
+end
+
+-- One ready-to-turn-in dungeon quest row in the Turn In lane, matching standard Turn In rows.
+function UI.paintTurnRow(r, row, g, y, entry, contentFrame, starQid)
+    place(r, y, T.QUEST_ROW_H, UI.INDENT)
+    T.bd(r, WELL[1], WELL[2], WELL[3], 1, 0.20, 0.25, 0.31, 1)
+    local it = (entry and entry.it) or { qid = row.qid, title = row.name }
+    local qRow = (entry and entry.row) or { questID = row.qid, title = row.name, level = row.level, turnin = true, dungeon = g.key }
+    r.questRow = qRow
+    T.setLevel(r.lvl, qRow.level or row.level)
+    r.lvl:ClearAllPoints()
+    local title = tostring(it.title or row.name)
+    r.title:SetText(NAV.Mark(it.qid) .. title)
+    local starred = (starQid ~= nil and it.qid == starQid)
+    local sub = (entry and QM.TurnGroups and QM.TurnGroups.subLine(entry)) or ""
+    if sub == "" then
+        sub = tostring(row.giver) .. " " .. T.DOT .. " " .. tostring(row.town)
+    end
+    local zname = (entry and entry.zname) or g.d.name
+    if entry and entry.known then
+        r.info:SetText(sub)
+        local ck = NAV.checkFor(r, contentFrame)
+        ck.qmQid = it.qid
+        pcall(ck.SetFrameLevel, ck, (r:GetFrameLevel() or 1) + 3)
+        ck:ClearAllPoints()
+        ck:SetPoint("LEFT", r, "LEFT", 0, 0)
+        NAV.paintCheck(ck, it.qid)
+        ck:Show()
+        r.lvl:SetPoint("LEFT", ck, "RIGHT", 2, 0)
+        T.fitRow(r, starred)
+        T.twoLineRow(r)
+        r.tlTip = title .. "  (" .. tostring(zname) .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
+            "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
+            "\nRight-click: details " .. T.DOT .. " Shift-click: hide"
+    else
+        r.info:SetText(sub)
+        r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
+        T.fitRow(r, starred)
+        T.twoLineRow(r)
+        r.tlTip = title .. "  (" .. tostring(zname) .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
+            "\nRight-click: details " .. T.DOT .. " Shift-click: hide"
+    end
+    if entry and entry.guessed then
+        local m = T.MUTE
+        r.info:SetText(sub .. (sub ~= "" and " " .. T.DOT .. " " or "") ..
+            string.format("|cff%02x%02x%02xzone guessed|r", m[1] * 255, m[2] * 255, m[3] * 255))
+    end
+end
+
+UI.rowY = { pick = {}, quest = {}, turn = {} }
+
+-- Draws the #56B4FF DUNGEONS group at the bottom of the Pick Up lane (unpicked quests only).
+function T.paintDungeonsPick(y, n, c)
+    c = c or DG.collectForLane("pick", {})
+    UI.rowY.pick = {}
     if not c then
-        return y, n, false
+        return y, n, false, 0
     end
     n = n + 1
-    local h = T.row("quest", n)
-    local open = UI.paintGroupHead(h, c, y)
-    UI.rowY[DG.KEY] = y
+    local h = T.row("pick", n)
+    local open = UI.paintGroupHead(h, c, y, "pick")
+    UI.rowY.pick[DG.laneKey("pick")] = y
     y = y - (UI.GROUP_H + 2)
     if not open then
-        return y, n, true
+        return y, n, true, c.questCount or 0
     end
     for _, g in ipairs(c.groups) do
         local dOpen = not g.collapsed
         n = n + 1
-        local sh = T.row("quest", n)
-        UI.rowY[g.key] = y
-        UI.paintSubHead(sh, g, y, dOpen)
-        y = y - ((dOpen or not DG.collapsedSummary(g)) and UI.SUB_H or UI.SUB_H_SUMMARY) - 2
+        local sh = T.row("pick", n)
+        UI.rowY.pick[g.key] = y
+        UI.paintSubHead(sh, g, y, dOpen, "pick")
+        y = y - ((dOpen or not subHeadSummary(g, "pick")) and UI.SUB_H or UI.SUB_H_SUMMARY) - 2
         if dOpen then
-            for _, row in ipairs(g.rows) do
+            for _, row in ipairs(g.pickRows) do
                 n = n + 1
-                local r = T.row("quest", n)
+                local r = T.row("pick", n)
                 UI.paintRow(r, row, g, y - 1)
                 y = y - UI.ROW_PITCH
             end
         end
     end
-    return y, n, true
+    return y, n, true, c.questCount or 0
 end
 
--- After the lane is laid out: bring the dungeon named by Show into view.
+-- Draws the #A58BFF DUNGEONS group in the Questing lane (active incomplete quests only).
+function T.paintDungeons(y, n, c, byID)
+    c = c or DG.collectForLane("quest", {})
+    UI.rowY.quest = {}
+    if not c then
+        return y, n, false, 0
+    end
+    n = n + 1
+    local h = T.row("quest", n)
+    local open = UI.paintGroupHead(h, c, y, "quest")
+    UI.rowY.quest[DG.laneKey("quest")] = y
+    y = y - (UI.GROUP_H + 2)
+    if not open then
+        return y, n, true, c.questCount or 0
+    end
+    for _, g in ipairs(c.groups) do
+        local dOpen = not g.collapsed
+        n = n + 1
+        local sh = T.row("quest", n)
+        UI.rowY.quest[g.key] = y
+        UI.paintSubHead(sh, g, y, dOpen, "quest")
+        y = y - ((dOpen or not subHeadSummary(g, "quest")) and UI.SUB_H or UI.SUB_H_SUMMARY) - 2
+        if dOpen then
+            for _, row in ipairs(g.questRows) do
+                n = n + 1
+                local r = T.row("quest", n)
+                UI.paintQuestRow(r, row, g, y - 1, byID and byID[row.qid] or nil)
+                y = y - T.QUEST_ROW_PITCH
+            end
+        end
+    end
+    return y, n, true, c.questCount or 0
+end
+
+-- Draws the #47D18C DUNGEONS group in the Turn In lane (ready-to-turn-in quests only).
+-- Returns new y, new row index, drew, and total known XP across all ready dungeon turn-ins.
+function T.paintDungeonsTurn(y, n, c, entryByQid, starQid)
+    c = c or DG.collectForLane("turn", {})
+    UI.rowY.turn = {}
+    if not c then
+        return y, n, false, 0
+    end
+    local best = 0
+    for _, g in ipairs(c.groups) do
+        for _, row in ipairs(g.turnRows) do
+            local entry = entryByQid and entryByQid[row.qid] or nil
+            if entry and entry.known then
+                best = best + (entry.it.xp or 0)
+            end
+        end
+    end
+    n = n + 1
+    local h = T.row("turn", n)
+    local open = UI.paintGroupHead(h, c, y, "turn")
+    UI.rowY.turn[DG.laneKey("turn")] = y
+    y = y - (UI.GROUP_H + 2)
+    if not open then
+        return y, n, true, best
+    end
+    local contentFrame = T.lanes and T.lanes.turn and T.lanes.turn.content
+    for _, g in ipairs(c.groups) do
+        local dOpen = not g.collapsed
+        n = n + 1
+        local sh = T.row("turn", n)
+        UI.rowY.turn[g.key] = y
+        UI.paintSubHead(sh, g, y, dOpen, "turn")
+        y = y - UI.SUB_H - 2
+        if dOpen then
+            for _, row in ipairs(g.turnRows) do
+                n = n + 1
+                local r = T.row("turn", n)
+                local entry = entryByQid and entryByQid[row.qid] or nil
+                UI.paintTurnRow(r, row, g, y - 1, entry, contentFrame, starQid)
+                y = y - T.QUEST_ROW_PITCH
+            end
+        end
+    end
+    return y, n, true, best
+end
+
+-- After the lanes are laid out: bring the dungeon named by Show into view.
 function T.dgFinish()
     local key = UI.scrollKey
     UI.scrollKey = nil
-    local lane = T.lanes and T.lanes.quest
-    local top = key and UI.rowY and UI.rowY[key]
-    if not (lane and lane.scroll and top) then
+    if not (key and T.lanes and UI.rowY) then
         return
     end
-    local sf = lane.scroll
+    local targetLane, top
+    for _, lk in ipairs({ "pick", "quest", "turn" }) do
+        if UI.rowY[lk] and UI.rowY[lk][key] then
+            targetLane, top = T.lanes[lk], UI.rowY[lk][key]
+            break
+        end
+    end
+    if not (targetLane and targetLane.scroll and top) then
+        return
+    end
+    local sf = targetLane.scroll
     local view = sf:GetHeight() or 0
-    local ch = lane.content and lane.content:GetHeight() or 0
+    local ch = targetLane.content and targetLane.content:GetHeight() or 0
     local want = math.max(0, math.min(-top - 2, math.max(0, ch - view)))
     sf:SetVerticalScroll(want)
-    T.syncThumb(lane)
+    T.syncThumb(targetLane)
 end
 
 -- Level-up notice ----------------------------------------------------------------------------------

@@ -445,7 +445,14 @@ for i = 1, #pool do
 end
 local line = table.concat(order, " | ")
 io.write("Questing lane: " .. line .. "\n")
-ok(not line:find("The Deadmines", 1, true), "no dungeon node without dungeon data")
+local hasExternalDungeonNode = false
+for i = 1, #pool do
+    local r = pool[i]
+    if r:IsShown() and r.tlHeader and tostring(r.tlHeader):find("^quest:dungeon:") then
+        hasExternalDungeonNode = true
+    end
+end
+ok(not hasExternalDungeonNode, "no external dungeon node without external dungeon data")
 ok(line:find("Wolves Across the Border", 1, true) ~= nil, "33 stays in its zone group")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
