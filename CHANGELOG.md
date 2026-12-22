@@ -1,3 +1,27 @@
+## Questmeister 0.3.1.0
+
+Routes now follow the roads and terrain of the whole world, and the quest lists get smarter about when to leave a zone.
+
+**Important: fully quit and restart World of Warcraft after installing this update. A /reload is not enough. This release adds new addon files and new map pin textures, and the game only loads those at startup.**
+
+### What is new
+
+- **World-yard routing:** routes now follow the road and terrain network across Kalimdor and the Eastern Kingdoms, on both the world map and the minimap.
+- **New route pins:** the active step is marked with a teardrop pin, and the other stops on your route use round numbered pins.
+- **More roads:** road data now covers 19 more zones, plus road links across zone borders, so long trips between zones follow real roads.
+- **Smart zone clear:** each Questing zone header shows a verdict: Keep, Drop or Your call, so you can tell at a glance whether a zone is worth finishing before you move on.
+- **Dungeons group:** a new Dungeons group under Attunements, with a notification when you reach the level for a dungeon.
+
+### Fixes
+
+- Attunement prerequisites are corrected, including the Dalaran follow-up quests.
+- The Turn In "Next level" footer now shows the right information.
+- Dungeons sub-headers are cleaner and easier to read.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then fully restart the game. A /reload will not load the new files and textures.
+
 ## Questmeister 0.3.0.0
 
 First full update for WoW Forever (interface 16001). Questmeister now ships its own built-in quest data, road network and flight path data. No other addon is needed.
