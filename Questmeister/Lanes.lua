@@ -1715,11 +1715,11 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         r.tlTip = tip
         y = y - 15
     end
-    local function header(k, text, current, count)
+    local function header(k, text, current, count, defaultOpen)
         n = n + 1
         local r = T.row("pick", n)
         T.place(r, y, 22)
-        local open = T.paintOpenHead(r, k, text, current, count)
+        local open = T.paintOpenHead(r, k, text, current, count, defaultOpen)
         y = y - 25
         return open
     end
@@ -1744,7 +1744,13 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
     if T.tab == "global" then
         local list, msg = T.globalPicks(allRows, showElites)
         local k = "global:"
-        if header(k, "All quests", true, list and #list or 0) then
+        -- Open by default, without the current-zone tag: this list is every zone.
+        local open = header(k, "All quests", false, list and #list or 0, true)
+        local head = T.pools.pick and T.pools.pick[n]
+        if head and head.tlHeader == k then
+            head.tlTip = open and "Click to close this list." or "Click to open this list."
+        end
+        if open then
             if not list then
                 n = n + 1
                 local r = T.row("pick", n)

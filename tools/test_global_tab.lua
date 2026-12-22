@@ -571,13 +571,18 @@ end
 local pickRows = shownPickRows()
 ok(#pickRows > 0, "the Global tab paints pickup rows (" .. #pickRows .. ")")
 ok(#pickRows <= 40, "the Global tab paints at most 40 pickup rows")
-local headerText
+local headerText, headerInfo, headerTip, headerOpen
 for _, r in ipairs(T.pools.pick or {}) do
     if r._shown and r.tlHeader == "global:" then
         headerText = r.title:GetText()
+        headerInfo = r.info:GetText()
+        headerTip = r.tlTip
+        headerOpen = true
     end
 end
 ok(headerText and headerText:find("All quests", 1, true) ~= nil, "the Global Pick Up header reads All quests")
+ok(headerOpen and headerInfo and not tostring(headerInfo):find("current", 1, true), "the Global header does not mark the list as the current zone")
+ok(headerTip and not tostring(headerTip):find("zone", 1, true), "the Global header tooltip does not call the list a zone")
 
 local zonesOnGlobal = {}
 for _, rec in ipairs(T.globalPicks(allRows, qm.eliteQuestsShown()) or {}) do
