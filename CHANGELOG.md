@@ -1,3 +1,24 @@
+## Questmeister 0.3.2.0
+
+The Dungeons group now spreads across all three columns, so every dungeon quest sits in the column where you act on it.
+
+A /reload is enough after updating. This release adds no new files or textures, so a full game restart is not needed.
+
+### What is new
+
+- **Dungeons in all three columns:** every dungeon quest lives in exactly one column. Quests you have not picked up are in Pick Up, active incomplete quests are in Questing, and completed quests are in Turn In. Turn In rows include checkboxes, level badges and NPC and zone lines, and their XP counts toward the Turn In total and the Next level footer.
+- **Pick Up for untouched dungeons:** a dungeon with no quests picked up appears only in Pick Up, with its quest count and a giver subline.
+- **Partial dungeons:** Pick Up shows only the quests you have not picked up, with a compact remaining count, while Questing keeps the dungeon progress bar.
+
+### Fixes
+
+- The Dungeons group is now aligned flush left with the zone headers in all three columns and tinted to each column accent color.
+- The Dungeons group hides itself whenever a column has no matching dungeon quests, so there are no empty headers.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then type /reload in game.
+
 ## Questmeister 0.3.1.0
 
 Routes now follow the roads and terrain of the whole world, and the quest lists get smarter about when to leave a zone.
