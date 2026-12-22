@@ -1,3 +1,18 @@
+## Questmeister 0.3.3.0
+
+The second Three Lanes tab now reads Global and ranks available pickups from every zone, using the same eligibility and scoring as the Zones tab.
+
+A /reload is enough after updating. This release adds no new files or textures, so a full game restart is not needed.
+
+### What is new
+
+- **Global tab:** the second Three Lanes tab now reads Global. It ranks available pickups from every zone with the same eligibility and scoring the Zones tab already uses.
+- **Full quest log on Global:** on the Global tab, the Questing and Turn In columns show the full quest log, including dungeon and attunement groups.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then type /reload in game.
+
 ## Questmeister 0.3.2.0
 
 The Dungeons group now spreads across all three columns, so every dungeon quest sits in the column where you act on it.
