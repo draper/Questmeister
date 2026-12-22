@@ -438,8 +438,15 @@ local heldTarget = PK.target
 PK.target = { qid = 99, title = "Someone Else", stage = "questing", points = {} }
 ok(not PK.lineFollowsSelection(), "a picked route for another quest does not follow the selection")
 PK.Draw()
-ok(not mapAsked, "a route that is not the selection is not drawn")
+ok(mapAsked and PK.drawMode() == "live", "a live guide still draws when the picker selection does not match")
+local heldGuide = NAV.G.st
+NAV.G.st = nil
+mapAsked = false
+PK.Draw()
+ok(PK.drawMode() == "unselected" and not mapAsked, "a mismatched pick with no live guide is not drawn")
+NAV.G.st = heldGuide
 PK.target = heldTarget
+mapAsked = false
 PK.Draw()
 ok(mapAsked, "the selection's route goes on to be drawn")
 PK.map = realMap

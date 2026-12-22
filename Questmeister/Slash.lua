@@ -355,6 +355,10 @@ SlashCmdList.QUESTMEISTER = function(msg)
         end
     elseif msg == "navdebug" then
         NAV.PK.Debug()
+    elseif msg == "mapdebug" then
+        if NAV.PK and NAV.PK.mapDebug then
+            NAV.PK.mapDebug()
+        end
     elseif msg:match("^nav%s+[%d%.]") or msg:match("^route%s+[%d%.]") or msg == "route" then
         routeCoords((raw:gsub("^%a+%s*", "", 1)))
     elseif msg == "nav" or msg:match("^nav ") then

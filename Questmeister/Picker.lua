@@ -30,6 +30,7 @@ PK.RETRY_SECONDS = 0.25
 -- 0.2.1: preview layer height above the map canvas, raised further over any stitched map art.
 PK.LAYER_ABOVE = 500
 PK.LEVEL_CAP = 9900
+PK.LEVEL_FALLBACK = 2007
 -- 0.2.1: on a stitched map, keep points up to one zone width past the shown map.
 PK.STITCH_MIN, PK.STITCH_MAX = -1, 2
 PK.CLUSTER_YARDS = 120
@@ -583,11 +584,207 @@ function PK.calibrateStitch()
     return nil
 end
 
+-- Map drawing probes (mapfix-A1). Safe reads, art measurement, and a world-yard
+-- projection so a point on one zone can land on the map that is actually showing.
+PK.BUILD = "mapfix-A1"
+PK.ART_PX = 64
+PK.RANK = {
+    BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5,
+    FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8,
+}
+
+local function get(o, m, ...)
+    if o == nil or type(o[m]) ~= "function" then
+        return nil
+    end
+    local ok, a, b, c, d = pcall(o[m], o, ...)
+    if not ok then
+        return nil
+    end
+    return a, b, c, d
+end
+
+local function order(strata, level)
+    return (PK.RANK[strata] or 0) * 100000 + (level or 0)
+end
+
+function PK.canvas()
+    return get(PK.map(), "GetCanvas")
+end
+
+function PK.view()
+    local W = PK.map()
+    if not W then
+        return nil
+    end
+    if W.ScrollContainer then
+        return W.ScrollContainer
+    end
+    return get(PK.canvas(), "GetParent")
+end
+
+function PK.rect(o, scale)
+    local l, b, w, h = get(o, "GetRect")
+    if type(l) ~= "number" or type(b) ~= "number" or type(w) ~= "number" or type(h) ~= "number" then
+        return nil
+    end
+    scale = scale or get(o, "GetEffectiveScale") or 1
+    if type(scale) ~= "number" or scale == 0 then
+        scale = 1
+    end
+    return { l = l * scale, b = b * scale, r = (l + w) * scale, t = (b + h) * scale }
+end
+
+local function rectHolds(rect, p)
+    return rect and p and type(p.x) == "number" and type(p.y) == "number"
+        and p.x >= rect.l and p.x <= rect.r and p.y >= rect.b and p.y <= rect.t
+end
+
+function PK.paintsAt(f, pts)
+    if NAV.on("navRouteV2") and NAV.RL and NAV.RL.paintsAt then
+        return NAV.RL.paintsAt(f, pts)
+    end
+    if not f or not f.GetRegions then
+        return false
+    end
+    if not pts or #pts == 0 then
+        return false
+    end
+    local regions = { f:GetRegions() }
+    for _, region in ipairs(regions) do
+        if region and get(region, "GetObjectType") == "Texture" then
+            local shown = true
+            if region.IsShown then
+                shown = region:IsShown() and true or false
+            end
+            local alpha = get(region, "GetAlpha")
+            if type(alpha) ~= "number" then
+                alpha = 1
+            end
+            local w, h = get(region, "GetWidth"), get(region, "GetHeight")
+            if shown and alpha > 0.5 and type(w) == "number" and type(h) == "number" and w >= PK.ART_PX and h >= PK.ART_PX then
+                local rect = PK.rect(region)
+                if rect then
+                    for _, p in ipairs(pts) do
+                        if rectHolds(rect, p) then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+function PK.grid(view)
+    local rect = PK.rect(view)
+    if not rect then
+        return {}
+    end
+    local pts = {}
+    for row = 1, 3 do
+        for col = 1, 3 do
+            pts[#pts + 1] = {
+                x = rect.l + (rect.r - rect.l) * col / 4,
+                y = rect.b + (rect.t - rect.b) * row / 4,
+            }
+        end
+    end
+    return pts
+end
+
+function PK.topArt(root, skip, pts)
+    if NAV.on("navRouteV2") and NAV.RL and NAV.RL.topArt then
+        return NAV.RL.topArt(root, skip, pts)
+    end
+    if not root then
+        return nil
+    end
+    pts = pts or PK.grid(root)
+    if not pts or #pts == 0 then
+        return nil
+    end
+    local best
+    local seen = {}
+    local queue = { root }
+    local head, seenN = 1, 0
+    while head <= #queue and seenN < 4000 do
+        local f = queue[head]
+        head = head + 1
+        seenN = seenN + 1
+        if f and f ~= skip and not seen[f] then
+            seen[f] = true
+            local banned = get(f, "IsForbidden")
+            local shown = true
+            if f.IsShown then
+                shown = f:IsShown() and true or false
+            end
+            if not banned and shown then
+                if PK.paintsAt(f, pts) then
+                    local strata = get(f, "GetFrameStrata") or "MEDIUM"
+                    local level = get(f, "GetFrameLevel") or 0
+                    local rank = order(strata, level)
+                    if not best or rank > best.order then
+                        best = { strata = strata, level = level, order = rank, name = get(f, "GetName") }
+                    end
+                end
+                if f.GetChildren then
+                    local kids = { f:GetChildren() }
+                    for _, kid in ipairs(kids) do
+                        queue[#queue + 1] = kid
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- 2x2 map of map fractions to world yards. Nil when the samples disagree or the
+-- transform is flat.
+function PK.affine(map)
+    if not (ZF and ZF.worldPos and map) then
+        return nil
+    end
+    PK._affine = PK._affine or {}
+    local cached = PK._affine[map]
+    if cached then
+        return cached
+    end
+    local function sample(x, y)
+        return ZF.worldPos(map, x, y)
+    end
+    local x1, y1, i1 = sample(0.1, 0.1)
+    local x2, y2, i2 = sample(0.9, 0.1)
+    local x3, y3, i3 = sample(0.1, 0.9)
+    if type(x1) ~= "number" or type(y1) ~= "number" or type(x2) ~= "number" or type(y2) ~= "number" or type(x3) ~= "number" or type(y3) ~= "number" then
+        return nil
+    end
+    if i1 ~= i2 or i1 ~= i3 then
+        return nil
+    end
+    local ax, ay = (x2 - x1) / 0.8, (y2 - y1) / 0.8
+    local bx, by = (x3 - x1) / 0.8, (y3 - y1) / 0.8
+    local det = ax * by - ay * bx
+    if math.abs(det) < 1e-6 then
+        return nil
+    end
+    cached = {
+        ax = ax, ay = ay, bx = bx, by = by, det = det,
+        ox = x1 - 0.1 * ax - 0.1 * bx,
+        oy = y1 - 0.1 * ay - 0.1 * by,
+        inst = i1, map = map,
+    }
+    PK._affine[map] = cached
+    return cached
+end
+
 -- Map fractions of p on the map the world map is showing, or nil. On a stitched
 -- map (0.2.1) points a little past 0..1 are kept, because the stitched art carries on into
 -- the neighbouring zones there. On the stock map, values outside 0..1 are dropped unless
 -- keepPast is set (used to clip a path that enters from off the shown map).
-function PK.toShown(p, keepPast)
+function PK.toShownOld(p, keepPast)
     local W = PK.map()
     if not (W and p and W.GetMapID) then
         return nil
@@ -629,10 +826,74 @@ function PK.toShown(p, keepPast)
     return nil
 end
 
--- Frame level for the preview layer: PK.LAYER_ABOVE over the canvas, and over the top of
--- a stitched map's art when it reaches higher (its art covers ordinary pin levels).
+-- Cross-map fractions from world yards. Same map keeps its own fractions. When the
+-- world-yard transform is missing, the older map conversion is used.
+function PK.toShown(p, keepPast)
+    if not p then
+        return nil
+    end
+    local W = PK.map()
+    local shown = W and W.GetMapID and pcallVal(W.GetMapID, W)
+    if shown and p.map == shown then
+        return p.x, p.y
+    end
+    if not (ZF and ZF.worldPos) or not shown then
+        return PK.toShownOld(p, keepPast)
+    end
+    local m = PK.affine(shown)
+    if not m then
+        return PK.toShownOld(p, keepPast)
+    end
+    local wx, wy, inst = ZF.worldPos(p.map, p.x, p.y)
+    if type(wx) ~= "number" or type(wy) ~= "number" then
+        return PK.toShownOld(p, keepPast)
+    end
+    if inst ~= m.inst then
+        return nil
+    end
+    local dx, dy = wx - m.ox, wy - m.oy
+    local x = (dx * m.by - dy * m.bx) / m.det
+    local y = (dy * m.ax - dx * m.ay) / m.det
+    if keepPast or (x >= 0 and x <= 1 and y >= 0 and y <= 1) then
+        return x, y
+    end
+    return nil
+end
+
+-- Lowest route-layer level that still sits above the canvas. A canvas that is already
+-- high (stitched art, another map addon) needs a larger step so the dots stay visible.
+function PK.canvasFloor(canvas)
+    local canvasLevel = 1
+    if canvas and canvas.GetFrameLevel then
+        canvasLevel = asNumber(canvas:GetFrameLevel()) or 1
+    end
+    local floor = canvasLevel + PK.LAYER_ABOVE
+    if canvasLevel >= 1000 then
+        floor = math.max(floor, canvasLevel + 3000)
+    end
+    return floor
+end
+
+-- Frame level for the route layer. Prefer the map's pin manager so the dots sit just
+-- above the exploration overlay, then never drop below the canvas floor. Numbered pins
+-- stay above this layer (PK.PIN_LEVEL_MIN). Strata moves only up to measured map art.
 function PK.wantLevel(canvas)
-    local level = (canvas:GetFrameLevel() or 1) + PK.LAYER_ABOVE
+    local floor = PK.canvasFloor(canvas)
+    local level = PK.LEVEL_FALLBACK
+    local W = PK.map()
+    if W and type(W.GetPinFrameLevelsManager) == "function" then
+        local okMgr, mgr = pcall(W.GetPinFrameLevelsManager, W)
+        if okMgr and type(mgr) == "table" and type(mgr.GetValidFrameLevel) == "function" then
+            local okLvl, expl = pcall(mgr.GetValidFrameLevel, mgr, "PIN_FRAME_LEVEL_MAP_EXPLORATION")
+            expl = okLvl and asNumber(expl) or nil
+            if expl then
+                level = expl + 5
+            end
+        end
+    end
+    if level < floor then
+        level = floor
+    end
     local api = PK.stitchedMap()
     if api and type(api.ArtTopLevel) == "function" then
         local ok, top = pcall(api.ArtTopLevel)
@@ -652,13 +913,16 @@ function PK.layer()
     if not canvas then
         return PK.frame
     end
+    if NAV.on("navRouteV2") and NAV.RL and NAV.RL.Sync then
+        return NAV.RL.Sync(canvas)
+    end
     local f = PK.frame
     if not f then
         f = CreateFrame("Frame", "QuestmeisterPickerLayer", canvas)
         f:SetAllPoints(canvas)
         -- Redraw as soon as the canvas gets its real size (0.2.0). Draw never resizes the layer.
         f:SetScript("OnSizeChanged", function()
-            if PK.cands then
+            if PK.cands or PK.guideLive() then
                 PK.Draw()
             end
         end)
@@ -669,35 +933,75 @@ function PK.layer()
         f:SetAllPoints(canvas)
     end
     local level = PK.wantLevel(canvas)
-    if level ~= PK.layerLevel then
-        pcall(f.SetFrameLevel, f, level)
-        PK.layerLevel = level
-        log("picker: preview layer at frame level " .. tostring(level) .. (PK.stitchedMap() and " (over stitched map art)" or ""))
+    local strata = get(canvas, "GetFrameStrata") or "MEDIUM"
+    if PK.artDirty ~= false then
+        PK.artDirty = false
+        PK.art = PK.topArt(PK.view(), f)
     end
+    if PK.art and order(PK.art.strata, 0) >= order(strata, 0) then
+        strata = PK.art.strata
+        level = math.max(level, (PK.art.level or 0) + 1)
+    end
+    level = math.min(level, PK.LEVEL_CAP)
+    if get(f, "GetFrameStrata") ~= strata and f.SetFrameStrata then
+        pcall(f.SetFrameStrata, f, strata)
+    end
+    -- Always write the level: another map addon can push this layer back under the
+    -- exploration overlay without changing PK.layerLevel.
+    pcall(f.SetFrameLevel, f, level)
+    if level ~= PK.layerLevel then
+        log("picker: preview layer at frame level " .. tostring(level) .. " " .. tostring(strata))
+    end
+    PK.layerLevel = level
     return f
 end
 
--- Redraw when the map opens or changes map. Installed once, as soon as the map exists.
+-- Map open or map change. One debounced follow-up redraw catches art that appears
+-- a moment later. No OnUpdate.
+function PK.mapEvent()
+    PK.retries = 0
+    PK.layerLevel = nil
+    PK.artDirty = true
+    if NAV.RL then
+        NAV.RL.artDirty = true
+    end
+    PK.Draw()
+    if PK.latePending or not (C_Timer and C_Timer.After) then
+        return
+    end
+    PK.latePending = true
+    C_Timer.After(0.5, function()
+        PK.latePending = false
+        PK.artDirty = true
+        PK.Draw()
+        pcall(PK.autoReport)
+    end)
+end
+
+-- Redraw when the map opens or changes map. Each hook is its own flag, so a miss
+-- on one does not skip the other.
 function PK.hookMap()
     local W = PK.map()
     if W and PK.hookMapClick then
         PK.hookMapClick()
     end
-    if PK.hooked or not W then
+    if not W then
         return
     end
-    PK.hooked = true
-    if W.HookScript then
-        pcall(W.HookScript, W, "OnShow", function()
-            PK.retries = 0
-            PK.Draw()
-        end)
+    if not PK.hookedShow and W.HookScript then
+        local ok = pcall(W.HookScript, W, "OnShow", PK.mapEvent)
+        if ok then
+            PK.hookedShow = true
+        end
     end
-    if hooksecurefunc and W.OnMapChanged then
-        pcall(hooksecurefunc, W, "OnMapChanged", function()
-            PK.retries = 0
-            PK.Draw()
-        end)
+    if not PK.hookedMap and hooksecurefunc and W.OnMapChanged then
+        local ok = pcall(hooksecurefunc, W, "OnMapChanged", PK.mapEvent)
+        if ok then
+            PK.hookedMap = true
+        end
+    end
+    if NAV.on("navRouteV2") and NAV.RL and NAV.RL.Attach then
+        NAV.RL.Attach(W)
     end
 end
 
@@ -990,6 +1294,9 @@ function PK.hideDrawn()
     for _, b in ipairs(PK.pins) do
         b:Hide()
     end
+    for _, b in ipairs(PK.objPins or {}) do
+        b:Hide()
+    end
 end
 
 -- Pooled textures for one route dot, centered on canvas fractions x, y.
@@ -1024,15 +1331,21 @@ end
 -- Picked dot: slot-color fill with a 1 px dark ring (#0B0F14 at 85%).
 function PK.bead(n, x, y, c, size, alpha)
     local d, f = takeDot(n)
+    local RL = NAV.RL
+    local k = (RL and RL.ZoomK and RL.ZoomK(n.w)) or 1
+    local radius = (RL and RL.DotRadius and RL.DotRadius(k)) or size
+    local border = (RL and RL.DotBorder and RL.DotBorder(k)) or PK.RING_W
+    local fill = (RL and RL.DOT_FILL) or c
+    local edge = (RL and RL.DOT_EDGE) or PK.RING_COL
     d.case:Hide()
     d.ring:SetTexture(PK.TEX_DOT)
-    d.ring:SetVertexColor(PK.RING_COL[1], PK.RING_COL[2], PK.RING_COL[3], PK.ringAlpha(alpha))
-    d.ring:SetSize(size + PK.RING_W, size + PK.RING_W)
+    d.ring:SetVertexColor(edge[1], edge[2], edge[3], PK.ringAlpha(alpha))
+    d.ring:SetSize(radius * 2 + border * 2, radius * 2 + border * 2)
     atPoint(d.ring, f, x, y, n.w, n.h)
     d.ring:Show()
     d.core:SetTexture(PK.TEX_DOT)
-    d.core:SetVertexColor(c[1], c[2], c[3], alpha)
-    d.core:SetSize(size, size)
+    d.core:SetVertexColor(fill[1], fill[2], fill[3], alpha)
+    d.core:SetSize(radius * 2, radius * 2)
     atPoint(d.core, f, x, y, n.w, n.h)
     d.core:Show()
 end
@@ -1614,14 +1927,150 @@ function PK.pin(i, x, y, c, cand)
     b.num:SetTextColor(PK.PIN_RED[1], PK.PIN_RED[2], PK.PIN_RED[3])
     b:ClearAllPoints()
     b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
-    b:SetFrameLevel(math.min(math.max(f:GetFrameLevel() + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
+    local strata = get(f, "GetFrameStrata")
+    if strata and b.SetFrameStrata then
+        pcall(b.SetFrameStrata, b, strata)
+    end
+    b:SetFrameLevel(math.min(math.max((get(f, "GetFrameLevel") or 0) + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
     b:Show()
+end
+
+-- Objective pins for the guided stops. Stop 1 is the teardrop. Later stops are circles.
+-- The route-choice pins above stay as they are.
+PK.objPins = PK.objPins or {}
+
+local function pinStrata(parent)
+    local strata = get(parent, "GetFrameStrata") or "MEDIUM"
+    if (PK.RANK[strata] or 0) < (PK.RANK.HIGH or 4) then
+        return "HIGH"
+    end
+    return strata
+end
+
+function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
+    local parent = PK.frame
+    if not parent then
+        return nil
+    end
+    local RL = NAV.RL
+    local active = n == 1
+    local k = 1
+    if RL and RL.ZoomK then
+        k = RL.ZoomK(lw)
+        if not active and RL.StepK then
+            k = RL.StepK(k)
+        end
+    end
+    local px, py = fracX * lw, fracY * lh
+    local ax, ay
+    if active and RL and RL.ActiveAnchor then
+        ax, ay = RL.ActiveAnchor(px, py, k)
+    elseif RL and RL.StepAnchor then
+        ax, ay = RL.StepAnchor(px, py, k)
+    else
+        ax, ay = px, -py
+    end
+    local size = active and ((RL and RL.ACTIVE_PX) or 38) or ((RL and RL.STEP_PX) or 23)
+    local baseTex = active and (RL and RL.TEX_ACTIVE_BASE) or (RL and RL.TEX_STEP_BASE)
+    local rimTex = active and (RL and RL.TEX_ACTIVE) or (RL and RL.TEX_STEP)
+    local tint = (RL and RL.StateColor and RL.StateColor(stage)) or { 0.529, 0.800, 1, 1 }
+    PK.objPins = PK.objPins or {}
+    local pin = PK.objPins[n]
+    if not pin then
+        pin = CreateFrame("Button", nil, parent)
+        pin.base = pin:CreateTexture(nil, "ARTWORK", nil, 0)
+        pin.base:SetPoint("CENTER")
+        pin.rim = pin:CreateTexture(nil, "OVERLAY", nil, 1)
+        pin.rim:SetPoint("CENTER")
+        pin.num = pin:CreateFontString(nil, "OVERLAY")
+        pin:EnableMouse(false)
+        PK.objPins[n] = pin
+    end
+    if pin.SetScale then
+        pin:SetScale(k)
+    end
+    pin:SetSize(size, size)
+    local canvas = (PK.canvas and PK.canvas()) or parent
+    pin:ClearAllPoints()
+    if active then
+        pin:SetPoint("BOTTOM", canvas, "TOPLEFT", ax, ay)
+    else
+        pin:SetPoint("CENTER", canvas, "TOPLEFT", ax, ay)
+    end
+    pin.base:SetTexture(baseTex)
+    pin.base:SetWidth(size)
+    pin.base:SetHeight(size)
+    pin.base:SetSize(size, size)
+    pin.base:SetVertexColor(1, 1, 1, 1)
+    pin.rim:SetTexture(rimTex)
+    pin.rim:SetWidth(size)
+    pin.rim:SetHeight(size)
+    pin.rim:SetSize(size, size)
+    pin.rim:SetVertexColor(tint[1], tint[2], tint[3], 1)
+    local fontSize = active and 16 or 11
+    local nr, ng, nb = 1, 1, 1
+    if not active then
+        nr, ng, nb = 0.839, 0.906, 0.969
+    end
+    pcall(pin.num.SetFont, pin.num, "Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
+    pin.num:SetText(tostring(n))
+    pin.num:SetTextColor(nr, ng, nb)
+    if active and pin.num.SetShadowOffset then
+        pin.num:SetShadowOffset(0, 0)
+    end
+    pin.num:ClearAllPoints()
+    if active then
+        pin.num:SetPoint("CENTER", pin, "BOTTOM", 0, (RL and RL.ACTIVE_NUM_Y) or 21.4)
+    else
+        pin.num:SetPoint("CENTER", pin, "CENTER", 0, 0)
+    end
+    local strata = pinStrata(parent)
+    if pin.SetFrameStrata then
+        pin:SetFrameStrata(strata)
+    end
+    local baseLevel = (get(parent, "GetFrameLevel") or 0) + 12
+    if active then
+        baseLevel = baseLevel + 2
+    end
+    pin:SetFrameLevel(math.min(baseLevel, PK.LEVEL_CAP))
+    pin._active = active
+    pin:Show()
+    return pin
+end
+
+function PK.placeObjectives(stops, idx, stage, lw, lh)
+    if type(stops) ~= "table" then
+        return 0
+    end
+    idx = idx or 1
+    local shown = 0
+    for i = idx, #stops do
+        local s = stops[i]
+        if type(s) == "table" then
+            local sx, sy = PK.toShown(s, true)
+            if sx then
+                shown = shown + 1
+                PK.objectivePin(shown, sx, sy, s.stage or s.verb or stage, lw, lh)
+            end
+        end
+    end
+    for i = shown + 1, #(PK.objPins or {}) do
+        if PK.objPins[i] then
+            PK.objPins[i]:Hide()
+        end
+    end
+    return shown
 end
 
 -- Ask for another Draw shortly. Bounded, only while candidates exist, and only a
 -- C_Timer.After (no OnUpdate). Never opens the map.
+function PK.guideLive()
+    local G = NAV.G
+    return G and G.st ~= nil
+end
+
 function PK.retryDraw()
-    if PK.retryPending or not PK.cands then
+    if PK.retryPending or not (PK.cands or PK.guideLive()) then
         return
     end
     if PK.retries >= PK.RETRY_MAX then
@@ -1639,50 +2088,80 @@ function PK.retryDraw()
     local gen = PK.gen
     C_Timer.After(PK.RETRY_SECONDS, function()
         PK.retryPending = false
-        if gen == PK.gen and PK.cands then
+        if gen == PK.gen and (PK.cands or PK.guideLive()) then
             PK.Draw()
         end
     end)
 end
 
--- Draw every candidate (before a pick) or only the picked one (after).
--- Records how many legs were really drawn (PK.drawn of PK.drawWant) (for diagnostics).
--- The picked route follows Questmeister's own path when the guide has one (NAV.G).
-function PK.Draw()
-    PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
+-- What the world map should paint. A live guide wins over a stale picker list so
+-- the world map matches the minimap. A mismatched pick with no guide stays hidden.
+function PK.drawMode()
+    local live = PK.guideLive()
     if not PK.cands then
-        if PK.frame then
-            PK.hideDrawn()
-        end
-        return
+        return live and "live" or "idle"
     end
-    -- The line follows the selection only: a picked route for anything else is not drawn.
     if PK.chosen and not PK.lineFollowsSelection() then
-        if PK.frame then
-            PK.hideDrawn()
+        return live and "live" or "unselected"
+    end
+    return "cands"
+end
+
+-- Draw the live guide path. Same dots as a picked route. Numbered pins stay with PK.cands.
+function PK.drawLiveRoute(layer, lw, lh)
+    local G = NAV.G
+    local st = G and G.st
+    if not st then
+        return
+    end
+    PK.calibrateStitch()
+    local here = NAV.playerPos()
+    local n = { dot = 0, w = lw, h = lh }
+    PK.offName = nil
+    PK.stat = { w = lw, h = lh, here = here and true or false, pts = 0, pieces = 0, pins = 0, off = 0 }
+    local route = (G.PathFor and G.PathFor(st.num or 1)) or st.path or {}
+    local c = st.color or PK.COLORS[1]
+    local pts = {}
+    if here then
+        local hx, hy = PK.toShown(here, true)
+        if hx then
+            pts[1] = { x = hx, y = hy }
         end
-        return
     end
-    local W = PK.map()
-    if not (W and W.IsShown and W:IsShown()) then
-        return
+    for _, s in ipairs(route) do
+        local sx, sy = PK.toShown(s, true)
+        if sx then
+            pts[#pts + 1] = { x = sx, y = sy }
+        end
     end
-    local layer = PK.layer()
-    if not layer then
-        PK.sizeZero = true
-        PK.retryDraw()
-        return
+    local lo, hi = PK.STITCH_MIN, PK.STITCH_MAX
+    local pieces = PK.clipPieces(pts, lo, hi)
+    PK.stat.pts = #pts
+    PK.stat.pieces = #pieces
+    local put = 0
+    for _, piece in ipairs(pieces) do
+        if #piece >= 2 then
+            put = put + PK.dotPath(n, piece, c, true)
+        end
     end
-    local lw, lh = layer:GetWidth(), layer:GetHeight()
-    if not (lw and lh and lw > 0 and lh > 0) then
-        PK.hideDrawn()
-        PK.sizeZero = true
-        PK.retryDraw()
-        return
+    if put > 0 then
+        PK.armPulse()
     end
-    PK.retries = 0
-    PK.retryLogged = nil
-    PK.hideDrawn()
+    PK.drawn, PK.drawWant = (put > 0) and 1 or 0, 1
+    PK.stat.placed = n.dot
+    PK.placeObjectives(st.stops, st.idx, st.stage, lw, lh)
+    PK.stat.pins = 0
+    for _, pin in ipairs(PK.objPins or {}) do
+        if pin:IsShown() then
+            PK.stat.pins = PK.stat.pins + 1
+        end
+    end
+end
+
+-- Draw every candidate (before a pick) or only the picked one (after).
+-- Records how many legs were really drawn (PK.drawn of PK.drawWant).
+-- The picked route follows Questmeister's own path when the guide has one (NAV.G).
+function PK.drawCands(layer, lw, lh)
     if not PK.chosen then
         PK.stopPulse()
         PK.pulseDots, PK.pulseAt = nil, nil
@@ -1718,10 +2197,7 @@ function PK.Draw()
                     lastX, lastY = sx, sy
                 end
             end
-            local lo, hi = 0, 1
-            if PK.stitchMode then
-                lo, hi = PK.STITCH_MIN, PK.STITCH_MAX
-            end
+            local lo, hi = PK.STITCH_MIN, PK.STITCH_MAX
             local pieces = PK.clipPieces(pts, lo, hi)
             PK.stat.pts = PK.stat.pts + #pts
             PK.stat.pieces = PK.stat.pieces + #pieces
@@ -1750,10 +2226,74 @@ function PK.Draw()
                 PK.stat.off = PK.stat.off + 1
                 PK.offName = PK.offName or ZF.mapName(cand.stops[1].map)
             end
+            if picked then
+                PK.placeObjectives(cand.stops, 1, cand.stage or (PK.target and PK.target.stage), lw, lh)
+            end
         end
     end
     PK.drawn, PK.drawWant = drawn, want
     PK.stat.placed = n.dot
+end
+
+function PK.drawNow()
+    PK.drawn, PK.drawWant, PK.sizeZero = nil, nil, nil
+    local n = (PK.last and PK.last.n or 0) + 1
+    local mode = PK.drawMode()
+    PK.last = { n = n, why = mode, err = nil }
+    if mode == "idle" or mode == "unselected" then
+        if PK.frame then
+            PK.hideDrawn()
+        end
+        return
+    end
+    local W = PK.map()
+    if not (W and W.IsShown and W:IsShown()) then
+        PK.last.why = "map closed"
+        return
+    end
+    local layer = PK.layer()
+    if not layer then
+        PK.sizeZero = true
+        PK.last.why = "zero size"
+        PK.retryDraw()
+        return
+    end
+    local lw, lh = layer:GetWidth(), layer:GetHeight()
+    if not (lw and lh and lw > 0 and lh > 0) then
+        PK.hideDrawn()
+        PK.sizeZero = true
+        PK.last.why = "zero size"
+        PK.retryDraw()
+        return
+    end
+    PK.retries = 0
+    PK.retryLogged = nil
+    PK.hideDrawn()
+    if mode == "live" then
+        PK.drawLiveRoute(layer, lw, lh)
+        PK.last.why = "live"
+    else
+        PK.drawCands(layer, lw, lh)
+        PK.last.why = "cands"
+    end
+end
+
+function PK.Draw()
+    if PK.drawing then
+        return
+    end
+    PK.drawing = true
+    local ok, err = xpcall(PK.drawNow, function(e)
+        return tostring(e)
+    end)
+    PK.drawing = false
+    if not ok then
+        PK.last = {
+            n = (PK.last and PK.last.n or 0) + 1,
+            why = "ERROR",
+            err = tostring(err),
+        }
+    end
 end
 
 -- ---------------------------------------------------------------- route labels
@@ -2272,6 +2812,321 @@ PK.events:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 pcall(PK.hookMap)
+
+local QUIET_VERDICT = { VISIBLE = true, MAP_CLOSED = true, NO_ROUTE = true, FLIGHT = true }
+
+function PK.samples()
+    local src = {}
+    local G = NAV.G
+    local st = G and G.st
+    if st and type(st.path) == "table" then
+        for i = 1, math.min(5, #st.path) do
+            src[#src + 1] = st.path[i]
+        end
+    elseif PK.cands and PK.chosen and PK.cands[PK.chosen] and type(PK.cands[PK.chosen].stops) == "table" then
+        local stops = PK.cands[PK.chosen].stops
+        for i = 1, math.min(5, #stops) do
+            src[#src + 1] = stops[i]
+        end
+    end
+    local out = {}
+    for _, p in ipairs(src) do
+        if type(p) == "table" then
+            local sx, sy = PK.toShown(p, true)
+            local ox, oy = PK.toShownOld(p, true)
+            out[#out + 1] = { map = p.map, x = p.x, y = p.y, sx = sx, sy = sy, ox = ox, oy = oy }
+        end
+    end
+    return out
+end
+
+function PK.framesAbove()
+    local layer = PK.frame
+    if not layer or type(EnumerateFrames) ~= "function" then
+        return {}
+    end
+    local mine = order(get(layer, "GetFrameStrata") or "MEDIUM", get(layer, "GetFrameLevel") or 0)
+    local pts = PK.grid(PK.view() or PK.canvas())
+    local hits = {}
+    local f = EnumerateFrames()
+    local guard = 0
+    while f and guard < 4000 and #hits < 8 do
+        guard = guard + 1
+        if f ~= layer then
+            local strata = get(f, "GetFrameStrata") or "MEDIUM"
+            local level = get(f, "GetFrameLevel") or 0
+            if order(strata, level) > mine and PK.paintsAt(f, pts) then
+                hits[#hits + 1] = { name = get(f, "GetName"), strata = strata, level = level }
+            end
+        end
+        f = EnumerateFrames(f)
+    end
+    return hits
+end
+
+function PK.verdict()
+    local last = PK.last or {}
+    if last.why == "ERROR" or (type(last.err) == "string" and last.err ~= "") then
+        return "ERROR"
+    end
+    local W = PK.map()
+    if not (W and W.IsShown and W:IsShown()) then
+        return "MAP_CLOSED"
+    end
+    local mode = PK.drawMode()
+    if mode == "idle" then
+        return "NO_ROUTE"
+    end
+    if mode == "unselected" then
+        return "GATED"
+    end
+    if last.why == "map closed" then
+        return "MAP_CLOSED"
+    end
+    if last.why == "zero size" or PK.sizeZero then
+        return "ZERO_SIZE"
+    end
+    local canvas = PK.canvas()
+    if PK.frame and canvas and PK.frame.GetParent and PK.frame:GetParent() ~= canvas then
+        return "WRONG_CANVAS"
+    end
+    local G = NAV.G
+    if mode == "live" and G and G.hideRouteDots and G.hideRouteDots() then
+        return "FLIGHT"
+    end
+    local samples = PK.samples()
+    local anyShown = false
+    for _, s in ipairs(samples) do
+        if s.sx then
+            anyShown = true
+        end
+    end
+    if #samples > 0 and not anyShown then
+        return "NO_PROJECTION"
+    end
+    local stat = PK.stat or {}
+    if (stat.pts or 0) > 0 and (stat.pieces or 0) == 0 then
+        return "CLIPPED"
+    end
+    local shownDots, offView, tooSmall = 0, 0, 0
+    local view = PK.rect(PK.view() or canvas)
+    for _, d in ipairs(PK.dots or {}) do
+        local core = d.core
+        if core and core.IsShown and core:IsShown() then
+            shownDots = shownDots + 1
+            local w = get(core, "GetWidth") or 0
+            if w < 2 then
+                tooSmall = tooSmall + 1
+            end
+            if view then
+                local l, b, rw, rh = get(core, "GetRect")
+                if type(l) == "number" and type(b) == "number" and type(rw) == "number" and type(rh) == "number" then
+                    local scale = get(core, "GetEffectiveScale") or 1
+                    local cx, cy = (l + rw / 2) * scale, (b + rh / 2) * scale
+                    if not rectHolds(view, { x = cx, y = cy }) then
+                        offView = offView + 1
+                    end
+                end
+            end
+        end
+    end
+    if (stat.placed or 0) > 0 and shownDots == 0 then
+        return "HIDDEN"
+    end
+    if shownDots > 0 and offView == shownDots then
+        return "OFF_VIEW"
+    end
+    if PK.art and PK.frame then
+        local ls = get(PK.frame, "GetFrameStrata") or "MEDIUM"
+        local ll = get(PK.frame, "GetFrameLevel") or 0
+        if order(PK.art.strata, PK.art.level) > order(ls, ll) then
+            return "COVERED"
+        end
+    end
+    if shownDots > 0 and tooSmall == shownDots then
+        return "TOO_SMALL"
+    end
+    if shownDots > 0 or (stat.placed or 0) > 0 then
+        return "VISIBLE"
+    end
+    if #samples > 0 and not anyShown then
+        return "NO_PROJECTION"
+    end
+    if (stat.pts or 0) > 0 and (stat.pieces or 0) == 0 then
+        return "CLIPPED"
+    end
+    return "NO_ROUTE"
+end
+
+local function frameLine(label, f)
+    if not f then
+        return label .. " none"
+    end
+    return string.format("%s %s strata %s level %s shown %s", label, tostring(get(f, "GetName") or "?"),
+        tostring(get(f, "GetFrameStrata") or "?"), tostring(get(f, "GetFrameLevel") or "?"),
+        (f.IsShown and f:IsShown()) and "yes" or "no")
+end
+
+function PK.reportText()
+    local lines = {}
+    local function add(s)
+        lines[#lines + 1] = s
+    end
+    local W = PK.map()
+    local shown = W and W.GetMapID and pcallVal(W.GetMapID, W)
+    local G = NAV.G
+    local st = G and G.st
+    add("verdict " .. PK.verdict())
+    add("build " .. tostring(PK.BUILD))
+    add("shown map " .. tostring(shown) .. " " .. tostring(shown and ZF and ZF.mapName and ZF.mapName(shown) or ""))
+    add("mode " .. PK.drawMode())
+    local last = PK.last or {}
+    add("last draw " .. tostring(last.why) .. " n " .. tostring(last.n) .. (last.err and (" err " .. last.err) or ""))
+    add(frameLine("map", W))
+    add(frameLine("view", PK.view()))
+    add(frameLine("canvas", PK.canvas()))
+    add(frameLine("layer", PK.frame))
+    if PK.art then
+        add(string.format("art %s strata %s level %s order %s", tostring(PK.art.name), tostring(PK.art.strata), tostring(PK.art.level), tostring(PK.art.order)))
+    else
+        add("art none")
+    end
+    local canvas = PK.canvas()
+    if canvas and canvas.GetChildren then
+        local kids = { canvas:GetChildren() }
+        local listed = 0
+        for _, kid in ipairs(kids) do
+            if listed >= 8 then
+                break
+            end
+            listed = listed + 1
+            add("canvas child " .. frameLine(tostring(listed), kid))
+        end
+        if listed == 0 then
+            add("canvas children none")
+        end
+    end
+    local mgr = W and get(W, "GetPinFrameLevelsManager")
+    local expl = mgr and get(mgr, "GetValidFrameLevel", "PIN_FRAME_LEVEL_MAP_EXPLORATION")
+    add(string.format("pin levels exploration %s route %s pin min %s", tostring(expl), tostring(PK.layerLevel), tostring(PK.PIN_LEVEL_MIN)))
+    local providers = 0
+    if W and type(W.dataProviders) == "table" then
+        for _ in pairs(W.dataProviders) do
+            providers = providers + 1
+        end
+    elseif W and W.GetNumActivePins then
+        providers = get(W, "GetNumActivePins") or 0
+    end
+    add("data providers " .. tostring(providers))
+    add(string.format("methods canvas %s scroll %s map changed %s pin manager %s",
+        (W and W.GetCanvas) and "yes" or "no",
+        (W and W.ScrollContainer) and "yes" or "no",
+        (W and W.OnMapChanged) and "yes" or "no",
+        (W and W.GetPinFrameLevelsManager) and "yes" or "no"))
+    add(string.format("picker cands %s chosen %s sel %s", tostring(PK.cands and #PK.cands or 0), tostring(PK.chosen), tostring(PK.sel and PK.sel.qid)))
+    if st then
+        add(string.format("guide how %s points %s taxi %s", tostring(st.how), tostring(st.path and #st.path or 0), (G.hideRouteDots and G.hideRouteDots()) and "hide" or "show"))
+    else
+        add("guide off")
+    end
+    local stat = PK.stat or {}
+    add(string.format("stat pts %s pieces %s placed %s pins %s", tostring(stat.pts), tostring(stat.pieces), tostring(stat.placed), tostring(stat.pins)))
+    local samples = PK.samples()
+    if #samples == 0 then
+        add("path none")
+    end
+    for i, s in ipairs(samples) do
+        add(string.format("path %d map %s %.3f,%.3f shown %s,%s old %s,%s", i, tostring(s.map), s.x or -1, s.y or -1, tostring(s.sx), tostring(s.sy), tostring(s.ox), tostring(s.oy)))
+    end
+    local above = PK.framesAbove()
+    if #above == 0 then
+        add("above none")
+    end
+    for i, hit in ipairs(above) do
+        add(string.format("above %d %s strata %s level %s", i, tostring(hit.name), tostring(hit.strata), tostring(hit.level)))
+    end
+    local text = table.concat(lines, "\n")
+    local store = db()
+    if type(store) == "table" then
+        store.mapReport = text
+    end
+    return text
+end
+
+function PK.mapReport()
+    local text = PK.reportText()
+    print("|cff88ccffQuestmeister|r map report\n" .. text)
+    return text
+end
+
+function PK.autoReport()
+    local v = PK.verdict()
+    local text = PK.reportText()
+    if QUIET_VERDICT[v] then
+        return v
+    end
+    if PK.saidVerdict == v then
+        return v
+    end
+    PK.saidVerdict = v
+    NAV.P("map " .. v .. " (" .. PK.BUILD .. "). /questmeister mapdebug for the full report.")
+    return text
+end
+
+function PK.mapDebug()
+    PK.artDirty = true
+    PK.Draw()
+    local text = PK.reportText()
+    local v = PK.verdict()
+    local panel = PK.debugPanel
+    if not panel and CreateFrame and UIParent then
+        panel = CreateFrame("Frame", "QuestmeisterMapDebug", UIParent)
+        panel:SetSize(520, 320)
+        panel:SetPoint("CENTER")
+        if panel.SetFrameStrata then
+            panel:SetFrameStrata("DIALOG")
+        end
+        panel:EnableMouse(true)
+        if panel.EnableKeyboard then
+            panel:EnableKeyboard(true)
+        end
+        local edit = CreateFrame("EditBox", nil, panel)
+        edit:SetAllPoints(panel)
+        if edit.SetMultiLine then
+            edit:SetMultiLine(true)
+        end
+        if edit.SetAutoFocus then
+            edit:SetAutoFocus(true)
+        end
+        if edit.SetFont then
+            pcall(edit.SetFont, edit, PK.FONT, 12, "")
+        end
+        edit:SetScript("OnEscapePressed", function()
+            panel:Hide()
+        end)
+        panel:SetScript("OnKeyDown", function(self, key)
+            if key == "ESCAPE" then
+                self:Hide()
+            end
+        end)
+        panel.edit = edit
+        if type(UISpecialFrames) == "table" then
+            UISpecialFrames[#UISpecialFrames + 1] = "QuestmeisterMapDebug"
+        end
+        PK.debugPanel = panel
+    end
+    if panel and panel.edit then
+        if panel.edit.SetText then
+            panel.edit:SetText(text)
+        end
+        if panel.edit.HighlightText then
+            panel.edit:HighlightText()
+        end
+        panel:Show()
+    end
+    NAV.P("mapdebug " .. v .. " (" .. PK.BUILD .. ")")
+    return v
+end
 
 -- /questmeister navdebug: one or two chat lines to quote when a route does not show.
 function PK.Debug()
