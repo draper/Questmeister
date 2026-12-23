@@ -471,6 +471,13 @@ do
 end
 
 do
+    local from = { map = 1442, x = 0.614, y = 0.421 }
+    local path = G.plan(from, goal)
+    ok(endsAtGerenzo(path), "past the platform the route still ends at Gerenzo (" .. labels(path) .. ")")
+    ok(trailBeforeGerenzo(path), "past the platform the route goes to the trail start first (" .. labels(path) .. ")")
+end
+
+do
     local other = { map = 1442, x = 0.48, y = 0.52, title = "Stonetalon quest" }
     local from = { map = 1442, x = 0.64, y = 0.50 }
     local path = G.plan(from, other)
@@ -528,7 +535,6 @@ ok(G.st and G.st.stops[1] and nearPt(G.st.stops[1], 63.9, 39.9), "after the trai
 -- Back on the Crag road after leaving the climb: the trail start is used again.
 pos.mx, pos.my = 0.725, 0.463
 G.Check("road")
-G.planLeg()
 ok(G.st and not G.st.trailReached, "leaving the climb clears the trail-start flag")
 ok(G.st and trailBeforeGerenzo(G.st.path), "back on the Crag road the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
 

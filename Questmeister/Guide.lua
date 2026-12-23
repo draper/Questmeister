@@ -744,7 +744,7 @@ function G.planLeg()
                 st.trailReached = true
             elseif st.trailReached then
                 local toGoal = yards(here, stop)
-                if not (toGoal and toGoal <= (QM.Solver.GERENZO_ARRIVE or 12)) then
+                if not (toGoal and toGoal <= (QM.Solver.GERENZO_PLATFORM or 60)) then
                     st.trailReached = nil
                 end
             end
@@ -887,8 +887,9 @@ function G.Check(reason)
             st.trailReached = true
         elseif st.trailReached then
             local toGoal = yards(here, stopNow)
-            if not (toGoal and toGoal <= (QM.Solver.GERENZO_ARRIVE or 12)) then
+            if not (toGoal and toGoal <= (QM.Solver.GERENZO_PLATFORM or 60)) then
                 st.trailReached = nil
+                G.planLeg()
             end
         end
     end
