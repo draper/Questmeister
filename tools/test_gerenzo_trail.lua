@@ -537,6 +537,7 @@ ok(G.st and G.st.stops[1] and nearPt(G.st.stops[1], 63.9, 39.9), "after the trai
 pos.mx, pos.my = 0.725, 0.463
 G.Check("road")
 ok(G.st and not G.st.trailReached, "leaving the climb clears the trail-start flag")
+ok(G.st and G.st.pi == 1, "leaving the climb starts the rebuilt path at its first point")
 ok(G.st and trailBeforeGerenzo(G.st.path), "back on the Crag road the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
 
 -- Arrive at Gerenzo, then walk away: guidance resumes and uses the trail start again.

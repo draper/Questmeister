@@ -936,6 +936,8 @@ function G.Check(reason)
     end
     if leftClimb then
         G.planLeg()
+        G.refresh()
+        return
     end
     if d then
         if target.stop and d <= (target.arrive or G.ARRIVE_STOP) then
