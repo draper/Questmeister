@@ -501,7 +501,6 @@ Solver.TRAIL_Y = 0.377
 Solver.TRAIL_REACH = 30
 Solver.TRAIL_CORRIDOR = 30
 Solver.GERENZO_ARRIVE = 12
-Solver.GERENZO_PLATFORM = 60
 Solver.TRAIL_LABEL = "Trail start to Gerenzo"
 
 local function asFrac(v)
@@ -583,9 +582,6 @@ function Solver.gerenzoVia(from, goal, opts)
     end
     from, goal = normPoint(from), normPoint(goal)
     if not from or not goal or from.wi ~= goal.wi then
-        return nil
-    end
-    if dist(from.wx, from.wy, goal.wx, goal.wy) <= Solver.GERENZO_PLATFORM then
         return nil
     end
     if Solver.atGerenzoTrail(from) then

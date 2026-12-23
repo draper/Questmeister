@@ -408,6 +408,7 @@ ok(Solver and Solver.isGerenzoGoal(goal), "the planner recognizes the Gerenzo pl
 local cases = {
     { 64.0, 50.0, "south of Cragpool Lake" },
     { 63.9, 42.0, "below the platform" },
+    { 63.9, 41.0, "close below the platform" },
     { 72.5, 46.3, "Crag road" },
     { 59.0, 62.5, "Ziz Fizziks" },
 }
@@ -537,6 +538,17 @@ pos.mx, pos.my = 0.725, 0.463
 G.Check("road")
 ok(G.st and not G.st.trailReached, "leaving the climb clears the trail-start flag")
 ok(G.st and trailBeforeGerenzo(G.st.path), "back on the Crag road the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
+
+-- Arrive at Gerenzo, then walk away: guidance resumes and uses the trail start again.
+pos.mx, pos.my = 0.664, 0.377
+G.Check("trail")
+pos.mx, pos.my = 0.639, 0.399
+G.Check("arrive")
+ok(G.st and G.st.reached, "arriving at Gerenzo marks the stop reached")
+pos.mx, pos.my = 0.725, 0.463
+G.Check("leave")
+ok(G.st and not G.st.reached, "walking away from Gerenzo resumes guidance")
+ok(G.st and trailBeforeGerenzo(G.st.path), "after leaving Gerenzo the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then os.exit(1) end
