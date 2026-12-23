@@ -492,16 +492,16 @@ local function mix(a, b, t)
 end
 
 -- Gerenzo Wrenchwhistle stands on the platform above Cragpool Lake. The climb
--- starts on the east side of the lake at 69, 40. The objective stays at 63.9, 39.9.
+-- starts at 66.4, 37.7. The objective stays at 63.9, 39.9.
 Solver.GERENZO_MAP = 1442
 Solver.GERENZO_X = 0.639
 Solver.GERENZO_Y = 0.399
-Solver.TRAIL_X = 0.69
-Solver.TRAIL_Y = 0.40
+Solver.TRAIL_X = 0.664
+Solver.TRAIL_Y = 0.377
 Solver.TRAIL_REACH = 30
-Solver.TRAIL_GATE = 80
+Solver.TRAIL_CORRIDOR = 30
 Solver.GERENZO_ARRIVE = 12
-Solver.TRAIL_LABEL = "Trail start east of Cragpool Lake"
+Solver.TRAIL_LABEL = "Trail start to Gerenzo"
 
 local function asFrac(v)
     if type(v) ~= "number" then
@@ -547,7 +547,7 @@ local function trailYards(from, trail)
     return dist(from.wx, from.wy, trail.wx, trail.wy)
 end
 
--- True when the walker is at the trail start, or just past it toward Gerenzo.
+-- True when the walker is at the trail start, or already on the climb toward Gerenzo.
 function Solver.atGerenzoTrail(from)
     from = normPoint(from)
     local trail = Solver.trailPoint()
@@ -559,12 +559,19 @@ function Solver.atGerenzoTrail(from)
     if toTrail <= Solver.TRAIL_REACH then
         return true
     end
-    if toTrail <= Solver.TRAIL_GATE then
-        local vx, vy = goal.wx - trail.wx, goal.wy - trail.wy
-        local px, py = from.wx - trail.wx, from.wy - trail.wy
-        return vx * px + vy * py > 0
+    local vx, vy = goal.wx - trail.wx, goal.wy - trail.wy
+    local px, py = from.wx - trail.wx, from.wy - trail.wy
+    local len2 = vx * vx + vy * vy
+    if len2 <= 0 then
+        return false
     end
-    return false
+    local t = (px * vx + py * vy) / len2
+    if t <= 0 then
+        return false
+    end
+    local cx, cy = trail.wx + t * vx, trail.wy + t * vy
+    local off = dist(from.wx, from.wy, cx, cy)
+    return off <= Solver.TRAIL_CORRIDOR
 end
 
 -- Trail start to visit before Gerenzo, or nil when the walker has already reached it.

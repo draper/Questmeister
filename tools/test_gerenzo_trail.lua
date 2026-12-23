@@ -1,7 +1,7 @@
 -- Stubbed Lua 5.1 test: the Gerenzo Wrenchwhistle objective stays at 63.9, 39.9 on the
--- Stonetalon map. Until the player reaches the trail start at 69, 40 on the east side of
--- Cragpool Lake, the route goes there first and then on to Gerenzo. After the trail start
--- is reached or passed, the route continues to Gerenzo and does not return to 69, 40.
+-- Stonetalon map. Until the player reaches the trail start at 66.4, 37.7, the route goes
+-- there first and then on to Gerenzo. After the trail start is reached or passed, the
+-- route continues to Gerenzo and does not return to 66.4, 37.7.
 -- Usage: lua5.1 tools/test_gerenzo_trail.lua <repo>
 
 local REPO = arg[1] or "."
@@ -371,7 +371,7 @@ end
 
 local function hasTrail(path)
     for _, p in ipairs(path or {}) do
-        if nearPt(p, 69.0, 40.0) then
+        if nearPt(p, 66.4, 37.7) then
             return true
         end
     end
@@ -386,7 +386,7 @@ end
 local function trailBeforeGerenzo(path)
     local trailAt, goalAt
     for i, p in ipairs(path or {}) do
-        if nearPt(p, 69.0, 40.0) then
+        if nearPt(p, 66.4, 37.7) then
             trailAt = trailAt or i
         end
         if nearPt(p, 63.9, 39.9) then
@@ -416,43 +416,50 @@ for _, st in ipairs(cases) do
     local path, how = G.plan(from, goal)
     local tag = string.format("%s (%.1f, %.1f)", st[3], st[1], st[2])
     ok(endsAtGerenzo(path), tag .. " still ends at Gerenzo (" .. labels(path) .. ")")
-    ok(trailBeforeGerenzo(path), tag .. " goes to the trail start at 69, 40 first (" .. labels(path) .. ")")
+    ok(trailBeforeGerenzo(path), tag .. " goes to the trail start at 66.4, 37.7 first (" .. labels(path) .. ")")
     ok(how ~= nil, tag .. " returns a route (" .. tostring(how) .. ")")
 end
 
 do
-    local from = { map = 1442, x = 0.69, y = 0.40 }
+    local from = { map = 1442, x = 0.664, y = 0.377 }
     local path = G.plan(from, goal)
     ok(endsAtGerenzo(path), "from the trail start the route ends at Gerenzo (" .. labels(path) .. ")")
     local back = false
     for i = 1, #path - 1 do
-        if nearPt(path[i], 69.0, 40.0) then
+        if nearPt(path[i], 66.4, 37.7) then
             back = true
         end
     end
     -- The start itself may sit on the first point only if the planner copies `from`; the
-    -- remaining path must not send the walker back to 69, 40 after leaving it.
+    -- remaining path must not send the walker back to 66.4, 37.7 after leaving it.
     local laterTrail = false
     for i = 2, #path do
-        if nearPt(path[i], 69.0, 40.0) then
+        if nearPt(path[i], 66.4, 37.7) then
             laterTrail = true
         end
     end
-    ok(not laterTrail, "from the trail start the route does not return to 69, 40 (" .. labels(path) .. ")")
+    ok(not laterTrail, "from the trail start the route does not return to 66.4, 37.7 (" .. labels(path) .. ")")
 end
 
 do
-    local from = { map = 1442, x = 0.676, y = 0.40 }
+    local from = { map = 1442, x = 0.650, y = 0.388 }
     local path = G.plan(from, goal)
     ok(endsAtGerenzo(path), "just past the trail start the route ends at Gerenzo (" .. labels(path) .. ")")
-    ok(not hasTrail(path), "just past the trail start the route does not return to 69, 40 (" .. labels(path) .. ")")
+    ok(not hasTrail(path), "just past the trail start the route does not return to 66.4, 37.7 (" .. labels(path) .. ")")
 end
 
 do
-    local from = { map = 1442, x = 0.66, y = 0.40 }
+    local from = { map = 1442, x = 0.645, y = 0.395 }
+    local path = G.plan(from, goal)
+    ok(endsAtGerenzo(path), "farther along the climb the route ends at Gerenzo (" .. labels(path) .. ")")
+    ok(not hasTrail(path), "farther along the climb the route does not return to 66.4, 37.7 (" .. labels(path) .. ")")
+end
+
+do
+    local from = { map = 1442, x = 0.650, y = 0.388 }
     local path = G.plan(from, goal, { trailReached = true })
     ok(endsAtGerenzo(path), "after the trail is reached, the climb continues to Gerenzo (" .. labels(path) .. ")")
-    ok(not hasTrail(path), "after the trail is reached, the route does not return to 69, 40 (" .. labels(path) .. ")")
+    ok(not hasTrail(path), "after the trail is reached, the route does not return to 66.4, 37.7 (" .. labels(path) .. ")")
 end
 
 do
@@ -509,14 +516,21 @@ ok(G.st and trailBeforeGerenzo(G.st.path), "the guided path goes to the trail st
 ok(G.st and endsAtGerenzo(G.st.path), "the guided path ends at Gerenzo")
 
 -- Reach the trail start, then walk west along the climb: do not send the player back.
-pos.mx, pos.my = 0.69, 0.40
+pos.mx, pos.my = 0.664, 0.377
 G.Check("trail")
 ok(G.st and G.st.trailReached, "reaching the trail start is remembered")
-pos.mx, pos.my = 0.66, 0.40
+pos.mx, pos.my = 0.650, 0.388
 G.planLeg()
 ok(G.st and endsAtGerenzo(G.st.path), "after the trail start the guided path still ends at Gerenzo")
-ok(G.st and not hasTrail(G.st.path), "after the trail start the guided path does not return to 69, 40 (" .. labels(G.st and G.st.path) .. ")")
+ok(G.st and not hasTrail(G.st.path), "after the trail start the guided path does not return to 66.4, 37.7 (" .. labels(G.st and G.st.path) .. ")")
 ok(G.st and G.st.stops[1] and nearPt(G.st.stops[1], 63.9, 39.9), "after the trail start the stop is still Gerenzo")
+
+-- Back on the Crag road after leaving the climb: the trail start is used again.
+pos.mx, pos.my = 0.725, 0.463
+G.Check("road")
+G.planLeg()
+ok(G.st and not G.st.trailReached, "leaving the climb clears the trail-start flag")
+ok(G.st and trailBeforeGerenzo(G.st.path), "back on the Crag road the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
 if failed > 0 then os.exit(1) end

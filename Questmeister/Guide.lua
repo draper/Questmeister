@@ -478,7 +478,7 @@ local function stitchPlan(first, second, how1, how2, y1, y2)
         }
         if i == #first then
             q.stop = nil
-            local trailLabel = (QM.Solver and QM.Solver.TRAIL_LABEL) or "Trail start east of Cragpool Lake"
+            local trailLabel = (QM.Solver and QM.Solver.TRAIL_LABEL) or "Trail start to Gerenzo"
             q.label = q.label or trailLabel
             q.title = q.title or q.label
         elseif p.stop then
@@ -501,7 +501,7 @@ local function stitchPlan(first, second, how1, how2, y1, y2)
 end
 
 -- A* from `from` to `to`. When `to` is the Gerenzo platform and the walker has not
--- reached the trail start, the path goes to 69, 40 first and still ends at Gerenzo.
+-- reached the trail start, the path goes to 66.4, 37.7 first and still ends at Gerenzo.
 function G.plan(from, to, opts)
     local via = QM.Solver and QM.Solver.gerenzoVia and QM.Solver.gerenzoVia(from, to, opts)
     if via then
@@ -739,8 +739,15 @@ function G.planLeg()
         local goal = { map = stop.map, x = stop.x, y = stop.y, title = stop.title, stop = true, arrive = stop.arrive, verb = "fly" }
         st.path, st.how, st.legYards = { goal }, "flight", yards(here, goal)
     else
-        if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and QM.Solver.isGerenzoGoal(stop) and QM.Solver.atGerenzoTrail(here) then
-            st.trailReached = true
+        if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and QM.Solver.isGerenzoGoal(stop) then
+            if QM.Solver.atGerenzoTrail(here) then
+                st.trailReached = true
+            elseif st.trailReached then
+                local toGoal = yards(here, stop)
+                if not (toGoal and toGoal <= (QM.Solver.GERENZO_ARRIVE or 12)) then
+                    st.trailReached = nil
+                end
+            end
         end
         st.path, st.how, st.legYards = G.plan(here, stop, { trailReached = st.trailReached })
     end
@@ -875,8 +882,15 @@ function G.Check(reason)
     end
     world(here)
     local stopNow = st.stops[st.idx]
-    if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and stopNow and QM.Solver.isGerenzoGoal(stopNow) and QM.Solver.atGerenzoTrail(here) then
-        st.trailReached = true
+    if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and stopNow and QM.Solver.isGerenzoGoal(stopNow) then
+        if QM.Solver.atGerenzoTrail(here) then
+            st.trailReached = true
+        elseif st.trailReached then
+            local toGoal = yards(here, stopNow)
+            if not (toGoal and toGoal <= (QM.Solver.GERENZO_ARRIVE or 12)) then
+                st.trailReached = nil
+            end
+        end
     end
     if st.inst ~= nil and here.wi ~= nil and here.wi ~= st.inst then
         G.planLeg() -- another continent (boat, tram, portal): plan again from here
