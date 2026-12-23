@@ -314,7 +314,7 @@ end
 -- ("roads", "direct", "direct: no road data here", "other continent"), and total yards.
 local SPUR_LABEL = { ["Thelgen Rock entrance"] = true, ["Thelgen Rock"] = true }
 
-function G.plan(from, to)
+local function planWalk(from, to)
     local goal = { map = to.map, x = to.x, y = to.y, title = to.title, stop = true, arrive = to.arrive, verb = to.verb }
     local d = yards(from, goal)
     if not d then
@@ -466,6 +466,52 @@ function G.plan(from, to)
         end
     end
     return path, "roads", total
+end
+
+local function stitchPlan(first, second, how1, how2, y1, y2)
+    local path = {}
+    for i = 1, #first do
+        local p = first[i]
+        local q = {
+            map = p.map, x = p.x, y = p.y, wx = p.wx, wy = p.wy, wi = p.wi,
+            label = p.label, title = p.title, verb = p.verb, arrive = p.arrive,
+        }
+        if i == #first then
+            q.stop = nil
+            local trailLabel = (QM.Solver and QM.Solver.TRAIL_LABEL) or "Trail start east of Cragpool Lake"
+            q.label = q.label or trailLabel
+            q.title = q.title or q.label
+        elseif p.stop then
+            q.stop = p.stop
+        end
+        path[#path + 1] = q
+    end
+    local last = path[#path]
+    for i = 1, #second do
+        local p = second[i]
+        local dup = last and yards(last, p) and yards(last, p) <= 2
+        if not (dup and i == 1) then
+            path[#path + 1] = p
+            last = p
+        end
+    end
+    local how = (how1 == "roads" or how2 == "roads") and "roads" or (how2 or how1)
+    local total = (y1 or 0) + (y2 or 0)
+    return path, how, total
+end
+
+-- A* from `from` to `to`. When `to` is the Gerenzo platform and the walker has not
+-- reached the trail start, the path goes to 69, 40 first and still ends at Gerenzo.
+function G.plan(from, to, opts)
+    local via = QM.Solver and QM.Solver.gerenzoVia and QM.Solver.gerenzoVia(from, to, opts)
+    if via then
+        local p1, how1, y1 = planWalk(from, via)
+        local p2, how2, y2 = planWalk(via, to)
+        if type(p1) == "table" and type(p2) == "table" and #p1 > 0 and #p2 > 0 then
+            return stitchPlan(p1, p2, how1, how2, y1, y2)
+        end
+    end
+    return planWalk(from, to)
 end
 
 -- ------------------------------------------------------------------ prompt
@@ -693,7 +739,10 @@ function G.planLeg()
         local goal = { map = stop.map, x = stop.x, y = stop.y, title = stop.title, stop = true, arrive = stop.arrive, verb = "fly" }
         st.path, st.how, st.legYards = { goal }, "flight", yards(here, goal)
     else
-        st.path, st.how, st.legYards = G.plan(here, stop)
+        if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and QM.Solver.isGerenzoGoal(stop) and QM.Solver.atGerenzoTrail(here) then
+            st.trailReached = true
+        end
+        st.path, st.how, st.legYards = G.plan(here, stop, { trailReached = st.trailReached })
     end
     st.pi = 1
     st.inst = here.wi
@@ -726,6 +775,7 @@ function G.syncRoute()
         stray = G.STRAY_YARDS,
         completeLegs = false,
         plan = G.plan,
+        trailReached = st.trailReached,
     })
     local leg = st.route and st.route.legs and st.route.legs[1]
     if leg and leg.pts and leg.pts ~= st.path and leg.mode ~= "flight" then
@@ -824,6 +874,10 @@ function G.Check(reason)
         return
     end
     world(here)
+    local stopNow = st.stops[st.idx]
+    if QM.Solver and QM.Solver.atGerenzoTrail and QM.Solver.isGerenzoGoal and stopNow and QM.Solver.isGerenzoGoal(stopNow) and QM.Solver.atGerenzoTrail(here) then
+        st.trailReached = true
+    end
     if st.inst ~= nil and here.wi ~= nil and here.wi ~= st.inst then
         G.planLeg() -- another continent (boat, tram, portal): plan again from here
     end
