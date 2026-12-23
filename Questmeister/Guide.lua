@@ -743,7 +743,10 @@ function G.planLeg()
             if QM.Solver.atGerenzoTrail(here) then
                 st.trailReached = true
             elseif st.trailReached then
-                st.trailReached = nil
+                local toGoal = yards(here, stop)
+                if not (toGoal and toGoal <= (stop.arrive or G.ARRIVE_STOP)) then
+                    st.trailReached = nil
+                end
             end
         end
         st.path, st.how, st.legYards = G.plan(here, stop, { trailReached = st.trailReached })
@@ -884,8 +887,11 @@ function G.Check(reason)
         if QM.Solver.atGerenzoTrail(here) then
             st.trailReached = true
         elseif st.trailReached then
-            st.trailReached = nil
-            leftClimb = true
+            local toGoal = yards(here, stopNow)
+            if not (toGoal and toGoal <= (stopNow.arrive or G.ARRIVE_STOP)) then
+                st.trailReached = nil
+                leftClimb = true
+            end
         end
     end
     if st.inst ~= nil and here.wi ~= nil and here.wi ~= st.inst then

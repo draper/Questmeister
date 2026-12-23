@@ -540,6 +540,14 @@ ok(G.st and not G.st.trailReached, "leaving the climb clears the trail-start fla
 ok(G.st and G.st.pi == 1, "leaving the climb starts the rebuilt path at its first point")
 ok(G.st and trailBeforeGerenzo(G.st.path), "back on the Crag road the route goes to the trail start again (" .. labels(G.st and G.st.path) .. ")")
 
+-- Step just past Gerenzo while still inside the arrival radius: mark the stop reached.
+pos.mx, pos.my = 0.664, 0.377
+G.Check("trail")
+pos.mx, pos.my = 0.639, 0.402
+G.Check("overshoot")
+ok(G.st and G.st.reached, "stepping just past Gerenzo still marks the stop reached")
+ok(G.st and G.st.trailReached, "stepping just past Gerenzo does not send the player back to the trail start")
+
 -- Arrive at Gerenzo, then walk away: guidance resumes and uses the trail start again.
 pos.mx, pos.my = 0.664, 0.377
 G.Check("trail")
