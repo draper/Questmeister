@@ -612,6 +612,70 @@ function PK.canvas()
     return get(PK.map(), "GetCanvas")
 end
 
+local function positiveScale(v)
+    v = asNumber(v) or tonumber(v)
+    if type(v) == "number" and v > 0 then
+        return v
+    end
+    return nil
+end
+
+-- Live world-map canvas zoom. Blizzard pins divide by this so a quest icon
+-- stays the same screen size while the canvas scales. Prefer the canvas
+-- frame's own scale when the map's cached GetCanvasScale() is stale.
+function PK.canvasScale()
+    local canvas = PK.canvas()
+    local live = canvas and positiveScale(get(canvas, "GetScale"))
+    local W = PK.map()
+    local reported = W and positiveScale(get(W, "GetCanvasScale"))
+    if not reported and W then
+        local scroll = W.ScrollContainer
+        if type(scroll) ~= "table" and W.GetCanvasContainer then
+            scroll = pcallVal(W.GetCanvasContainer, W)
+        end
+        reported = type(scroll) == "table" and positiveScale(get(scroll, "GetCanvasScale")) or nil
+    end
+    if live and reported and math.abs(live - reported) > 1e-4 then
+        -- One of the two can stay at 1 after a zoom. Use the value that moved.
+        if math.abs(reported - 1) < 1e-4 then
+            return live
+        end
+        if math.abs(live - 1) < 1e-4 then
+            return reported
+        end
+        return live
+    end
+    return reported or live or 1
+end
+
+-- Pin frame scale that keeps `factor` (usually 1, or the narrow-map ZoomK)
+-- at a constant screen size as the canvas zooms.
+function PK.pinScale(factor)
+    factor = positiveScale(factor) or 1
+    return factor / PK.canvasScale()
+end
+
+local function applyPinScale(pin, scale)
+    if pin and pin.SetScale then
+        pcall(pin.SetScale, pin, scale)
+    end
+    -- Keep the numeral on the pin's scale. On this client a FontString can
+    -- keep a stale scale until the pin is shown and the font is set again.
+    if pin and pin.num and pin.num.SetScale then
+        pcall(pin.num.SetScale, pin.num, 1)
+    end
+end
+
+local function setPinFont(fs, path, size, flags, fallback)
+    if not fs then
+        return
+    end
+    local fontOk, fontSet = pcall(fs.SetFont, fs, path, size, flags)
+    if (not fontOk or fontSet == false) and fallback then
+        pcall(fs.SetFontObject, fs, fallback)
+    end
+end
+
 function PK.view()
     local W = PK.map()
     if not W then
@@ -998,6 +1062,14 @@ function PK.hookMap()
         local ok = pcall(hooksecurefunc, W, "OnMapChanged", PK.mapEvent)
         if ok then
             PK.hookedMap = true
+        end
+    end
+    -- Zoom, maximize, and map switches change canvas scale. Redraw so pins
+    -- pick up the new 1/canvasScale and stay at their intended screen size.
+    if not PK.hookedScale and hooksecurefunc and type(W.OnCanvasScaleChanged) == "function" then
+        local ok = pcall(hooksecurefunc, W, "OnCanvasScaleChanged", PK.mapEvent)
+        if ok then
+            PK.hookedScale = true
         end
     end
     if NAV.on("navRouteV2") and NAV.RL and NAV.RL.Attach then
@@ -1881,10 +1953,7 @@ function PK.pin(i, x, y, c, cand)
         b.fill:SetPoint("CENTER")
         b.num = b:CreateFontString(nil, "OVERLAY")
         b.num:SetPoint("CENTER", b, "CENTER", 0, 0)
-        local fontOk, fontSet = pcall(b.num.SetFont, b.num, PK.FONT, PK.PIN_FONT_SIZE, "OUTLINE")
-        if not fontOk or fontSet == false then
-            pcall(b.num.SetFontObject, b.num, GameFontNormalSmall)
-        end
+        setPinFont(b.num, PK.FONT, PK.PIN_FONT_SIZE, "OUTLINE", GameFontNormalSmall)
         b:RegisterForClicks("LeftButtonUp")
         b:SetScript("OnClick", function(self)
             PK.Pick(self.candNum)
@@ -1925,14 +1994,20 @@ function PK.pin(i, x, y, c, cand)
     b.fill:SetVertexColor(0, 0, 0, 1)
     b.num:SetText(tostring(i))
     b.num:SetTextColor(PK.PIN_RED[1], PK.PIN_RED[2], PK.PIN_RED[3])
+    -- Counter the canvas zoom the same way stock map pins do, then place the
+    -- pin in its own scaled units so the CENTER stays on the same map point.
+    local pinScale = PK.pinScale(1)
+    applyPinScale(b, pinScale)
     b:ClearAllPoints()
-    b:SetPoint("CENTER", f, "TOPLEFT", x * f:GetWidth(), -y * f:GetHeight())
+    b:SetPoint("CENTER", f, "TOPLEFT", (x * f:GetWidth()) / pinScale, (-y * f:GetHeight()) / pinScale)
     local strata = get(f, "GetFrameStrata")
     if strata and b.SetFrameStrata then
         pcall(b.SetFrameStrata, b, strata)
     end
     b:SetFrameLevel(math.min(math.max((get(f, "GetFrameLevel") or 0) + 10, PK.PIN_LEVEL_MIN), PK.LEVEL_CAP))
     b:Show()
+    setPinFont(b.num, PK.FONT, PK.PIN_FONT_SIZE, "OUTLINE", GameFontNormalSmall)
+    applyPinScale(b, pinScale)
 end
 
 -- Objective pins for the guided stops. Stop 1 is the teardrop. Later stops are circles.
@@ -1961,6 +2036,9 @@ function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
             k = RL.StepK(k)
         end
     end
+    -- ZoomK keeps the intended size on a narrow map. Divide by canvas scale
+    -- so the teardrop and step circles stay that size when the map zooms.
+    k = PK.pinScale(k)
     local px, py = fracX * lw, fracY * lh
     local ax, ay
     if active and RL and RL.ActiveAnchor then
@@ -1968,7 +2046,7 @@ function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
     elseif RL and RL.StepAnchor then
         ax, ay = RL.StepAnchor(px, py, k)
     else
-        ax, ay = px, -py
+        ax, ay = px / k, -py / k
     end
     local size = active and ((RL and RL.ACTIVE_PX) or 38) or ((RL and RL.STEP_PX) or 23)
     local baseTex = active and (RL and RL.TEX_ACTIVE_BASE) or (RL and RL.TEX_STEP_BASE)
@@ -1986,9 +2064,7 @@ function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
         pin:EnableMouse(false)
         PK.objPins[n] = pin
     end
-    if pin.SetScale then
-        pin:SetScale(k)
-    end
+    applyPinScale(pin, k)
     pin:SetSize(size, size)
     local canvas = (PK.canvas and PK.canvas()) or parent
     pin:ClearAllPoints()
@@ -2012,7 +2088,7 @@ function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
     if not active then
         nr, ng, nb = 0.839, 0.906, 0.969
     end
-    pcall(pin.num.SetFont, pin.num, "Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
+    setPinFont(pin.num, "Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
     pin.num:SetText(tostring(n))
     pin.num:SetTextColor(nr, ng, nb)
     if active and pin.num.SetShadowOffset then
@@ -2035,6 +2111,9 @@ function PK.objectivePin(n, fracX, fracY, stage, lw, lh)
     pin:SetFrameLevel(math.min(baseLevel, PK.LEVEL_CAP))
     pin._active = active
     pin:Show()
+    -- Re-apply after Show so the numeral picks up the pin scale on this client.
+    setPinFont(pin.num, "Fonts\\FRIZQT__.TTF", fontSize, "OUTLINE")
+    applyPinScale(pin, k)
     return pin
 end
 
