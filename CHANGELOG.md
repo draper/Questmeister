@@ -1,3 +1,17 @@
+## Questmeister 0.3.4.0
+
+World-map route pins now stay at their normal size when the map is zoomed, maximized, or switched.
+
+A /reload is enough after updating. This release adds no new files or textures, so a full game restart is not needed.
+
+### Fixes
+
+- **World-map pins:** the teardrop, numbered route circles, and their numbers now stay at the intended size on the zone and continent maps. They no longer grow with map zoom, maximize, or a map switch, and they stay on the same map spots.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then type /reload in game.
+
 ## Questmeister 0.3.3.0
 
 The second Three Lanes tab now reads Global and ranks available pickups from every zone, using the same eligibility and scoring as the Zones tab.
