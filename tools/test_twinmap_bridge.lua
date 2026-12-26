@@ -442,6 +442,87 @@ for _, c in ipairs(mock.changed) do
 end
 ok(not panelOnMove, "guide refresh does not rebuild the Quest Listing panel")
 
+-- Review fixes: objective signs, live progress, pickup marks, dungeon rows.
+NAV.G.st = {
+    stops = {
+        { map = 1429, x = 0.475, y = 0.352, title = "Kobold Camp Cleanup", verb = "go", questID = 7 },
+    },
+    idx = 1,
+    stage = "questing",
+    qid = 7,
+    title = "Kobold Camp Cleanup",
+    objCls = "monster",
+}
+NAV.G.objective = function()
+    return { n = 1, cls = "monster", have = 3, need = 10 }
+end
+local objGuide = gdef.guide()
+ok(objGuide and objGuide.steps[1].lines[1].kind == "kill", "a guided objective keeps the kill sign")
+
+mock.changed = {}
+B.flushNow()
+mock.changed = {}
+NAV.G.objective = function()
+    return { n = 1, cls = "monster", have = 4, need = 10 }
+end
+NAV.G.refresh()
+local liveProgress = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "guides" and c.what == nil then
+        liveProgress = true
+    end
+end
+ok(liveProgress, "objective progress notifies the live guide")
+
+mock.changed = {}
+groups[1].recs[1].questID = 784
+groups[1].recs[1].title = "Kobold Candles"
+Questmeister.RefreshQuestLog()
+local picksChanged = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "marks" and c.key == "picks" then
+        picksChanged = true
+    end
+end
+ok(picksChanged, "Zone Feed pickup changes refresh pickup marks")
+
+QM.Dungeons = {
+    collectForLane = function(lane)
+        if lane == "quest" then
+            return {
+                qids = { [2040] = true },
+                groups = { { questRows = { { qid = 2040, name = "Underground Assault" } } } },
+            }
+        end
+        if lane == "pick" then
+            return {
+                qids = { [2041] = true },
+                groups = { { pickRows = { { qid = 2041, name = "The Dead Fields" } } } },
+            }
+        end
+        return nil
+    end,
+}
+local dungeonBlocks = pdef.build()
+local dungeonQuest, dungeonPick = false, false
+for _, block in ipairs(dungeonBlocks) do
+    if block.type == "list" and block.key == "quest" then
+        for _, row in ipairs(block.rows) do
+            if row.key == 2040 and row.group == "Dungeons" then
+                dungeonQuest = true
+            end
+        end
+    elseif block.type == "list" and block.key == "pick" then
+        for _, row in ipairs(block.rows) do
+            if row.key == 2041 and row.group == "Dungeons" then
+                dungeonPick = true
+            end
+        end
+    end
+end
+ok(dungeonQuest, "Questing lists dungeon quests under Dungeons")
+ok(dungeonPick, "Pick Up lists dungeon quests under Dungeons")
+
 -- Cap enforcement.
 local fat = {}
 for i = 1, 32 do

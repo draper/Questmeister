@@ -167,13 +167,18 @@ local function guideSteps()
     end
     local steps = {}
     for i, stop in ipairs(stops) do
-        local kind, objCls = stopKind(stop, (st and i == (st.idx or 1)) and st or nil)
+        local current = st and i == (st.idx or 1)
+        local kind, objCls = stopKind(stop, current and st or nil)
         if stop.kind2 then
             kind = stop.kind2
+        elseif stop.verb == "go" and current and st and (st.stage == "questing" or st.stage == "quest") then
+            -- Guided objective stops use verb "go"; the live stage and class carry the action.
+            kind = st.stage
+            objCls = objCls or st.objCls
         elseif stop.verb then
             kind = stop.verb
         end
-        local sign = Bridge.signFor(kind, objCls or (st and st.objCls))
+        local sign = Bridge.signFor(kind, objCls or (current and st and st.objCls))
         local line = { text = stopTitle(stop, i), kind = sign }
         if stop.questID then
             line.quest = stop.questID
@@ -206,7 +211,14 @@ function Bridge.liveSig()
     local map = stop and stop.map or ""
     local x = stop and stop.x or 0
     local y = stop and stop.y or 0
-    return string.format("%s:%s:%s:%.4f:%.4f:%s", tostring(st and st.qid or ""), tostring(idx), tostring(stage), tonumber(x) or 0, tonumber(y) or 0, tostring(map))
+    local have, need = "", ""
+    if st and st.qid and NAV and NAV.G and NAV.G.objective then
+        local ok, obj = pcall(NAV.G.objective, st.qid)
+        if ok and type(obj) == "table" then
+            have, need = tostring(obj.have or 0), tostring(obj.need or 0)
+        end
+    end
+    return string.format("%s:%s:%s:%.4f:%.4f:%s:%s/%s", tostring(st and st.qid or ""), tostring(idx), tostring(stage), tonumber(x) or 0, tonumber(y) or 0, tostring(map), have, need)
 end
 
 function Bridge.buildGuide()
@@ -893,8 +905,16 @@ function Bridge.panelQuestList(groups)
         local okD, res = pcall(QM.Dungeons.collectForLane, "quest", { logRows = okLog and logRows or {} })
         if okD and res then
             dgQids = res.qids
-            for _, item in ipairs(res.rows or res.list or {}) do
-                addQuestRow(rows, seen, item.row or item, "Dungeons")
+            for _, group in ipairs(res.groups or {}) do
+                for _, item in ipairs(group.questRows or {}) do
+                    addQuestRow(rows, seen, {
+                        questID = item.qid or item.questID,
+                        title = item.name or item.title,
+                        level = item.level,
+                        objectives = item.objectives,
+                        isElite = item.isElite,
+                    }, "Dungeons")
+                end
             end
         end
     end
@@ -983,19 +1003,21 @@ function Bridge.panelPickList(groups)
         local okLog, logRows = pcall(QM.readLiveQuestLog)
         local okD, res = pcall(QM.Dungeons.collectForLane, "pick", { logRows = okLog and logRows or {} })
         if okD and res then
-            for _, rec in ipairs(res.rows or res.list or res.recs or {}) do
-                rec = rec.rec or rec
-                if rec and rec.questID and #rows < MAX_ROWS then
-                    local place = giverPlace(rec)
-                    rows[#rows + 1] = {
-                        key = rec.questID,
-                        what = { quest = rec.questID, text = clip(rec.title or ("Quest " .. tostring(rec.questID)), NOTE_HARD) },
-                        value = xpValue(rec.xp, rec.xpSource == "level estimate"),
-                        note = prefixNote(rec.questID, rec.isElite and "Elite" or nil),
-                        tone = rowTone(rec.questID, rec.isElite, place),
-                        place = place,
-                        group = "Dungeons",
-                    }
+            for _, group in ipairs(res.groups or {}) do
+                for _, rec in ipairs(group.pickRows or {}) do
+                    local qid = rec.qid or rec.questID
+                    if qid and #rows < MAX_ROWS then
+                        local place = giverPlace(rec)
+                        rows[#rows + 1] = {
+                            key = qid,
+                            what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
+                            value = xpValue(rec.xp, rec.xpSource == "level estimate"),
+                            note = prefixNote(qid, rec.isElite and "Elite" or rec.town),
+                            tone = rowTone(qid, rec.isElite, place),
+                            place = place,
+                            group = "Dungeons",
+                        }
+                    end
                 end
             end
         end
@@ -1169,7 +1191,12 @@ local function flushMarks()
         Bridge.combatWait = true
         return
     end
-    local sig = Bridge.guideSig() .. "|" .. tostring(NAV and NAV.trip and NAV.trip.levelAt or "")
+    local picks = {}
+    for _, rec in ipairs(picksFromGroups(liveGroups())) do
+        local g = rec.giver or {}
+        picks[#picks + 1] = tostring(rec.questID) .. ":" .. tostring(g.map or g.uiMapId or "") .. ":" .. tostring(g.x or "") .. ":" .. tostring(g.y or "")
+    end
+    local sig = Bridge.guideSig() .. "|" .. tostring(NAV and NAV.trip and NAV.trip.levelAt or "") .. "|" .. table.concat(picks, ",")
     if sig ~= Bridge.lastMarksSig then
         Bridge.lastMarksSig = sig
         if marksTrip and marksTrip.Changed then
