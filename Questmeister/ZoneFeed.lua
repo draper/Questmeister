@@ -387,6 +387,46 @@ function ZF.zoneFeedPlayerIdentity()
     return faction, public(race), public(class)
 end
 
+-- How many of a starter item the player holds. ctx.bags wins in tests; otherwise GetItemCount.
+function ZF.starterItemCount(itemId, ctx)
+    itemId = tonumber(itemId)
+    if not itemId or itemId <= 0 then
+        return 0
+    end
+    if ctx and type(ctx.bags) == "table" then
+        return tonumber(ctx.bags[itemId]) or 0
+    end
+    if type(GetItemCount) == "function" then
+        local n = public(pcallVal(GetItemCount, itemId))
+        return tonumber(n) or 0
+    end
+    if C_Item and type(C_Item.GetItemCount) == "function" then
+        local n = public(pcallVal(C_Item.GetItemCount, itemId))
+        return tonumber(n) or 0
+    end
+    return 0
+end
+
+-- Compact signature of starter items currently in the bags. Used to skip Pick Up
+-- refreshes when an ordinary bag move did not change any item-started quest.
+function ZF.starterItemSignature()
+    local starts = QM.Data and QM.Data.ItemStarts
+    if type(starts) ~= "table" then
+        return ""
+    end
+    local parts = {}
+    for _, itemId in pairs(starts) do
+        if type(itemId) == "number" and itemId > 0 then
+            local n = ZF.starterItemCount(itemId)
+            if n > 0 then
+                parts[#parts + 1] = tostring(itemId) .. ":" .. tostring(n)
+            end
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ",")
+end
+
 -- Full eligibility for one quest using our Tier 1 tables and Logic/Eligible.lua.
 -- Returns ok, reason.
 function ZF.zoneFeedEligible(entry, ctx)
@@ -402,6 +442,14 @@ function ZF.zoneFeedEligible(entry, ctx)
     local avail = (entry.available ~= nil) and entry.available or (f and f.available)
     if avail == "no" then
         return false, "not available"
+    end
+    -- Item-started / mob-drop quests have no stationary giver. Keep them out of Pick Up
+    -- until the starter item is in the bags; once accepted they follow Questing / Turn In.
+    if f and f.itemStarted then
+        local itemId = f.sourceItemId
+        if not itemId or ZF.starterItemCount(itemId, ctx) <= 0 then
+            return false, "item-started"
+        end
     end
     local lvl = ctx.level or 1
     local req = entry.req or (f and f.requiredLevel) or 0
@@ -696,8 +744,10 @@ function ZF.zoneFeedCompute(logRows)
     local sig = table.concat({
         level, completedCount, table.concat(logSig, ","), tostring(zoneArea), tostring(uiMap), spot, goal, tostring(goalFaction),
         tostring(dungeonQuestsIncluded()), tostring(gearSafeForElites()), tostring(NAV.QT and NAV.QT.rev or 0),
+        ZF.starterItemSignature(),
     }, "|")
     if c.result and c.signature == sig then
+        ZF.heldStarterSig = ZF.starterItemSignature()
         return c.result
     end
     local pFaction, pRace, pClass = ZF.zoneFeedPlayerIdentity()
@@ -799,6 +849,7 @@ function ZF.zoneFeedCompute(logRows)
     }
     c.result = result
     c.signature = sig
+    ZF.heldStarterSig = ZF.starterItemSignature()
     return result
 end
 
@@ -1132,10 +1183,25 @@ end
 
 -- Forget the ranked result when something that changes it happens.
 ZF.zoneFeedEvents = CreateFrame("Frame")
-for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION" }) do
+for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE_DELAYED" }) do
     pcall(ZF.zoneFeedEvents.RegisterEvent, ZF.zoneFeedEvents, eventName)
 end
-ZF.zoneFeedEvents:SetScript("OnEvent", function()
+-- ItemStarts.lua loads after this file, so the held-starter snapshot is taken
+-- on the first bag event rather than at load.
+ZF.heldStarterSig = nil
+ZF.zoneFeedEvents:SetScript("OnEvent", function(_, event)
+    if event == "BAG_UPDATE_DELAYED" then
+        -- Ordinary bag moves do not change Pick Up. Refresh only when a starter
+        -- item is gained or lost, so an open Three Lanes panel updates at once.
+        local sig = ZF.starterItemSignature()
+        if ZF.heldStarterSig ~= nil and sig == ZF.heldStarterSig then
+            return
+        end
+        ZF.heldStarterSig = sig
+        ZF.zoneFeedCache.signature = nil
+        ZF.zoneFeedRefreshQuestLog()
+        return
+    end
     ZF.zoneFeedCache.signature = nil
 end)
 
@@ -1190,7 +1256,16 @@ function ZF.filterCandidates(list)
         if row.questID then inLog[row.questID] = true end
     end
     local faction, race, class = ZF.zoneFeedPlayerIdentity()
-    local state = { level = level, completed = completed, inLog = inLog }
+    local bags = {}
+    local starts = QM.Data and QM.Data.ItemStarts
+    if type(starts) == "table" then
+        for _, itemId in pairs(starts) do
+            if type(itemId) == "number" and itemId > 0 then
+                bags[itemId] = ZF.starterItemCount(itemId)
+            end
+        end
+    end
+    local state = { level = level, completed = completed, inLog = inLog, bags = bags }
     local player = { level = level, completed = completed, faction = faction, race = race, class = class }
     local kept = {}
     for _, c in ipairs(list) do

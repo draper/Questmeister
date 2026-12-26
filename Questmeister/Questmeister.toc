@@ -110,6 +110,7 @@ Data/Gen/Zone_2482.lua
 Data/Gen/Zone_2521.lua
 Data/Gen/Zone_2548.lua
 Data/Gen/Zone_2652.lua
+Data/ItemStarts.lua
 Data/Sources/Own.lua
 Data/Sources/Player.lua
 Data/Data.lua
