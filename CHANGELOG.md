@@ -7,6 +7,7 @@ A /reload is enough after updating. This release adds no new files or textures, 
 ### Fixes
 
 - **World-map pins:** the teardrop, numbered route circles, and their numbers now stay at the intended size on the zone and continent maps. They no longer grow with map zoom, maximize, or a map switch, and they stay on the same map spots.
+- **Item-started quests:** Pick Up no longer lists quests that start from a bag item, such as Merrick's Bow in Duskwood, until that starter item is in your bags. After you accept the quest, Questing and Turn In still work as usual.
 
 ### Install
 

@@ -16,6 +16,7 @@ local BASE_BEFORE = {
 }
 
 local BASE_AFTER = {
+    "Data/ItemStarts.lua",
     "Data/Sources/Own.lua",
     "Data/Sources/Player.lua",
     "Data/Data.lua",
