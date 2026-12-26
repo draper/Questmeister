@@ -492,7 +492,6 @@ QM.readLiveQuestLog = function()
         NAV.byID[18],
         {
             questID = 2040,
-            title = "Underground Assault",
             zone = "Stormwind City",
             objectives = { { text = "Sneed's Shredder slain: 0/1", have = 0, need = 1, finished = false, type = "monster" } },
         },
@@ -528,7 +527,7 @@ for _, block in ipairs(dungeonBlocks) do
     if block.type == "list" and block.key == "quest" then
         for _, row in ipairs(block.rows) do
             if row.key == 2040 and row.group == "Dungeons" then
-                dungeonQuest = true
+                dungeonQuest = row.what and row.what.text == "Underground Assault"
                 dungeonProgress = row.progress and row.progress[1] == 0 and row.progress[2] == 1
             end
         end

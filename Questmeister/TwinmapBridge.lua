@@ -917,13 +917,26 @@ function Bridge.panelQuestList(groups)
                 for _, item in ipairs(group.questRows or {}) do
                     local qid = item.qid or item.questID
                     local live = qid and liveByID[qid]
-                    addQuestRow(rows, seen, live or {
-                        questID = qid,
-                        title = item.name or item.title,
-                        level = item.level,
-                        objectives = item.objectives,
-                        isElite = item.isElite,
-                    }, "Dungeons")
+                    local row = live
+                    if live and (type(live.title) ~= "string" or live.title == "") then
+                        row = {
+                            questID = live.questID or qid,
+                            title = item.name or item.title,
+                            level = live.level or item.level,
+                            objectives = live.objectives,
+                            isElite = live.isElite,
+                            zone = live.zone,
+                        }
+                    elseif not live then
+                        row = {
+                            questID = qid,
+                            title = item.name or item.title,
+                            level = item.level,
+                            objectives = item.objectives,
+                            isElite = item.isElite,
+                        }
+                    end
+                    addQuestRow(rows, seen, row, "Dungeons")
                 end
             end
         end
