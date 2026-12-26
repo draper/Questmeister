@@ -554,6 +554,38 @@ end
 local objGuide = gdef.guide()
 ok(objGuide and objGuide.steps[1].lines[1].kind == "kill", "a guided objective keeps the kill sign")
 
+-- A later objective stop is signed go until it becomes current. Advancing must
+-- rebuild the guide so Twinmap rereads the kill, collect, or use sign.
+NAV.G.st = {
+    stops = {
+        { map = 1429, x = 0.482, y = 0.429, title = "A Threat Within (giver)", verb = "pickup", questID = 783 },
+        { map = 1429, x = 0.475, y = 0.352, title = "Kobold Camp Cleanup", verb = "go", questID = 7 },
+    },
+    idx = 1,
+    stage = "pickup",
+    qid = 783,
+    title = "A Threat Within",
+    objCls = nil,
+}
+B.flushNow()
+local laterGuide = gdef.guide()
+ok(laterGuide and laterGuide.steps[2].lines[1].kind == "go", "a later objective stop stays signed go until it is current")
+mock.changed = {}
+NAV.G.st.idx = 2
+NAV.G.st.stage = "questing"
+NAV.G.st.qid = 7
+NAV.G.st.objCls = "monster"
+NAV.G.refresh()
+local rebuiltGuide = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "guides" and c.what == "guide" then
+        rebuiltGuide = true
+    end
+end
+ok(rebuiltGuide, "advancing onto an objective rebuilds the guide")
+local advancedGuide = gdef.guide()
+ok(advancedGuide and advancedGuide.steps[2].lines[1].kind == "kill", "the current objective step uses the kill sign")
+
 mock.changed = {}
 B.flushNow()
 mock.changed = {}

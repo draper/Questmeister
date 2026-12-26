@@ -199,7 +199,8 @@ function Bridge.guideSig()
     local parts = {}
     for i, step in ipairs(steps) do
         local p = step.place or {}
-        parts[#parts + 1] = string.format("%d:%s:%.4f:%.4f:%s", i, tostring(p.map or ""), p.x or 0, p.y or 0, step.title)
+        local sign = step.lines and step.lines[1] and step.lines[1].kind or ""
+        parts[#parts + 1] = string.format("%d:%s:%.4f:%.4f:%s:%s", i, tostring(p.map or ""), p.x or 0, p.y or 0, step.title, tostring(sign))
     end
     return table.concat(parts, ">")
 end
