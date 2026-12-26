@@ -64,7 +64,13 @@ local function newMock()
                 mock.changed[#mock.changed + 1] = { kind = kind, key = key, what = what }
             end,
             IsShown = function()
-                return mock.panelShown ~= false
+                if kind == "panels" then
+                    return mock.panelShown ~= false
+                end
+                if kind == "marks" then
+                    return mock.marksShown ~= false
+                end
+                return true
             end,
         }
         mock[kind][key] = h
@@ -174,6 +180,8 @@ local groups = {
     },
 }
 
+local stripCalls = 0
+local stripState
 local NAV = {
     trip = {
         stops = {
@@ -255,6 +263,10 @@ local NAV = {
     },
     Recalc = function()
         QM_NAV_RECALC = (QM_NAV_RECALC or 0) + 1
+    end,
+    StripCompute = function()
+        stripCalls = stripCalls + 1
+        return stripState
     end,
     turnInStop = function(qid)
         return { map = 1429, x = 0.481, y = 0.416, title = "turn-in " .. tostring(qid) }
@@ -493,19 +505,25 @@ ok(not panelOnMove, "guide refresh does not rebuild the Quest Listing panel")
 
 -- Closed Questmeister UI: Twinmap panel still refreshes when it is shown.
 mock.panelShown = false
+mock.marksShown = true
+groups[1].recs[1].questID = 785
 mock.changed = {}
 fireEvent("QUEST_LOG_UPDATE")
 fireEvent("PLAYER_XP_UPDATE")
-local hiddenRefresh = false
+local hiddenRefresh, hiddenMarks = false, false
 for _, c in ipairs(mock.changed) do
     if c.kind == "panels" then
         hiddenRefresh = true
+    elseif c.kind == "marks" then
+        hiddenMarks = true
     end
 end
 ok(not hiddenRefresh, "a hidden Twinmap panel does not refresh")
+ok(hiddenMarks, "pickup marks still refresh while the Quest Listing panel is hidden")
 
 mock.panelShown = true
 mock.changed = {}
+stripCalls = 0
 fireEvent("QUEST_LOG_UPDATE")
 fireEvent("ZONE_CHANGED_NEW_AREA")
 fireEvent("PLAYER_XP_UPDATE")
@@ -516,6 +534,7 @@ for _, c in ipairs(mock.changed) do
     end
 end
 ok(shownRefresh, "quest, zone and XP events refresh the shown Twinmap panel while Questmeister UI is closed")
+ok(stripCalls > 0, "a closed-UI panel refresh recomputes the turn-in strip")
 
 -- Review fixes: objective signs, live progress, pickup marks, dungeon rows.
 NAV.G.st = {

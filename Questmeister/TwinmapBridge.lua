@@ -381,8 +381,8 @@ local function setAddonPin(map, x, y, title)
     if ok and uid then
         Bridge.addonUid = uid
         if type(tt.SetCrazyArrow) == "function" then
-            pcall(tt.SetCrazyArrow, tt, uid, 15, title)
-            Bridge.addonArrow = true
+            local aimed = pcall(tt.SetCrazyArrow, tt, uid, 15, title)
+            Bridge.addonArrow = aimed and true or nil
         elseif type(tt.SetClosestWaypoint) == "function" then
             pcall(tt.SetClosestWaypoint, tt, false)
         end
@@ -1196,12 +1196,20 @@ end
 
 local panel, guide, marksTrip, marksPicks
 
+local function refreshStrip()
+    if NAV and type(NAV.StripCompute) == "function" then
+        local here = NAV.playerPos and NAV.playerPos() or nil
+        pcall(NAV.StripCompute, nil, here)
+    end
+end
+
 local function flushPanel()
     Bridge.panelQueued = false
     if inCombat() then
         Bridge.combatWait = true
         return
     end
+    refreshStrip()
     if panel and panel.Changed then
         panel:Changed()
     end
@@ -1394,12 +1402,26 @@ local function panelShown()
     return panel and type(panel.IsShown) == "function" and panel:IsShown()
 end
 
-function Bridge.queuePanelIfShown()
-    if not panelShown() then
-        return
+local function marksShown()
+    local function shown(handle)
+        if not handle then
+            return false
+        end
+        if type(handle.IsShown) ~= "function" then
+            return true
+        end
+        return handle:IsShown() and true or false
     end
-    Bridge.queuePanel()
-    Bridge.queueMarks()
+    return shown(marksTrip) or shown(marksPicks)
+end
+
+function Bridge.queuePanelIfShown()
+    if panelShown() then
+        Bridge.queuePanel()
+    end
+    if marksShown() then
+        Bridge.queueMarks()
+    end
 end
 
 if type(CreateFrame) == "function" then
