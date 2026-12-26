@@ -109,7 +109,7 @@ S.QuestFacts = {
     specialFlags = "number?", sourceItemId = "number?", requiredSourceItems = "{number}?", objectiveLines = "string?",
     dungeon = "{Spot}?", raceMask = "number?", classMask = "number?", faction = "string?",
     questZone = "number?", available = "string?", levelBand = "number?", source = "string?",
-    races = "{string}?", classes = "{string}?",
+    races = "{string}?", classes = "{string}?", itemStarted = "boolean?",
     rules = { questId = positiveInt, tag = oneOf({ elite = 1, dungeon = 1, raid = 1 }), faction = FACTION },
 }
 S.AuditStore = { chars = "table" }

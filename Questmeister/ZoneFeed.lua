@@ -387,6 +387,26 @@ function ZF.zoneFeedPlayerIdentity()
     return faction, public(race), public(class)
 end
 
+-- How many of a starter item the player holds. ctx.bags wins in tests; otherwise GetItemCount.
+function ZF.starterItemCount(itemId, ctx)
+    itemId = tonumber(itemId)
+    if not itemId or itemId <= 0 then
+        return 0
+    end
+    if ctx and type(ctx.bags) == "table" then
+        return tonumber(ctx.bags[itemId]) or 0
+    end
+    if type(GetItemCount) == "function" then
+        local n = public(pcallVal(GetItemCount, itemId))
+        return tonumber(n) or 0
+    end
+    if C_Item and type(C_Item.GetItemCount) == "function" then
+        local n = public(pcallVal(C_Item.GetItemCount, itemId))
+        return tonumber(n) or 0
+    end
+    return 0
+end
+
 -- Full eligibility for one quest using our Tier 1 tables and Logic/Eligible.lua.
 -- Returns ok, reason.
 function ZF.zoneFeedEligible(entry, ctx)
@@ -402,6 +422,14 @@ function ZF.zoneFeedEligible(entry, ctx)
     local avail = (entry.available ~= nil) and entry.available or (f and f.available)
     if avail == "no" then
         return false, "not available"
+    end
+    -- Item-started / mob-drop quests have no stationary giver. Keep them out of Pick Up
+    -- until the starter item is in the bags; once accepted they follow Questing / Turn In.
+    if f and f.itemStarted then
+        local itemId = f.sourceItemId
+        if not itemId or ZF.starterItemCount(itemId, ctx) <= 0 then
+            return false, "item-started"
+        end
     end
     local lvl = ctx.level or 1
     local req = entry.req or (f and f.requiredLevel) or 0
@@ -1132,7 +1160,7 @@ end
 
 -- Forget the ranked result when something that changes it happens.
 ZF.zoneFeedEvents = CreateFrame("Frame")
-for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION" }) do
+for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE", "BAG_UPDATE_DELAYED" }) do
     pcall(ZF.zoneFeedEvents.RegisterEvent, ZF.zoneFeedEvents, eventName)
 end
 ZF.zoneFeedEvents:SetScript("OnEvent", function()
@@ -1190,7 +1218,16 @@ function ZF.filterCandidates(list)
         if row.questID then inLog[row.questID] = true end
     end
     local faction, race, class = ZF.zoneFeedPlayerIdentity()
-    local state = { level = level, completed = completed, inLog = inLog }
+    local bags = {}
+    local starts = QM.Data and QM.Data.ItemStarts
+    if type(starts) == "table" then
+        for _, itemId in pairs(starts) do
+            if type(itemId) == "number" and itemId > 0 then
+                bags[itemId] = ZF.starterItemCount(itemId)
+            end
+        end
+    end
+    local state = { level = level, completed = completed, inLog = inLog, bags = bags }
     local player = { level = level, completed = completed, faction = faction, race = race, class = class }
     local kept = {}
     for _, c in ipairs(list) do

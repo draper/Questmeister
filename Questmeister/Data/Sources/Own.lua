@@ -145,7 +145,7 @@ function Own.Decode(questId, raw)
     local levelBand = num(f[11])
     local name = (f[12] and f[12] ~= "") and f[12] or nil
     local objText = (f[13] and f[13] ~= "") and f[13] or nil
-    return {
+    local facts = {
         questId = questId,
         name = name,
         level = level,
@@ -167,6 +167,14 @@ function Own.Decode(questId, raw)
         tag = str(f[20]),
         source = "own",
     }
+    -- Item-started / mob-drop quests: no stationary giver. sourceItemId 0 means the ID is unknown.
+    local starts = QM.Data and QM.Data.ItemStarts
+    local startItem = starts and starts[questId]
+    if startItem ~= nil then
+        facts.itemStarted = true
+        if startItem > 0 then facts.sourceItemId = startItem end
+    end
+    return facts
 end
 
 -- Cached O(1) Facts lookup for one questId.

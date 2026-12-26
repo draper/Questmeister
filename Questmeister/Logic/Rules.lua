@@ -54,7 +54,7 @@ end
 
 -- Checks one QuestFacts against the rules. state = { level, completed = set, inLog = set,
 -- hidden = set? }. Returns true, or false and the rule: completed, level, dungeon, elite, gray,
--- hidden, unavailable, prereq, exclusive. Danger (deaths per hour) is checked after the estimate.
+-- hidden, unavailable, prereq, exclusive, materials, item. Danger (deaths per hour) is checked after the estimate.
 function Rules.Check(f, state, rules)
     rules = rules or Rules.defaults
     local id = f.questId
@@ -77,6 +77,12 @@ function Rules.Check(f, state, rules)
         end
     end
     if Rules.NeedsMaterials(f, state) then return false, "materials" end
+    -- Item-started quests are not Pick Up candidates until the starter item is in the bags.
+    if not inLog and f.itemStarted then
+        local itemId = f.sourceItemId
+        local bags = state.bags or {}
+        if not itemId or (bags[itemId] or 0) <= 0 then return false, "item" end
+    end
     return true
 end
 
