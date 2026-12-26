@@ -20,13 +20,26 @@ end
 QM.asNumber = function(v) return tonumber(v) end
 QM.playerLevelNow = function() return 30 end
 QM.db = function() return { settings = {} } end
+local frames = {}
 CreateFrame = function()
-    return { RegisterEvent = function() end, SetScript = function() end, Hide = function() end, Show = function() end }
+    local f = { events = {}, scripts = {} }
+    f.RegisterEvent = function(self, event) self.events[event] = true end
+    f.SetScript = function(self, name, fn) self.scripts[name] = fn end
+    f.Hide = function() end
+    f.Show = function() end
+    frames[#frames + 1] = f
+    return f
 end
 
 local bagCounts = {}
 GetItemCount = function(itemId)
     return bagCounts[itemId] or 0
+end
+
+local refreshed = 0
+Questmeister = Questmeister or {}
+Questmeister.RefreshQuestLog = function()
+    refreshed = refreshed + 1
 end
 
 local zfChunk = assert(loadfile(REPO .. "/Questmeister/ZoneFeed.lua"))
@@ -124,6 +137,47 @@ for qid, itemId in pairs(Starts) do
     end
 end
 ok(leakHidden >= 90, "recorded item-started quests are hidden from Pick Up with empty bags (" .. leakHidden .. ")")
+
+local zfFrame
+for _, frame in ipairs(frames) do
+    if frame.events.BAG_UPDATE_DELAYED and frame.scripts.OnEvent then
+        zfFrame = frame
+        break
+    end
+end
+ok(zfFrame ~= nil, "Zone Feed listens for BAG_UPDATE_DELAYED")
+ok(zfFrame and not zfFrame.events.BAG_UPDATE, "Zone Feed does not refresh on every BAG_UPDATE")
+
+local function fireBagDelayed()
+    zfFrame.scripts.OnEvent(zfFrame, "BAG_UPDATE_DELAYED")
+end
+
+bagCounts = {}
+ZF.heldStarterSig = ZF.starterItemSignature()
+ZF.zoneFeedCache.signature = "cached"
+refreshed = 0
+fireBagDelayed()
+ok(refreshed == 0 and ZF.zoneFeedCache.signature == "cached",
+    "an ordinary bag update with no starter-item change does not refresh Pick Up")
+
+bagCounts = { [281142] = 1 }
+fireBagDelayed()
+ok(refreshed == 1 and ZF.zoneFeedCache.signature == nil,
+    "looting Merrick's Bow refreshes the open Pick Up panel")
+ok(ZF.zoneFeedEligible(entry96138, {
+    level = 30, gray = ZF.zoneFeedGrayLevel(30), inLog = {}, completed = {},
+    haveCompletedList = true, faction = "A", race = "Human", class = "WARRIOR",
+}) == true, "after the bag refresh, 96138 is eligible for Pick Up")
+
+ZF.zoneFeedCache.signature = "cached-again"
+fireBagDelayed()
+ok(refreshed == 1 and ZF.zoneFeedCache.signature == "cached-again",
+    "a second bag update with the same starter item does not refresh again")
+
+bagCounts = {}
+fireBagDelayed()
+ok(refreshed == 2 and ZF.zoneFeedCache.signature == nil,
+    "losing the starter item refreshes Pick Up so 96138 can hide again")
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

@@ -407,6 +407,26 @@ function ZF.starterItemCount(itemId, ctx)
     return 0
 end
 
+-- Compact signature of starter items currently in the bags. Used to skip Pick Up
+-- refreshes when an ordinary bag move did not change any item-started quest.
+function ZF.starterItemSignature()
+    local starts = QM.Data and QM.Data.ItemStarts
+    if type(starts) ~= "table" then
+        return ""
+    end
+    local parts = {}
+    for _, itemId in pairs(starts) do
+        if type(itemId) == "number" and itemId > 0 then
+            local n = ZF.starterItemCount(itemId)
+            if n > 0 then
+                parts[#parts + 1] = tostring(itemId) .. ":" .. tostring(n)
+            end
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ",")
+end
+
 -- Full eligibility for one quest using our Tier 1 tables and Logic/Eligible.lua.
 -- Returns ok, reason.
 function ZF.zoneFeedEligible(entry, ctx)
@@ -724,8 +744,10 @@ function ZF.zoneFeedCompute(logRows)
     local sig = table.concat({
         level, completedCount, table.concat(logSig, ","), tostring(zoneArea), tostring(uiMap), spot, goal, tostring(goalFaction),
         tostring(dungeonQuestsIncluded()), tostring(gearSafeForElites()), tostring(NAV.QT and NAV.QT.rev or 0),
+        ZF.starterItemSignature(),
     }, "|")
     if c.result and c.signature == sig then
+        ZF.heldStarterSig = ZF.starterItemSignature()
         return c.result
     end
     local pFaction, pRace, pClass = ZF.zoneFeedPlayerIdentity()
@@ -827,6 +849,7 @@ function ZF.zoneFeedCompute(logRows)
     }
     c.result = result
     c.signature = sig
+    ZF.heldStarterSig = ZF.starterItemSignature()
     return result
 end
 
@@ -1160,10 +1183,25 @@ end
 
 -- Forget the ranked result when something that changes it happens.
 ZF.zoneFeedEvents = CreateFrame("Frame")
-for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE", "BAG_UPDATE_DELAYED" }) do
+for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE_DELAYED" }) do
     pcall(ZF.zoneFeedEvents.RegisterEvent, ZF.zoneFeedEvents, eventName)
 end
-ZF.zoneFeedEvents:SetScript("OnEvent", function()
+-- ItemStarts.lua loads after this file, so the held-starter snapshot is taken
+-- on the first bag event rather than at load.
+ZF.heldStarterSig = nil
+ZF.zoneFeedEvents:SetScript("OnEvent", function(_, event)
+    if event == "BAG_UPDATE_DELAYED" then
+        -- Ordinary bag moves do not change Pick Up. Refresh only when a starter
+        -- item is gained or lost, so an open Three Lanes panel updates at once.
+        local sig = ZF.starterItemSignature()
+        if ZF.heldStarterSig ~= nil and sig == ZF.heldStarterSig then
+            return
+        end
+        ZF.heldStarterSig = sig
+        ZF.zoneFeedCache.signature = nil
+        ZF.zoneFeedRefreshQuestLog()
+        return
+    end
     ZF.zoneFeedCache.signature = nil
 end)
 
