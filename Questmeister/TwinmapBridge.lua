@@ -1333,7 +1333,7 @@ end
 
 if me.Panel then
     panel = me:Panel(PANEL_KEY, {
-        title = "Quest Listing",
+        title = "Questmeister",
         about = "Questmeister's Three Lanes: Turn In, Questing and Pick Up, with the level-up strip.",
         empty = "Questmeister has no quests to show yet.",
         build = function()

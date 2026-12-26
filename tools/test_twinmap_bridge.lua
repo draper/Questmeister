@@ -429,7 +429,8 @@ NAV.trip.levelAt = 3
 NAV.posOf = { [783] = 1, [7] = 2 }
 ok(mock.panels["three-lanes"] ~= nil, "panel key is three-lanes")
 local pdef = mock.panels["three-lanes"] and mock.panels["three-lanes"].def
-ok(pdef and type(pdef.build) == "function", "Quest Listing panel is registered")
+ok(pdef and type(pdef.build) == "function", "Questmeister panel is registered")
+ok(pdef and pdef.title == "Questmeister", "panel title is Questmeister")
 ok(pdef.act == nil, "panel has no act function")
 ok(pdef.empty == "Questmeister has no quests to show yet.", "panel empty text matches the spec")
 local blocks = pdef.build()
