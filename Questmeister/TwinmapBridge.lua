@@ -316,12 +316,16 @@ end
 
 local function clearAddonPin()
     local tt = waypointAddon()
-    if type(tt) == "table" and Bridge.addonUid then
+    if type(tt) == "table" and Bridge.addonUid and Bridge.addonUid ~= true then
         if type(tt.RemoveWaypoint) == "function" then
             pcall(tt.RemoveWaypoint, tt, Bridge.addonUid)
         end
-        Bridge.addonUid = nil
+        if Bridge.addonArrow and type(tt.ClearCrazyArrow) == "function" then
+            pcall(tt.ClearCrazyArrow, tt)
+        end
     end
+    Bridge.addonUid = nil
+    Bridge.addonArrow = nil
 end
 
 function Bridge.clearPin()
@@ -365,11 +369,22 @@ local function setAddonPin(map, x, y, title)
         return false
     end
     clearAddonPin()
-    local ok, uid = pcall(tt.AddWaypoint, tt, map, x, y, { title = title, from = "Questmeister" })
-    if ok then
-        Bridge.addonUid = uid or true
-        if type(tt.SetClosestWaypoint) == "function" then
-            pcall(tt.SetClosestWaypoint, tt)
+    -- Public waypoint API: AddWaypoint returns a uid, and SetCrazyArrow points
+    -- the arrow at that uid. Coordinates are 0..1.
+    local ok, uid = pcall(tt.AddWaypoint, tt, map, x, y, {
+        title = title,
+        source = "Questmeister",
+        from = "Questmeister",
+        persistent = false,
+        silent = true,
+    })
+    if ok and uid then
+        Bridge.addonUid = uid
+        if type(tt.SetCrazyArrow) == "function" then
+            pcall(tt.SetCrazyArrow, tt, uid, 15, title)
+            Bridge.addonArrow = true
+        elseif type(tt.SetClosestWaypoint) == "function" then
+            pcall(tt.SetClosestWaypoint, tt, false)
         end
         return true
     end
@@ -1375,6 +1390,18 @@ if Questmeister and type(Questmeister.RefreshQuestLog) == "function" then
     end
 end
 
+local function panelShown()
+    return panel and type(panel.IsShown) == "function" and panel:IsShown()
+end
+
+function Bridge.queuePanelIfShown()
+    if not panelShown() then
+        return
+    end
+    Bridge.queuePanel()
+    Bridge.queueMarks()
+end
+
 if type(CreateFrame) == "function" then
     local watch = CreateFrame("Frame")
     pcall(watch.RegisterEvent, watch, "PLAYER_REGEN_ENABLED")
@@ -1383,6 +1410,26 @@ if type(CreateFrame) == "function" then
             Bridge.combatWait = false
             Bridge.refreshAll()
         end
+    end)
+
+    -- Questmeister's own refresh returns early while its frames are hidden.
+    -- The second-screen panel still needs quest, XP, zone and trip updates.
+    local live = CreateFrame("Frame")
+    for _, eventName in ipairs({
+        "QUEST_LOG_UPDATE",
+        "QUEST_ACCEPTED",
+        "QUEST_REMOVED",
+        "QUEST_TURNED_IN",
+        "ZONE_CHANGED",
+        "ZONE_CHANGED_NEW_AREA",
+        "PLAYER_XP_UPDATE",
+        "PLAYER_LEVEL_UP",
+        "PLAYER_ENTERING_WORLD",
+    }) do
+        pcall(live.RegisterEvent, live, eventName)
+    end
+    live:SetScript("OnEvent", function()
+        Bridge.queuePanelIfShown()
     end)
 end
 

@@ -63,6 +63,9 @@ local function newMock()
             Changed = function(self, what)
                 mock.changed[#mock.changed + 1] = { kind = kind, key = key, what = what }
             end,
+            IsShown = function()
+                return mock.panelShown ~= false
+            end,
         }
         mock[kind][key] = h
         return h
@@ -102,14 +105,40 @@ UiMapPoint = {
     end,
 }
 
+local eventFrames = {}
+function CreateFrame()
+    local f = { events = {}, scripts = {} }
+    function f:RegisterEvent(event) self.events[event] = true end
+    function f:SetScript(which, fn) self.scripts[which] = fn end
+    eventFrames[#eventFrames + 1] = f
+    return f
+end
+
+local function fireEvent(event)
+    for _, f in ipairs(eventFrames) do
+        if f.events[event] and f.scripts.OnEvent then
+            f.scripts.OnEvent(f, event)
+        end
+    end
+end
+
 local waypointAdds = {}
 _G["Tom" .. "Tom"] = {
     AddWaypoint = function(_, map, x, y, opts)
-        waypointAdds[#waypointAdds + 1] = { map = map, x = x, y = y, title = opts and opts.title }
+        waypointAdds[#waypointAdds + 1] = { op = "add", map = map, x = x, y = y, title = opts and opts.title, source = opts and opts.source }
         return "wp1"
     end,
-    RemoveWaypoint = function()
-        waypointAdds[#waypointAdds + 1] = { op = "remove" }
+    SetCrazyArrow = function(_, uid, dist, title)
+        waypointAdds[#waypointAdds + 1] = { op = "arrow", uid = uid, dist = dist, title = title }
+    end,
+    SetClosestWaypoint = function(_, verbose)
+        waypointAdds[#waypointAdds + 1] = { op = "closest", verbose = verbose }
+    end,
+    RemoveWaypoint = function(_, uid)
+        waypointAdds[#waypointAdds + 1] = { op = "remove", uid = uid }
+    end,
+    ClearCrazyArrow = function()
+        waypointAdds[#waypointAdds + 1] = { op = "cleararrow" }
     end,
 }
 
@@ -335,6 +364,16 @@ for _, c in ipairs(pinCalls) do
 end
 ok(setsAfter == setsBefore, "unchanged active stop does not set the pin again")
 ok(#waypointAdds == addsBefore, "unchanged active stop does not add another waypoint")
+local pointed = false
+for _, c in ipairs(waypointAdds) do
+    if c.op == "arrow" and c.uid == "wp1" then
+        pointed = true
+    end
+    if c.op == "closest" and c.verbose == nil then
+        ok(false, "waypoint arrow is not aimed with an empty closest call")
+    end
+end
+ok(pointed, "the active stop waypoint is aimed with its uid")
 
 NAV.trip.stops = {}
 B.syncPin()
@@ -345,6 +384,16 @@ for _, c in ipairs(pinCalls) do
     end
 end
 ok(cleared, "ending the trip clears the native map pin")
+local removed, arrowCleared = false, false
+for _, c in ipairs(waypointAdds) do
+    if c.op == "remove" and c.uid == "wp1" then
+        removed = true
+    end
+    if c.op == "cleararrow" then
+        arrowCleared = true
+    end
+end
+ok(removed and arrowCleared, "ending the trip removes the waypoint and clears the arrow")
 
 -- Marks: Zone Feed percents become 0-1; trip stops stay 0-1.
 NAV.trip.stops = {
@@ -441,6 +490,32 @@ for _, c in ipairs(mock.changed) do
     end
 end
 ok(not panelOnMove, "guide refresh does not rebuild the Quest Listing panel")
+
+-- Closed Questmeister UI: Twinmap panel still refreshes when it is shown.
+mock.panelShown = false
+mock.changed = {}
+fireEvent("QUEST_LOG_UPDATE")
+fireEvent("PLAYER_XP_UPDATE")
+local hiddenRefresh = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "panels" then
+        hiddenRefresh = true
+    end
+end
+ok(not hiddenRefresh, "a hidden Twinmap panel does not refresh")
+
+mock.panelShown = true
+mock.changed = {}
+fireEvent("QUEST_LOG_UPDATE")
+fireEvent("ZONE_CHANGED_NEW_AREA")
+fireEvent("PLAYER_XP_UPDATE")
+local shownRefresh = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "panels" then
+        shownRefresh = true
+    end
+end
+ok(shownRefresh, "quest, zone and XP events refresh the shown Twinmap panel while Questmeister UI is closed")
 
 -- Review fixes: objective signs, live progress, pickup marks, dungeon rows.
 NAV.G.st = {
