@@ -905,10 +905,20 @@ function Bridge.panelQuestList(groups)
         local okD, res = pcall(QM.Dungeons.collectForLane, "quest", { logRows = okLog and logRows or {} })
         if okD and res then
             dgQids = res.qids
+            local liveByID = {}
+            if okLog and type(logRows) == "table" then
+                for _, row in ipairs(logRows) do
+                    if row.questID then
+                        liveByID[row.questID] = row
+                    end
+                end
+            end
             for _, group in ipairs(res.groups or {}) do
                 for _, item in ipairs(group.questRows or {}) do
-                    addQuestRow(rows, seen, {
-                        questID = item.qid or item.questID,
+                    local qid = item.qid or item.questID
+                    local live = qid and liveByID[qid]
+                    addQuestRow(rows, seen, live or {
+                        questID = qid,
                         title = item.name or item.title,
                         level = item.level,
                         objectives = item.objectives,
@@ -1008,6 +1018,12 @@ function Bridge.panelPickList(groups)
                     local qid = rec.qid or rec.questID
                     if qid and #rows < MAX_ROWS then
                         local place = giverPlace(rec)
+                        if not place and NAV and NAV.pickupStop then
+                            local okStop, stop = pcall(NAV.pickupStop, qid, rec.name or rec.title)
+                            if okStop and stop then
+                                place = Bridge.place(stop.map, stop.x, stop.y, false)
+                            end
+                        end
                         rows[#rows + 1] = {
                             key = qid,
                             what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },

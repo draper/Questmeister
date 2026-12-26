@@ -486,6 +486,24 @@ for _, c in ipairs(mock.changed) do
 end
 ok(picksChanged, "Zone Feed pickup changes refresh pickup marks")
 
+QM.readLiveQuestLog = function()
+    return {
+        groups[1].rows[1],
+        NAV.byID[18],
+        {
+            questID = 2040,
+            title = "Underground Assault",
+            zone = "Stormwind City",
+            objectives = { { text = "Sneed's Shredder slain: 0/1", have = 0, need = 1, finished = false, type = "monster" } },
+        },
+    }
+end
+NAV.pickupStop = function(qid)
+    if qid == 2041 then
+        return { map = 1436, x = 0.424, y = 0.717, title = "The Dead Fields" }
+    end
+    return nil
+end
 QM.Dungeons = {
     collectForLane = function(lane)
         if lane == "quest" then
@@ -497,7 +515,7 @@ QM.Dungeons = {
         if lane == "pick" then
             return {
                 qids = { [2041] = true },
-                groups = { { pickRows = { { qid = 2041, name = "The Dead Fields" } } } },
+                groups = { { pickRows = { { qid = 2041, name = "The Dead Fields", giver = "Gryan Stoutmantle" } } } },
             }
         end
         return nil
@@ -505,23 +523,28 @@ QM.Dungeons = {
 }
 local dungeonBlocks = pdef.build()
 local dungeonQuest, dungeonPick = false, false
+local dungeonProgress, dungeonPlace = false, false
 for _, block in ipairs(dungeonBlocks) do
     if block.type == "list" and block.key == "quest" then
         for _, row in ipairs(block.rows) do
             if row.key == 2040 and row.group == "Dungeons" then
                 dungeonQuest = true
+                dungeonProgress = row.progress and row.progress[1] == 0 and row.progress[2] == 1
             end
         end
     elseif block.type == "list" and block.key == "pick" then
         for _, row in ipairs(block.rows) do
             if row.key == 2041 and row.group == "Dungeons" then
                 dungeonPick = true
+                dungeonPlace = row.place and math.abs(row.place.x - 0.424) < 0.0001
             end
         end
     end
 end
 ok(dungeonQuest, "Questing lists dungeon quests under Dungeons")
+ok(dungeonProgress, "dungeon Questing rows keep live objective progress")
 ok(dungeonPick, "Pick Up lists dungeon quests under Dungeons")
+ok(dungeonPlace, "dungeon Pick Up rows get a giver place")
 
 -- Cap enforcement.
 local fat = {}
