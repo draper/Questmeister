@@ -4,6 +4,7 @@
 ## Author: Ed Draper
 ## Version: 0.3.4.0
 ## SavedVariables: QUESTMEISTER_DB
+## OptionalDeps: TwinmapForever
 
 Core.lua
 Chrome.lua
@@ -124,3 +125,4 @@ Logic/Stall.lua
 Logic/Explain.lua
 Logic/Optimizer.lua
 Core/Boot.lua
+TwinmapBridge.lua
