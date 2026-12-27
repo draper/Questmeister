@@ -441,6 +441,12 @@ function Bridge.bindCharacter()
         Bridge.nearbySaved = nil
     end
     Bridge.dropLeftoverPins()
+    if key and not Bridge.boundChar then
+        -- The realm name arrived after load. Let Nearby turn-ins read this
+        -- character's saved choice instead of a provisional session.
+        Bridge.nearbySession = nil
+        Bridge.nearbySaved = nil
+    end
     Bridge.boundChar = key or Bridge.boundChar
     Bridge.halted = false
     Bridge.loadChoices()
@@ -596,6 +602,17 @@ local DOT = " \194\183 "
 local LANE_OK = { turn = true, quest = true, pick = true }
 local SCOPE_OK = { zone = true, global = true }
 
+local function realmPending()
+    if Bridge.charKey and Bridge.charKey() then
+        return false
+    end
+    if type(UnitName) ~= "function" then
+        return false
+    end
+    local ok, name = pcall(UnitName, "player")
+    return ok and type(name) == "string" and name ~= ""
+end
+
 local function choiceStore()
     local db = QUESTMEISTER_DB
     if type(db) ~= "table" then
@@ -603,6 +620,11 @@ local function choiceStore()
     end
     local key = Bridge.charKey and Bridge.charKey() or nil
     if not key then
+        -- The player is known, but the realm is not. Do not read or write the
+        -- old account-wide Twinmap choices while that key is still missing.
+        if realmPending() then
+            return nil
+        end
         return db
     end
     if type(db.twinmapByChar) ~= "table" then
@@ -631,6 +653,9 @@ local function choiceStore()
 end
 
 function Bridge.loadChoices()
+    if realmPending() then
+        return
+    end
     local lane, global, nearby = "turn", false, false
     local db = choiceStore()
     if type(db) == "table" then
@@ -2244,6 +2269,9 @@ end
 
 function Bridge.resumeNearby()
     if Bridge.nearbySession then
+        return
+    end
+    if realmPending() then
         return
     end
     local ready = Bridge.sessionReady()

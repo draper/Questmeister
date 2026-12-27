@@ -353,8 +353,18 @@ ok(ran, "bridge loads while the realm name is still blank (" .. tostring(err) ..
 B = QM4.TwinmapBridge
 ok(B.charKey() == nil, "a blank realm does not become a bare character key")
 ok(B.sessionReady() == true, "the panel stays ready while the realm name is blank")
+QUESTMEISTER_DB.twinmapLane = "pick"
+QUESTMEISTER_DB.twinmapScope = "global"
+QUESTMEISTER_DB.twinmapNearby = true
+QUESTMEISTER_DB.twinmapByChar = QUESTMEISTER_DB.twinmapByChar or {}
+QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"] = { lane = "turn", scope = "zone", nearby = false }
+B.loadChoices()
+B.resumeNearby()
+ok(B.lane ~= "pick" and B.nearbyTurnIns ~= true, "a blank realm does not load the account-wide Twinmap choices")
+ok(B.nearbySession == nil, "a blank realm does not finish the Nearby turn-ins session")
 realm = "Forever"
 B.bindCharacter()
+ok(B.lane == "turn" and B.nearbyTurnIns == false, "the character choices load once the realm name is known")
 ok(B.charKey() == "Brenna-Forever", "the character key includes the realm once it is known")
 ok(B.sessionReady() == true, "the same character stays ready after the realm name appears")
 ok(QM4.NAV.trip.stops[1] and QM4.NAV.trip.stops[1].questID == 33, "a late realm name does not wipe the current trip")
