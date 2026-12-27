@@ -353,6 +353,12 @@ SlashCmdList.QUESTMEISTER = function(msg)
                 print(P .. "scale needs a number from 0.5 to 1.5 (or 50 to 150 percent), or reset. Example: /questmeister scale 0.75")
             end
         end
+    elseif msg == "walkcheck" then
+        if QM.SPFAdapter and QM.SPFAdapter.SelfTest then
+            QM.SPFAdapter.SelfTest()
+        else
+            print(P .. "walk check is not loaded")
+        end
     elseif msg == "navdebug" then
         NAV.PK.Debug()
     elseif msg == "mapdebug" then

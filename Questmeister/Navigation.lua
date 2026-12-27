@@ -208,8 +208,16 @@ function NAV.seaYards(a, b)
     return best
 end
 
--- Minutes between two points: world yards on one continent, else a flat charge.
+-- Minutes between two points: cached walk time when ready, else world yards on
+-- one continent, else a flat charge.
 function NAV.minutes(a, b, ctx)
+    local TT = QM.TravelTime
+    if TT and TT.Minutes then
+        local walked = TT.Minutes(a, b)
+        if type(walked) == "number" then
+            return walked
+        end
+    end
     local yd = NAV.yards(a, b)
     if yd then
         return yd / ZF.RUN_YARDS_PER_MIN
@@ -663,6 +671,12 @@ function NAV.order(stops)
     end)
     local ctx = { budget = 8 }
     local n = #stops
+    local TT = QM.TravelTime
+    if TT and TT.Prefetch then
+        for i = 1, n do
+            TT.Prefetch(stops[i], stops)
+        end
+    end
     local d = {}
     for i = 1, n do
         d[i] = {}

@@ -63,7 +63,7 @@ INTERNAL = [
 INTERNAL_GENERATED = [name for name in INTERNAL if not re.search("dex" + "ter|mall" + "ory|mol" + "ly", name)]
 AI_WORDS = [r"\bAI\b", r"artificial intelligence", r"\bassistants?\b", r"\bchatbots?\b", r"\bLLM\b"]
 DEV_COMMANDS = ["nav" + "debug", "nav" + "rec", "nav" + "mark", "verbose", "/questmeister plan", "/questmeister engine",
-                "/questmeister audit", "/questmeister debug", "/qm debug"]
+                "/questmeister audit", "/questmeister debug", "/qm debug", "walkcheck"]
 
 # --- toc ---------------------------------------------------------------------------------
 toc_text = read(TOC)
@@ -107,13 +107,23 @@ dev_files = [rel for rel in dev_files if rel != "README.md"]
 check(not dev_files, "no backups, archives or cache files under Questmeister/")
 
 text_ext = (".lua", ".toc", ".xml", ".md", ".txt")
+# License notices and the pin manifest must name the embedded engine's source.
+LICENSE_SCAN_SKIP = {
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.md",
+    "Routing/SPF/PINNED.txt",
+}
 third = re.compile("|".join(THIRD_PARTY), re.I)
 internal = re.compile("|".join(INTERNAL), re.I)
 internal_generated = re.compile("|".join(INTERNAL_GENERATED), re.I)
 ai_words = re.compile("|".join(AI_WORDS))
 hits = []
 for rel in shipped:
-    if not rel.endswith(text_ext) or rel == "README.md":
+    if not rel.endswith(text_ext) or rel == "README.md" or rel in LICENSE_SCAN_SKIP:
+        continue
+    # Packed walk-grid and road tables are encoded bytes; a raw substring scan
+    # matches accidental letter runs. Boot.lua is Questmeister-owned and is scanned.
+    if rel.startswith("Routing/SPF/") and rel != "Routing/SPF/Boot.lua":
         continue
     generated = rel.startswith("Data/Gen/")
     for number, line in enumerate(read(os.path.join(ADDON, rel)).splitlines(), 1):

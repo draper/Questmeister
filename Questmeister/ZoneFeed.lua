@@ -245,16 +245,27 @@ function ZF.travelMinutes(ctx, toMap, tx, ty)
     if not (toMap and tx and ty and ctx and ctx.uiMap and ctx.px and ctx.py) then
         return 8, "guess"
     end
-    if toMap == ctx.uiMap then
-        local dx, dy = tx - ctx.px, ty - ctx.py
-        return 1 + math.sqrt(dx * dx + dy * dy) * 3, "here"
-    end
     local cont1, cont2 = ZF.mapContinent(ctx.uiMap), ZF.mapContinent(toMap)
     local fx, fy, finst = ZF.worldPos(ctx.uiMap, ctx.px, ctx.py)
     local gx, gy, ginst = ZF.worldPos(toMap, tx, ty)
     local other = (finst ~= nil and ginst ~= nil and finst ~= ginst) or (cont1 ~= nil and cont2 ~= nil and cont1 ~= cont2)
     if other then
         return ZF.OTHER_CONTINENT_MIN, "other continent"
+    end
+    -- Real walk time when the cache already holds it. Pending, combat, or no path
+    -- keeps the previous same-map or straight-line estimate.
+    local TT = QM.TravelTime
+    if TT and TT.Minutes then
+        local walked = TT.Minutes(
+            { map = ctx.uiMap, x = ctx.px, y = ctx.py },
+            { map = toMap, x = tx, y = ty })
+        if type(walked) == "number" then
+            return walked, "walk"
+        end
+    end
+    if toMap == ctx.uiMap then
+        local dx, dy = tx - ctx.px, ty - ctx.py
+        return 1 + math.sqrt(dx * dx + dy * dy) * 3, "here"
     end
     if fx and gx then
         local dx, dy = gx - fx, gy - fy
@@ -744,7 +755,7 @@ function ZF.zoneFeedCompute(logRows)
     local sig = table.concat({
         level, completedCount, table.concat(logSig, ","), tostring(zoneArea), tostring(uiMap), spot, goal, tostring(goalFaction),
         tostring(dungeonQuestsIncluded()), tostring(gearSafeForElites()), tostring(NAV.QT and NAV.QT.rev or 0),
-        ZF.starterItemSignature(),
+        ZF.starterItemSignature(), tostring(QM.TravelTime and QM.TravelTime.rev or 0),
     }, "|")
     if c.result and c.signature == sig then
         ZF.heldStarterSig = ZF.starterItemSignature()
