@@ -2,7 +2,8 @@
 -- Core/Bus.lua, Core/Events.lua, the pure Data/ files and every Logic/ file must not name a game
 -- global, read the clock or files, or reach another layer except through the bus. The two game
 -- edges (Data/Game.lua, Core/Boot.lua) may call the client but never use OnUpdate. The toc loads
--- the Core and Data files after the legacy files, then only the optimizer's Logic files, Boot last.
+-- the Core and Data files after the legacy files, then only the optimizer's Logic files, Boot,
+-- then TwinmapBridge.lua last.
 -- Usage: lua5.1 tools/test_layers.lua <repo>
 
 local REPO = arg[1] or "."
@@ -192,7 +193,7 @@ do
             if line:match("^%s*Data[/\\]") then lastData = #lines end
             if line:match("^%s*Core[/\\]") or line:match("^%s*Data[/\\]") or line:match("^%s*Logic[/\\]") then
                 firstLayer = firstLayer or #lines
-            else
+            elseif line ~= "TwinmapBridge.lua" then
                 lastLegacy = #lines
             end
         end
@@ -200,7 +201,8 @@ do
     ok(logic == 0, "Questmeister.toc loads no Logic file but the optimizer's")
     ok(firstLogic == nil or firstLogic > lastData, "the optimizer's Logic files load after the Data files")
     ok(firstLayer ~= nil and firstLayer > lastLegacy, "Core and Data files load after every legacy file")
-    ok(lines[#lines] == "Core/Boot.lua", "Core/Boot.lua loads last")
+    ok(lines[#lines] == "TwinmapBridge.lua", "TwinmapBridge.lua loads last")
+    ok(lines[#lines - 1] == "Core/Boot.lua", "Core/Boot.lua loads just before TwinmapBridge.lua")
     local listed = {}
     for _, l in ipairs(lines) do listed[l] = true end
     local missing = {}

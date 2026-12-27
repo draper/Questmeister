@@ -73,8 +73,12 @@ check(fields.get("Title") == "Questmeister", "toc Title is Questmeister")
 check(fields.get("Author") == "Ed Draper", "toc Author is Ed Draper")
 check(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", fields.get("Version", "")) is not None, "toc Version has four numbers")
 check(fields.get("SavedVariables") == "QUESTMEISTER_DB", "toc SavedVariables is QUESTMEISTER_DB")
-for banned in ("OptionalDeps", "Dependencies", "RequiredDeps", "LoadOnDemand"):
+for banned in ("Dependencies", "RequiredDeps", "LoadOnDemand"):
     check(banned not in fields, "toc has no " + banned + " line")
+optional = fields.get("OptionalDeps")
+check(optional in (None, "TwinmapForever"), "toc OptionalDeps is absent or TwinmapForever")
+listed_preview = toc_files(toc_text)
+check(listed_preview and listed_preview[-1] == "TwinmapBridge.lua", "toc loads TwinmapBridge.lua last")
 check(len(fields.get("Notes", "")) > 20, "toc has a Notes line")
 
 listed = toc_files(toc_text)
