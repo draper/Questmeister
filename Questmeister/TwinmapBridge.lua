@@ -2360,6 +2360,49 @@ local function stampNextGuide(step)
     end
 end
 
+local function routableStop(stop)
+    if type(stop) ~= "table" then
+        return nil
+    end
+    if not Bridge.place(stop.map, stop.x, stop.y, false) then
+        return nil
+    end
+    return stop
+end
+
+-- A step with no place still has to go to the action on the panel. The quest-log
+-- route can send an unfinished quest to the giver, which is the wrong stop.
+local function actionStop(step)
+    if not step then
+        return nil
+    end
+    if step.action == "Turn in" and step.qid and NAV and type(NAV.turnInStop) == "function" then
+        local ok, stop = pcall(NAV.turnInStop, step.qid, step.title)
+        if ok then
+            return routableStop(stop)
+        end
+        return nil
+    end
+    if step.action == "Quest" and step.row and NAV and type(NAV.objectiveStop) == "function" then
+        local here = NAV.playerPos and NAV.playerPos() or nil
+        local ok, stop = pcall(NAV.objectiveStop, step.row, here)
+        if ok then
+            return routableStop(stop)
+        end
+        return nil
+    end
+    if step.action == "Pick up" and step.place then
+        return {
+            map = step.place.map,
+            x = step.place.x,
+            y = step.place.y,
+            title = step.title,
+            questID = step.qid,
+        }
+    end
+    return nil
+end
+
 local function routeShownStop(step)
     if not (Questmeister and type(Questmeister.RouteTo) == "function") then
         return false
@@ -2386,12 +2429,15 @@ function Bridge.routeNextStep()
     if not step then
         return false, "Nothing to do next"
     end
-    -- Go routes the place shown on the panel. A quest-log fallback can resolve a
-    -- different stop, so it is used only when the panel is not showing a place.
+    -- Go routes the place shown on the panel. When that place is missing, the
+    -- fallback stays on the same action: objective, turn-in, or pickup.
     local routed = routeShownStop(step)
-    if not routed and not step.place and step.row and type(QM.routeQuestLogRow) == "function" then
-        local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
-        routed = ok and accepted and true or false
+    if not routed and not step.place then
+        local stop = actionStop(step)
+        if stop and Questmeister and type(Questmeister.RouteTo) == "function" then
+            local ok, accepted = pcall(Questmeister.RouteTo, stop)
+            routed = ok and accepted and true or false
+        end
     end
     if not routed then
         return false, "Could not start that route"

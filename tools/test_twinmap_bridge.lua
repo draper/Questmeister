@@ -1956,26 +1956,49 @@ NAV.G.st = {
 }
 NAV.trip.stops = NAV.G.st.stops
 NAV.byID[7] = { questID = 7, title = "Kobold Camp Cleanup", zone = "Elwynn Forest" }
-local bareStep = B.nextStep()
-ok(bareStep and bareStep.stop and bareStep.place == nil,
+tripNext = B.nextStep()
+ok(tripNext and tripNext.stop and tripNext.place == nil,
     "a trip stop without coordinates has no place on Next Step")
+NAV.objectiveStop = function(row)
+    return { map = 1429, x = 0.475, y = 0.352, title = row and row.title }
+end
+Questmeister.RouteTo = function(stop)
+    Questmeister.lastGo = stop
+    if stop and math.abs((stop.x or 0) - 0.475) < 0.001 then
+        NAV.G.st = { stops = { stop }, idx = 1, stage = "quest", title = stop.title }
+        return true
+    end
+    return false, "no stop to route"
+end
+rowRouteCalls = 0
+QM.routeQuestLogRow = function()
+    rowRouteCalls = rowRouteCalls + 1
+    return true
+end
+goOk = pdef.act("go-next")
+ok(goOk ~= false and Questmeister.lastGo and math.abs((Questmeister.lastGo.x or 0) - 0.475) < 0.001,
+    "Go routes a no-place Quest step to the objective")
+ok(rowRouteCalls == 0, "Go does not send an unfinished quest to the giver")
+NAV.G.st = {
+    stops = { { title = "Kobold Camp Cleanup", questID = 7, kind2 = "obj" } },
+    idx = 1,
+    stage = "questing",
+    qid = 7,
+    title = "Kobold Camp Cleanup",
+}
+NAV.trip.stops = NAV.G.st.stops
+NAV.objectiveStop = function()
+    return nil
+end
 Questmeister.RouteTo = function()
     return false, "no stop to route"
 end
-local bareCalls = 0
-QM.routeQuestLogRow = function(row)
-    bareCalls = bareCalls + 1
-    NAV.G.st = {
-        stops = { { map = 1429, x = 0.475, y = 0.352, title = "Kobold Camp Cleanup", questID = 7 } },
-        idx = 1,
-        stage = "quest",
-        title = "Kobold Camp Cleanup",
-    }
-    return row and row.questID == 7
+goFail, goWhy = pdef.act("go-next")
+ok(goFail == false and goWhy == "Could not start that route" and rowRouteCalls == 0,
+    "Go fails a Quest step that has no objective location")
+NAV.objectiveStop = function(row)
+    return { map = 1429, x = 0.475, y = 0.352, title = row.title }
 end
-local bareGo = pdef.act("go-next")
-ok(bareGo ~= false and bareCalls == 1,
-    "Go uses the quest-log route when the shown stop has no place")
 NAV.G.st = nil
 NAV.trip.stops = {}
 
