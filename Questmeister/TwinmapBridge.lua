@@ -633,6 +633,45 @@ local function estimatePosition()
     return { uiMapId = map, map = map, x = x, y = y }
 end
 
+local function objectiveHave(obj)
+    if type(obj) ~= "table" then
+        return tonumber(obj) or 0
+    end
+    local have = tonumber(obj.have) or tonumber(obj.fulfilled) or tonumber(obj.numFulfilled)
+    if have then
+        return have
+    end
+    if obj.finished then
+        return tonumber(obj.need) or tonumber(obj.required) or 1
+    end
+    return 0
+end
+
+-- Estimate.Work looks progress up by the quest objective number, which can skip.
+-- The live list is in that same order, so a missing number is taken from the facts.
+local function objectiveProgress(row, facts)
+    local have = {}
+    local live = type(row) == "table" and row.objectives or nil
+    if type(live) ~= "table" then
+        return have
+    end
+    local factObjs = facts and facts.objectives or {}
+    for i, obj in ipairs(live) do
+        local key
+        if type(obj) == "table" then
+            key = tonumber(obj.n) or tonumber(obj.objNo)
+        end
+        if not key and type(factObjs[i]) == "table" then
+            key = tonumber(factObjs[i].n)
+        end
+        if not key and type(obj) == "table" then
+            key = tonumber(obj.index)
+        end
+        have[key or i] = objectiveHave(obj)
+    end
+    return have
+end
+
 local function estimateRows()
     if QM.readLiveQuestLog then
         local ok, rows = pcall(QM.readLiveQuestLog)
@@ -666,12 +705,7 @@ local function estimateContext()
                 complete[id] = true
             end
             if type(row.objectives) == "table" then
-                local have = {}
-                for i, obj in ipairs(row.objectives) do
-                    local key = type(obj) == "table" and tonumber(obj.index) or i
-                    have[key] = type(obj) == "table" and tonumber(obj.have) or tonumber(obj) or 0
-                end
-                progress[id] = have
+                progress[id] = objectiveProgress(row, nil)
             end
         end
     end
@@ -700,7 +734,16 @@ function Bridge.xpPerMin(qid, xp, minutes)
     if qid and Estimate and type(Estimate.Quest) == "function" and Own and type(Own.Facts) == "function" then
         local okF, facts = pcall(Own.Facts, qid)
         if okF and type(facts) == "table" then
-            local okS, score = pcall(Estimate.Quest, facts, estimateContext())
+            local ctx = estimateContext()
+            ctx.facts[qid] = facts
+            for _, row in ipairs(estimateRows()) do
+                local id = type(row) == "table" and num(row.questID or row.id)
+                if id == qid then
+                    ctx.progress[qid] = objectiveProgress(row, facts)
+                    break
+                end
+            end
+            local okS, score = pcall(Estimate.Quest, facts, ctx)
             if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
                 return score.xpPerMin
             end
@@ -2002,6 +2045,17 @@ local function wantOn(current, on)
     return on and true or false
 end
 
+local function liveQuestLog()
+    if not QM.readLiveQuestLog then
+        return nil, false
+    end
+    local ok, rows = pcall(QM.readLiveQuestLog)
+    if ok and type(rows) == "table" then
+        return rows, true
+    end
+    return nil, false
+end
+
 function Bridge.resumeNearby()
     if Bridge.nearbySession then
         return
@@ -2011,17 +2065,31 @@ function Bridge.resumeNearby()
         return
     end
     Bridge.loadChoices()
-    Bridge.nearbySession = true
     if not Bridge.nearbyTurnIns then
+        Bridge.nearbySession = true
+        return
+    end
+    local rows, logReady = liveQuestLog()
+    if QM.readLiveQuestLog and not logReady then
+        -- The first guide or panel build can run before the quest log is ready.
         return
     end
     -- After a reload the earlier trip is gone, so the snapshot is whatever is
     -- selected now. Turning Nearby turn-ins off can still restore that trip.
-    Bridge.nearbySaved = Bridge.snapshotTrip()
-    local routed = Bridge.routeNearestTurnIn()
-    if not routed then
-        Bridge.nearbySaved = nil
+    if not Bridge.nearbySaved then
+        Bridge.nearbySaved = Bridge.snapshotTrip()
     end
+    local routed = Bridge.routeNearestTurnIn()
+    if routed then
+        Bridge.nearbySession = true
+        return
+    end
+    Bridge.nearbySaved = nil
+    -- An empty log at login is not a finished answer. Try again on the next refresh.
+    if logReady and #rows == 0 then
+        return
+    end
+    Bridge.nearbySession = true
 end
 
 function Bridge.act(key, on)
@@ -2255,41 +2323,83 @@ function Bridge.nextStep()
     return nil
 end
 
-function Bridge.routeNextStep()
-    local step = Bridge.nextStep()
-    if not step then
-        return false, "Nothing to do next"
+local function rememberNextQuest(step)
+    if not (NAV and step and step.qid) then
+        return
     end
-    -- Go has to start a route to the step on the panel. Selecting the quest is
-    -- not enough: Recalc can succeed while the first stop is a different quest.
-    if Questmeister and type(Questmeister.RouteTo) == "function" and step.stop then
-        local ok, accepted = pcall(Questmeister.RouteTo, step.stop)
-        if ok and accepted then
-            Bridge.flushNow()
-            return true
-        end
+    NAV.sel = NAV.sel or {}
+    NAV.seq = (num(NAV.seq) or 0) + 1
+    local entry = NAV.sel[step.qid]
+    if type(entry) ~= "table" then
+        entry = {}
+        NAV.sel[step.qid] = entry
     end
-    if step.row and type(QM.routeQuestLogRow) == "function" then
-        local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
-        if ok and accepted then
-            Bridge.flushNow()
-            return true
-        end
+    entry.seq = NAV.seq
+    entry.title = step.title or entry.title
+    NAV.anchorQid = step.qid
+end
+
+local function stampNextGuide(step)
+    local st = NAV and NAV.G and NAV.G.st
+    if not (st and step) then
+        return
     end
-    if step.place and Questmeister and type(Questmeister.RouteTo) == "function" then
-        local ok, accepted = pcall(Questmeister.RouteTo, {
+    if step.qid then
+        st.qid = step.qid
+    end
+    if step.action == "Pick up" then
+        st.stage = "pickup"
+    elseif step.action == "Turn in" then
+        st.stage = "turnin"
+    elseif step.action == "Quest" then
+        st.stage = "questing"
+    end
+    local stop = type(st.stops) == "table" and st.stops[st.idx or 1] or nil
+    if stop and step.qid then
+        stop.questID = step.qid
+    end
+end
+
+local function routeShownStop(step)
+    if not (Questmeister and type(Questmeister.RouteTo) == "function") then
+        return false
+    end
+    local target = step.stop
+    if not target and step.place then
+        target = {
             map = step.place.map,
             x = step.place.x,
             y = step.place.y,
             title = step.title,
             questID = step.qid,
-        })
-        if ok and accepted then
-            Bridge.flushNow()
-            return true
-        end
+        }
     end
-    return false, "Could not start that route"
+    if not target then
+        return false
+    end
+    local ok, accepted = pcall(Questmeister.RouteTo, target)
+    return ok and accepted and true or false
+end
+
+function Bridge.routeNextStep()
+    local step = Bridge.nextStep()
+    if not step then
+        return false, "Nothing to do next"
+    end
+    -- Go routes the stop or place shown on the panel. A quest-log fallback can
+    -- resolve a different stop, so it is used only when the panel has no place.
+    local routed = routeShownStop(step)
+    if not routed and not step.stop and not step.place and step.row and type(QM.routeQuestLogRow) == "function" then
+        local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
+        routed = ok and accepted and true or false
+    end
+    if not routed then
+        return false, "Could not start that route"
+    end
+    rememberNextQuest(step)
+    stampNextGuide(step)
+    Bridge.flushNow()
+    return true
 end
 
 local function nextStepBlocks()

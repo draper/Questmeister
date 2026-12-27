@@ -1052,6 +1052,34 @@ pdef.act("nearby-turnins", false)
 ok(B.nearbyTurnIns == false and NAV.sel[23] == nil,
     "turning Nearby turn-ins off after a reload restores the trip from before that mode")
 
+NAV.sel = {}
+NAV.seq = 0
+NAV.anchorQid = nil
+NAV.trip.stops = {}
+NAV.G.st = nil
+B.nearbySaved = nil
+B.nearbySession = nil
+B.nearbyTurnIns = nil
+QUESTMEISTER_DB.twinmapNearby = true
+QM.readLiveQuestLog = function()
+    return {}
+end
+pdef.build()
+ok(B.nearbySession ~= true and NAV.sel[23] == nil,
+    "Nearby turn-ins waits when the quest log is still empty after a reload")
+QM.readLiveQuestLog = function()
+    return {
+        NAV.byID[18],
+        NAV.byID[21],
+        NAV.byID[22],
+        NAV.byID[23],
+    }
+end
+pdef.build()
+ok(NAV.anchorQid == 23 and NAV.sel[23] ~= nil,
+    "Nearby turn-ins routes once the quest log is ready")
+pdef.act("nearby-turnins", false)
+
 NAV.stripState.items = savedStripItems
 NAV.stripState.unknown = savedStripUnknown
 NAV.turnInStop = savedTurnInStop
@@ -1893,18 +1921,22 @@ NAV.G.Start = function() return true end
 NAV.Recalc = function()
     QM_NAV_RECALC = (QM_NAV_RECALC or 0) + 1
 end
+local rowRouteCalls = 0
 Questmeister.RouteTo = function()
     return false, "no route"
 end
 QM.routeQuestLogRow = function()
-    return false
+    rowRouteCalls = rowRouteCalls + 1
+    return true
 end
 local goFail, goWhy = pdef.act("next-go")
 ok(goFail == false and goWhy == "Could not start that route",
     "Go fails when selecting the quest does not start a route")
+ok(rowRouteCalls == 0, "Go does not follow a different quest-log stop when the shown place cannot be routed")
 Questmeister.RouteTo = function(stop)
     Questmeister.routed = (Questmeister.routed or 0) + 1
     Questmeister.lastGo = stop
+    NAV.G.st = { stops = { stop }, idx = 1, stage = "quest", title = stop and stop.title }
     return true
 end
 local goOk = pdef.act("next-go")
@@ -1912,6 +1944,8 @@ ok(goOk ~= false, "Go starts a route to the Next Step")
 ok(Questmeister.lastGo and (Questmeister.lastGo.questID == 783 or Questmeister.lastGo.title == "A Threat Within"
     or (Questmeister.lastGo.map == 1429 and math.abs((Questmeister.lastGo.x or 0) - 0.482) < 0.001)),
     "Go routes to the step shown on the panel")
+ok(NAV.G.st and NAV.G.st.qid == 783 and NAV.anchorQid == 783,
+    "Go keeps the shown quest on the route")
 
 local savedTurnGroups = QM.TurnGroups
 QM.TurnGroups = {
@@ -2050,6 +2084,27 @@ ok(seenCtx and seenCtx.progress and seenCtx.progress[18] and seenCtx.progress[18
     "the estimator sees the live objective progress")
 ok(seenCtx and seenCtx.position and seenCtx.position.uiMapId == 1429,
     "the estimator sees the player position")
+QM.Data.Own.Facts = function(qid)
+    return {
+        questId = qid,
+        xp = 625,
+        level = 5,
+        objectives = {
+            { n = 1, count = 4 },
+            { n = 3, count = 6 },
+        },
+    }
+end
+NAV.byID[18].isComplete = false
+NAV.byID[18].objectives = {
+    { have = 4, need = 4, index = 1 },
+    { have = 2, need = 6, index = 2 },
+}
+seenCtx = nil
+B.xpPerMin(18, 625, 20)
+ok(seenCtx and seenCtx.progress and seenCtx.progress[18] and seenCtx.progress[18][3] == 2
+    and seenCtx.progress[18][2] == nil,
+    "objective progress uses the quest objective number")
 QM.Data = nil
 QM.Logic = nil
 QM.readLiveQuestLog = savedReadNearest
