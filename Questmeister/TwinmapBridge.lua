@@ -625,7 +625,8 @@ local function playerInDungeon()
         if ok and mapID then
             local infoOk, info = pcall(C_Map.GetMapInfo, mapID)
             local mapType = infoOk and type(info) == "table" and info.mapType or nil
-            if mapType == 4 or mapType == 5 then
+            -- Map type 4 is a dungeon. Type 5 is a micro map and is not an instance.
+            if mapType == 4 then
                 return true
             end
         end
@@ -1169,18 +1170,26 @@ function Bridge.panelPickList(groups)
         end
     else
         local ranked = nil
+        local globalMsg = nil
+        local showElites = QM.eliteQuestsShown and QM.eliteQuestsShown() and true or false
         if NAV and NAV.TL and type(NAV.TL.globalPicks) == "function" and QM.readLiveQuestLog then
             local okLog, logRows = pcall(QM.readLiveQuestLog)
-            local okPick, list = pcall(NAV.TL.globalPicks, okLog and logRows or {}, true)
+            local okPick, list, msg = pcall(NAV.TL.globalPicks, okLog and logRows or {}, showElites)
             if okPick and type(list) == "table" then
                 ranked = list
+            elseif okPick then
+                -- The Zone Feed is not ready. Do not label a partial zone list as Global.
+                ranked = {}
+                globalMsg = msg
             end
         end
         if not ranked then
             ranked = {}
             for _, g in ipairs(groups or {}) do
                 for _, rec in ipairs(g.recs or {}) do
-                    ranked[#ranked + 1] = rec
+                    if showElites or not (rec and rec.isElite) then
+                        ranked[#ranked + 1] = rec
+                    end
                 end
             end
             table.sort(ranked, function(a, b)
@@ -1191,6 +1200,7 @@ function Bridge.panelPickList(groups)
                 return (tonumber(a and a.questID) or 0) < (tonumber(b and b.questID) or 0)
             end)
         end
+        Bridge.globalPickMsg = globalMsg
         local zoneOrder, byZone = {}, {}
         local taken = 0
         for _, rec in ipairs(ranked) do
@@ -1214,6 +1224,9 @@ function Bridge.panelPickList(groups)
         end
     end
     local showDungeons = (not zoneOnly) or playerInDungeon()
+    if Bridge.globalPickMsg then
+        showDungeons = false
+    end
     if showDungeons and dgQids and QM.Dungeons and QM.Dungeons.collectForLane then
         local okLog, logRows = pcall(QM.readLiveQuestLog)
         local okD, res = pcall(QM.Dungeons.collectForLane, "pick", { logRows = okLog and logRows or {} })
@@ -1264,6 +1277,10 @@ function Bridge.panelPickList(groups)
         end
     end
     local empty = zoneOnly and zoneEmptyText() or "No pickups found nearby."
+    if not zoneOnly and Bridge.globalPickMsg and #rows == 0 then
+        empty = Bridge.globalPickMsg
+    end
+    Bridge.globalPickMsg = nil
     if ZF and ZF.zoneFeedCache and ZF.zoneFeedCache.building then
         empty = "Zone Feed is reading Questmeister's quest list."
         feedLoading = true

@@ -883,6 +883,70 @@ for _, row in ipairs(cappedDungeon.rows or {}) do
 end
 ok(dungeonCount == 5, "dungeon pickups are capped at 5")
 ok(firstDungeon == 3006, "dungeon pickups sort by travel cost, then level, then quest id")
+
+IsInInstance = function() return false end
+C_Map = C_Map or {}
+C_Map.GetBestMapForUnit = function() return 1454 end
+C_Map.GetMapInfo = function() return { mapType = 5, name = "Orgrimmar" } end
+pdef.act("lane-pick")
+pdef.act("scope-zone")
+local microPick = pdef.build()[5]
+local microDungeon = false
+for _, row in ipairs(microPick.rows or {}) do
+    if row.group == "Dungeons" then
+        microDungeon = true
+    end
+end
+ok(not microDungeon, "a micro map does not count as being inside a dungeon")
+C_Map.GetMapInfo = function() return { mapType = 4, name = "Ragefire Chasm" } end
+local dungeonMapPick = pdef.build()[5]
+local dungeonMapShown = false
+for _, row in ipairs(dungeonMapPick.rows or {}) do
+    if row.group == "Dungeons" then
+        dungeonMapShown = true
+    end
+end
+ok(dungeonMapShown, "Zone Pick Up shows Dungeons while the player is on a dungeon map")
+C_Map.GetBestMapForUnit = nil
+C_Map.GetMapInfo = nil
+
+QM.eliteQuestsShown = function() return false end
+NAV.TL.globalPicks = function(_, showElites)
+    local list = {
+        { questID = 36, title = "Westfall Stew", zone = "Westfall", available = true, xp = 210, score = 9 },
+    }
+    if showElites then
+        list[#list + 1] = { questID = 99, title = "Elite Pick", zone = "Westfall", available = true, xp = 400, score = 20, isElite = true }
+    end
+    return list
+end
+pdef.act("scope-global")
+local eliteHidden = pdef.build()[5]
+local sawElite = false
+for _, row in ipairs(eliteHidden.rows or {}) do
+    if row.key == 99 then
+        sawElite = true
+    end
+end
+ok(not sawElite, "Global Pick Up hides elite quests when elites are hidden")
+QM.eliteQuestsShown = function() return true end
+local eliteShown = pdef.build()[5]
+local sawEliteShown = false
+for _, row in ipairs(eliteShown.rows or {}) do
+    if row.key == 99 then
+        sawEliteShown = true
+    end
+end
+ok(sawEliteShown, "Global Pick Up shows elite quests when elites are shown")
+
+NAV.TL.globalPicks = function()
+    return nil, "Reading Questmeister's quest list. Global pickups fill in within a few seconds."
+end
+local unreadGlobal = pdef.build()[5]
+ok(#unreadGlobal.rows == 0 and unreadGlobal.empty == "Reading Questmeister's quest list. Global pickups fill in within a few seconds.",
+    "Global Pick Up keeps the not-ready message instead of a partial zone list")
+NAV.TL.globalPicks = nil
+QM.eliteQuestsShown = nil
 NAV.turnInStop = savedTurnIn
 pdef.act("lane-turn")
 pdef.act("scope-zone")
