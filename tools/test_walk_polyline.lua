@@ -337,6 +337,12 @@ end
 local ekAgain = Walk.Points(EK_FROM, EK_TO)
 ok(ekAgain and #ekAgain == #ekPts, "cached EK polyline is reused")
 ok(requests == 0, "a cache hit does not search again")
+ok(ekAgain ~= ekPts and ekAgain[1] ~= ekPts[1], "a cache hit returns a fresh polyline copy")
+ekAgain[1].x = -1
+ekAgain[#ekAgain].wx = 0
+local ekThird = Walk.Points(EK_FROM, EK_TO)
+ok(ekThird and ekThird[1].x ~= -1 and ekThird[#ekThird].wx ~= 0,
+   "mutating a returned polyline does not rewrite the cache")
 Adapter.RequestPath = realRequest
 
 local zonePts = Walk.ToMap(ekPts, 1429)
@@ -404,6 +410,52 @@ ok(route.legs[1].pts and #route.legs[1].pts > 2,
    "the shared route draws the cached walking polyline (" .. tostring(route.legs[1].pts and #route.legs[1].pts) .. ")")
 local left = Route.RemainingPoints(route, false)
 ok(#left > 2, "remaining points keep the walking polyline")
+
+-- Live ends keep map fractions and world yards together. A 0.001 map shift is
+-- a few yards, so the quantized cache slot still hits.
+local liveFrom = { map = 1429, x = EK_FROM.x + 0.001, y = EK_FROM.y, wi = 0 }
+local liveTo = { map = 1453, x = EK_TO.x, y = EK_TO.y + 0.001, wi = 0, title = "Stormwind", stop = true }
+local _, liveFromWx, liveFromWy = worldFromMap(liveFrom.map, liveFrom.x, liveFrom.y)
+local _, liveToWx, liveToWy = worldFromMap(liveTo.map, liveTo.x, liveTo.y)
+liveFrom.wx, liveFrom.wy = liveFromWx, liveFromWy
+liveTo.wx, liveTo.wy = liveToWx, liveToWy
+local snapped = Route.Build(liveFrom, { liveTo }, { idx = 1, path = fallback, how = "direct", yards = 700 })
+local snapPts = snapped.legs[1].pts
+ok(snapPts and #snapPts > 2, "the live-end route still uses the cached walking polyline")
+ok(snapPts and snapPts[1] and math.abs((snapPts[1].x or 0) - liveFrom.x) < 0.0001
+   and math.abs((snapPts[1].wx or 0) - liveFromWx) < 1,
+   "the drawn start keeps the live map fraction and world yards together")
+ok(snapPts and snapPts[#snapPts] and math.abs((snapPts[#snapPts].y or 0) - liveTo.y) < 0.0001
+   and math.abs((snapPts[#snapPts].wy or 0) - liveToWy) < 1,
+   "the drawn end keeps the live map fraction and world yards together")
+
+-- Fractions-only ends: world yards must be rebuilt from the rewritten map position.
+local seeded = {
+    from = { map = 1429, x = EK_FROM.x, y = EK_FROM.y, wx = EK_FROM.wx, wy = EK_FROM.wy, wi = 0 },
+    legs = { {
+        mode = "walk",
+        from = { map = 1429, x = EK_FROM.x, y = EK_FROM.y, wx = EK_FROM.wx, wy = EK_FROM.wy, wi = 0 },
+        to = { map = 1453, x = EK_TO.x, y = EK_TO.y, wx = EK_TO.wx, wy = EK_TO.wy, wi = 0, title = "Stormwind", stop = true },
+        pts = fallback,
+    } },
+}
+ok(Walk.Apply(seeded), "seeded route applies the cached walk")
+seeded.from.x, seeded.from.y = liveFrom.x, liveFrom.y
+seeded.from.wx, seeded.from.wy, seeded.from.wi, seeded.from.continent = nil, nil, nil, nil
+seeded.legs[1].to.x, seeded.legs[1].to.y = liveTo.x, liveTo.y
+seeded.legs[1].to.wx, seeded.legs[1].to.wy, seeded.legs[1].to.wi, seeded.legs[1].to.continent = nil, nil, nil, nil
+ok(Walk.Apply(seeded), "fraction-only ends still apply the cached walk")
+local fracPts = seeded.legs[1].pts
+ok(fracPts and fracPts[1] and math.abs((fracPts[1].x or 0) - liveFrom.x) < 0.0001
+   and math.abs((fracPts[1].wx or 0) - liveFromWx) < 1,
+   "a fraction-only start rebuilds world yards from the rewritten map position")
+ok(fracPts and fracPts[#fracPts] and math.abs((fracPts[#fracPts].y or 0) - liveTo.y) < 0.0001
+   and math.abs((fracPts[#fracPts].wy or 0) - liveToWy) < 1,
+   "a fraction-only end rebuilds world yards from the rewritten map position")
+local cachedAfterSnap = Walk.Points(EK_FROM, EK_TO)
+ok(cachedAfterSnap and ekPts and math.abs((cachedAfterSnap[1].wx or 0) - (ekPts[1].wx or 0)) < 1
+   and math.abs((cachedAfterSnap[1].wx or 0) - liveFromWx) > 1,
+   "snapping a live route does not rewrite the cached start yards")
 
 local town = { map = 1429, x = MID.x, y = MID.y, wx = MID.wx, wy = MID.wy, wi = 0, title = "mid", stop = true }
 local storm = { map = 1453, x = EK_TO.x, y = EK_TO.y, wx = EK_TO.wx, wy = EK_TO.wy, wi = 0, title = "Stormwind", stop = true }

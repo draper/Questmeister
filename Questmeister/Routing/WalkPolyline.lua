@@ -62,33 +62,19 @@ local function quant(v)
     return -math.floor(-v / q + 0.5)
 end
 
-local function worldOf(p)
-    if type(p) ~= "table" then
-        return nil
+local function uiMapId(map)
+    map = number(map)
+    if map and map ~= 0 and map ~= 1 and map ~= 2991 then
+        return map
     end
-    local wx, wy = number(p.wx), number(p.wy)
-    local wi = number(p.wi or p.continent)
-    if wx and wy and wi then
-        return wi, wx, wy
-    end
-    local A = adapter()
-    if A and A.WorldPoint then
-        local w = A.WorldPoint(p)
-        if w and number(w.map) and number(w.x) and number(w.y) then
-            return w.map, w.x, w.y
-        end
-    end
-    local continent = number(p.continent)
-    local x, y = number(p.x), number(p.y)
-    if continent and x and y and (p.world == true or x < 0 or x > 1 or y < 0 or y > 1) then
-        return continent, x, y
-    end
-    local map = number(p.map) or number(p.uiMapId) or number(p.uiMap)
+    return nil
+end
+
+local function worldFromUi(map, x, y)
+    map = uiMapId(map)
+    x, y = number(x), number(y)
     if not (map and x and y) then
         return nil
-    end
-    if (map == 0 or map == 1 or map == 2991) and (x < 0 or x > 1 or y < 0 or y > 1) then
-        return map, x, y
     end
     if x > 1 or y > 1 then
         x, y = x / 100, y / 100
@@ -114,6 +100,44 @@ local function worldOf(p)
         return nil
     end
     return inst, px, py
+end
+
+local function worldOf(p)
+    if type(p) ~= "table" then
+        return nil
+    end
+    -- uiMap fractions are the drawn position. Convert those before trusting a
+    -- stored wx/wy pair, so a rewritten end cannot keep stale world yards.
+    local inst, ux, uy = worldFromUi(p.map or p.uiMapId or p.uiMap, p.x, p.y)
+    if inst and ux and uy then
+        return inst, ux, uy
+    end
+    local wx, wy = number(p.wx), number(p.wy)
+    local wi = number(p.wi or p.continent)
+    if wx and wy and wi then
+        return wi, wx, wy
+    end
+    local A = adapter()
+    if A and A.WorldPoint then
+        local w = A.WorldPoint(p)
+        if w and number(w.map) and number(w.x) and number(w.y) then
+            -- Adapter.WorldPoint treats continent 0 as world yards. Ignore that
+            -- result when the point still has uiMap fractions.
+            if not uiMapId(p.map) or w.x < 0 or w.x > 1 or w.y < 0 or w.y > 1 then
+                return w.map, w.x, w.y
+            end
+        end
+    end
+    local continent = number(p.continent)
+    local x, y = number(p.x), number(p.y)
+    if continent and x and y and (p.world == true or x < 0 or x > 1 or y < 0 or y > 1 or not uiMapId(p.map)) then
+        return continent, x, y
+    end
+    local map = number(p.map) or number(p.uiMapId) or number(p.uiMap)
+    if (map == 0 or map == 1 or map == 2991) and x and y and (x < 0 or x > 1 or y < 0 or y > 1) then
+        return map, x, y
+    end
+    return nil
 end
 
 local function slot(store, create, bucket, c1, x1, y1, c2, x2, y2)
@@ -175,7 +199,7 @@ local function copyPoint(p, extra)
     local q = {
         map = p.map, x = p.x, y = p.y, wx = p.wx, wy = p.wy, wi = p.wi,
         z = p.z, title = p.title, label = p.label, stop = p.stop, verb = p.verb,
-        arrive = p.arrive,
+        arrive = p.arrive, continent = p.continent,
     }
     if extra then
         for k, v in pairs(extra) do
@@ -183,6 +207,14 @@ local function copyPoint(p, extra)
         end
     end
     return q
+end
+
+local function copyPoints(pts)
+    local out = {}
+    for i = 1, #pts do
+        out[i] = copyPoint(pts[i])
+    end
+    return out
 end
 
 local function yardsOf(pts)
@@ -202,6 +234,36 @@ local function fillWorld(p)
     if wi and wx and wy then
         p.wx, p.wy, p.wi = wx, wy, wi
         p.continent = wi
+    end
+    return p
+end
+
+-- Snap a polyline end onto a live start or stop. Map fractions and world yards
+-- stay together: a rewritten fraction is converted again unless the source
+-- already carries world yards.
+local function snapEnd(p, src, asStop)
+    if not (p and src) then
+        return p
+    end
+    p.map = src.map or p.map
+    p.x = src.x or p.x
+    p.y = src.y or p.y
+    p.title = src.title or p.title
+    p.label = src.label or p.label
+    p.verb = src.verb or p.verb
+    p.arrive = src.arrive or p.arrive
+    if asStop then
+        p.stop = true
+    elseif src.stop ~= nil then
+        p.stop = src.stop
+    end
+    if type(src.wx) == "number" and type(src.wy) == "number" and (src.wi or src.continent) then
+        p.wx, p.wy = src.wx, src.wy
+        p.wi = src.wi or src.continent
+        p.continent = p.wi
+    else
+        p.wx, p.wy, p.wi, p.continent = nil, nil, nil, nil
+        fillWorld(p)
     end
     return p
 end
@@ -233,19 +295,7 @@ local function normalize(points, dest)
         out[i] = p
     end
     if dest then
-        local last = out[#out]
-        last.map = dest.map or last.map
-        last.x = dest.x or last.x
-        last.y = dest.y or last.y
-        last.title = dest.title or last.title
-        last.label = dest.label or last.label
-        last.verb = dest.verb or last.verb
-        last.arrive = dest.arrive or last.arrive
-        last.stop = dest.stop ~= false
-        fillWorld(last)
-        if dest.wx and dest.wy and dest.wi then
-            last.wx, last.wy, last.wi = dest.wx, dest.wy, dest.wi
-        end
+        snapEnd(out[#out], dest, dest.stop ~= false)
     end
     return out
 end
@@ -417,7 +467,7 @@ function Walk.Points(from, to)
         if hit == false then
             return nil, "unreachable"
         end
-        return hit.pts, "walk", hit.yards
+        return copyPoints(hit.pts), "walk", hit.yards
     end
     if inCombat() then
         request(from, to, to)
@@ -429,7 +479,7 @@ function Walk.Points(from, to)
         if hit == false then
             return nil, "unreachable"
         end
-        return hit.pts, "walk", hit.yards
+        return copyPoints(hit.pts), "walk", hit.yards
     end
     return nil, why or "pending"
 end
@@ -444,11 +494,8 @@ local function stitch(first, second, via)
         if i == #first then
             p.stop = nil
             if via then
-                p.title = via.title or p.title
-                p.label = via.label or via.title or p.label
-                p.map = via.map or p.map
-                p.x = via.x or p.x
-                p.y = via.y or p.y
+                snapEnd(p, via, false)
+                p.stop = nil
             end
         end
         pts[#pts + 1] = p
@@ -565,20 +612,10 @@ function Walk.Apply(route, opts)
             fillWorld(leg.to)
             local pts, why, yards = Walk.Leg(cursor, leg.to, opts)
             if pts and #pts >= 2 then
+                pts = copyPoints(pts)
                 -- Keep the live start on the player or previous stop.
-                pts[1].map = cursor.map or pts[1].map
-                pts[1].x = cursor.x or pts[1].x
-                pts[1].y = cursor.y or pts[1].y
-                fillWorld(pts[1])
-                local last = pts[#pts]
-                last.map = leg.to.map or last.map
-                last.x = leg.to.x or last.x
-                last.y = leg.to.y or last.y
-                last.title = leg.to.title or last.title
-                last.verb = leg.to.verb or last.verb
-                last.arrive = leg.to.arrive or last.arrive
-                last.stop = true
-                fillWorld(last)
+                snapEnd(pts[1], cursor, false)
+                snapEnd(pts[#pts], leg.to, true)
                 leg.pts = pts
                 if type(yards) == "number" and yards > 0 then
                     leg.yards = yards
