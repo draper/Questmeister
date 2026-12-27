@@ -8,6 +8,8 @@ Sources checked on Dec 26, 2026:
 
 Mockup: `01-twinmap-quest-listing-panel.png`
 
+**Current design (Dec 27, 2026):** the v6/v6b single panel. Top to bottom: Next step with Go, Status/XP (`stats` and `progress`), the lane buttons with the active lane shown as `[ Turn In ]`, the mode line `Showing <Lane> · N quests`, the All zones and Nearby turn-ins checkboxes, and one titled foldable list per zone with XP, XP per minute and ★. Mockup 06 (v5) is superseded by v6/v6b. Mockups 07, 08 and 11 are current, pending live review. The v7 multi-select and Guide me section is a proposal, pending Ed's approval. Sections 2 to 8, the Global vs. Zone Split note, and v2 to v4 are superseded and kept in the [History (superseded)](#history-superseded) appendix at the end.
+
 ---
 
 ## 1. What TwinmapAPI.v1 actually gives a panel
@@ -67,9 +69,281 @@ The player adds the panel in the app: Edit layout > Add panel > From your addons
 - **Stale data:** when the game is not talking, or during combat, a line under the title says how old the data is. Twinmap writes it; we send nothing.
 - **Titles:** the panel band shows the panel title and "Questmeister".
 - **Colours are the theme's.** Default theme `twinmap`: ground `#211b16` to `#15110e`, text `#f3ead9`, dim text `#b9a88c`, headings `#eacba4`, `good` `#5fe35a`, `warn` `#ffb86b`, `bad` `#ff5a4d`, `accent` = the player's accent (default `#eacba4`). Font: Barlow Semi Condensed, titles in Marcellus.
-- **Journey line:** on the map, a walk is a dashed gold line (`Map.svelte`). The panel never draws on the map.
+- **Journey line:** on the map, a walk is a dashed gold line (`Map.svelte`). Panel blocks never draw on the map. Questmeister registers the Trip Pins and Pickup Pins map layers, which Twinmap draws.
 
 ---
+
+## v5: Final Shippable Single-Panel Spec (Ed, Dec 26)
+
+**Status: superseded by v6/v6b.** v5 set the single panel with the lane buttons Pick Up | Questing | Turn In. The current layout adds Next step with Go on top, the mode line in place of the v5 spacer, and titled foldable zone lists in place of the serif headings over untitled lists. See v6 and v6b below.
+
+Ed finalized this on the live call. It uses one panel, `me:Panel("three-lanes", { title = "Questmeister", ... })`, and only blocks that Twinmap 1.13 draws today.
+
+Mockup: `06-twinmap-final-single-panel.png` (900×1150, one 410 px panel centered). Superseded by v6/v6b (mockups 07, 08 and 11).
+
+> Note on mockup 06: the lane buttons are drawn as red Twinmap buttons, and the active lane carries a `• ` prefix (`• Turn In`). The current active-lane marker is `[ Turn In ]` (v6b). The red selected-button look is the future target for Twinmap's native lit button state.
+
+Block order, top to bottom:
+1. `stats`: Level 33, XP `5,030 / 58,600` (9%), Ready XP `+6,900` (6 checked, `tone = "good"`), Trip `Stop 1 of 1` (The Missing Diplomat, `tone = "accent"`).
+2. `progress`: `To level 34`, `{ 5030, 58600 }`.
+3. One `actions` block with the three native lane buttons, left to right in Questmeister's classic Three Lanes order: **Pick Up | Questing | • Turn In**. The active lane carries the `• ` prefix, because buttons have no active state of their own.
+   - `{ key = "lane-pick", label = "Pick Up" }`
+   - `{ key = "lane-quest", label = "Questing" }`
+   - `{ key = "lane-turn", label = "• Turn In" }`
+4. Spacer: `{ type = "text", text = "\u00A0" }`, meant to add a blank line between the two `actions` blocks. Superseded: the mode line `Showing <Lane> · N quests` (`tone = "accent"`) now sits between the buttons and the checkboxes (v6b).
+5. A second `actions` block with two slim checkboxes: `{ key = "scope-global", label = "All zones", check = true, on = ... }` and `{ key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = ... }`.
+6. For each zone: `{ type = "heading", text = zoneName }` (bold gold serif, 16 px Marcellus), then an untitled `{ type = "list", ... }`. Zones: Stormwind City, Wetlands, Hillsbrad Foothills, Arathi Highlands, Desolace, The Barrens.
+   - Green `Best set` notes on the 6 checked turn-ins: The Missing Diplomat, The Doomed Fleet, Southshore, Vahlarriel's Search, Wharfmaster Dizzywig, Goblin Sponsorship.
+   - Craftsman's Writ: Explosive Sheep has unknown XP, so its value is left out. No `? XP`.
+
+Block budget: 5 fixed blocks + 2 per zone. Six zones = 17 blocks, and 13 zones = 31, which is one over the 30-block cap. Cap at 12 zones (29 blocks) when the spacer is a block of its own.
+
+**Caveat on the spacer (checked in Twinmap 1.13 source):** the app reads a `text` block with `said(...)`, which trims the string, and JavaScript's `trim()` removes `\u00A0`. A text of only `\u00A0` comes back empty, the required `text` field fails, and the block is dropped (`blockOf(b) ?? {}`). So the nbsp spacer adds no gap in Twinmap 1.13. The mockup draws the requested ~19 px gap anyway. A text holding only `\u200B` (zero-width space) survives `trim()` and would draw a blank line of 6 + 21 + 6 = 33 px, but that is a workaround and has not been tested in the live app. Without any spacer, the two `actions` blocks already sit 8 px + 8 px of padding apart.
+
+## v6 Phase 2: Next Step, collapsible sections, next-stop colour (first usable set, Dec 27)
+
+Source files: Twinmap 1.14.0 (`v1.14.0` tag), saved under `src/main/`. Questmeister `main`, saved as `qm-main/TwinmapBridge.lua`. The XP, XP-per-minute and star rows come in a second pass.
+
+### API finding: can an addon fill Twinmap's Next stop panel? No.
+
+- The addon surfaces are `me:Panel`, `me:Feed`, `me:Guide`, `me:Marks` and `me:Notice` (`docs_api_twinmap.lua:189-210`). None of them is a route or next-stop surface.
+- The Next stop band draws a `Route` and a `Band` (`app_src_renderer_src_NextStop.svelte:24-25`). The band shows the stop name, "n of of", distance, direction and minutes (`app_src_shared_route.ts:159-173`). That route is Twinmap's own route of stops, not guide data.
+- The guide path feeds the **Guide panel**: Twinmap already reads the guides of several other addons by itself, through this same surface (`docs_api.md:93`; `me:Guide` at `docs_api_twinmap.lua:197-199`). Questmeister already registers one: `me:Guide(GUIDE_KEY, ...)` with `Bridge.buildGuide()` (`qm-main/TwinmapBridge.lua:2000-2004`, `228`).
+- So the shippable Next Step is the top block of the Questmeister panel. The Next stop panel version is a future upstream ask (`10-twinmap-phase2-next-stop-future.png`).
+
+### Next Step block (shippable), mockups 07 and 07b
+
+The heading reads **"Next step · Dynamic route"**, as drawn in the mockups and in the v6b block list.
+
+```lua
+{ type = "heading", text = "Next step" },
+{ type = "list", key = "next-step", rows = {
+  { key = "next", what = { quest = qid, text = "The Missing Diplomat" },
+    note = "Turn in · Stormwind City", value = "+250 XP",
+    place = { map = 1453, x = ..., y = ... } },   -- place adds the distance and arrow
+} },
+{ type = "actions", items = { { key = "go-next", label = "Go" } } },
+-- then the v5 blocks: stats, progress, lane buttons, checkboxes, zones
+```
+
+- "Dynamic route" sits beside "Next step" in the heading in the mockup. A `heading` is one plain text, so it can be part of that text. It labels Questmeister as an optimizer-driven route beside the human-written guides.
+- `Go` calls `act("go-next")`, and Questmeister starts its route to the stop, the same as its in-game next step. Like every click, it can take about 5 s and does not run in combat.
+- Block budget: v5 used 3 fixed blocks plus 2 per zone (no spacer, since the nbsp spacer is dropped). Next Step adds 3, so 6 + 2 per zone. 12 zones = 30, which is exactly the cap.
+
+### Collapsible sections, mockups 08, 08b and 09
+
+- Only a list or table **with a `title`** folds. Its title is drawn as `.lt` with the row count and a plus/minus icon (`app_src_renderer_src_Ext.svelte:199-203`). The fold is stored per panel and list key in `localStorage` (`:2-13`), so a stable per-zone `key` keeps each zone's fold. `docs_api.md:243` says the same.
+- `heading` blocks, `group` labels and the panel title (on desktop) do not fold. Folds cannot nest: a folded list hides only its own rows.
+- **Collapsible zones (08):** keep the lane buttons, and make each zone a titled list: `{ type = "list", key = "z-turn-" .. zoneKey, title = zoneName, rows = ... }`. The zone title becomes `.lt` (13 px bold uppercase gold) instead of the approved serif `heading`. That is the trade for folding.
+- **Collapsible lanes (09, dropped in v6b):** one titled list per lane, `{ title = "Turn In" }`, `{ title = "Questing" }`, `{ title = "Pick Up" }`, with zones as `group` labels (13 px gold at 85%). This replaces the lane buttons. The Questing 10 and Pick Up 14 counts in 09 are carried from the v4 example, not live data.
+- Wide panels: lists that follow each other are grouped (`Ext.svelte:113-120`) and set side by side at 640 px and up (`:813-820`). Titled zone lists follow each other, so at 680 px they would form two columns. At the time of v6, **mockup 08b did not draw that pairing**; it showed one column. To keep one column, put a block that is not a list between zones, which costs blocks, or accept two columns. v6b accepts the two-column layout, and 08b was re-rendered with it.
+
+### Next-stop colour
+
+The brief asks for the active or next stop in blue `#56B4FF`, never gold, and the route line in `#7CC8FF` with a `#0A1424` outline. Addons cannot set colours: a row's `tone` is one of `"good"`, `"warn"`, `"bad"`, `"dim"`, `"accent"` (`docs_api_twinmap.lua:28`), and the theme picks the colour. `accent` is the gold `#eacba4`. There is no blue tone, and no addon control over the route line. The mockups draw the blue as the design target. Getting it on screen needs a Twinmap change. The shipping fallback for the Next step row and the current Guide stop is the `accent` tone (gold), because panels only take theme tones.
+
+### Mockups
+
+- `07-twinmap-phase2-next-step.png`: 900×1280, 410 px panel, Next Step on top. Current, pending live review (Next step on top). Its serif zone headings were replaced by the titled foldable lists in 08 and 11.
+- `07b-twinmap-phase2-next-step-wide.png`: 1000×1280, 680 px panel.
+- `08-twinmap-phase2-collapsible-zones.png`: 1400×1300, all zones open, and three zones folded.
+- `08b-twinmap-phase2-collapsible-zones-wide.png`: 1100×1300, 680 px.
+- `09-twinmap-phase2-collapsible-lanes.png`: 900×1300, stacked lanes, Questing and Pick Up folded. Dropped in v6b.
+- `10-twinmap-phase2-next-stop-future.png`: 900×520, Next stop panel concept, upstream ask.
+
+## v6b: Decisions, active-lane marker, XP per minute and star (Dec 27)
+
+**Status: current design, pending live review** (mockups 07, 08 and 11).
+
+### Decisions
+
+- Use collapsible zones (08) and keep the lane buttons.
+- At 640 px and up, accept Twinmap's native two-column layout.
+- Drop 09 (collapsible lanes). The file stays on disk but is not part of the design.
+- `Go` starts Questmeister's route to the stop.
+
+### Active lane marker
+
+- Twinmap's Marcellus font has no `▸` (U+25B8) or `◂` (U+25C2). Checked in `Marcellus-Regular.ttf`: neither glyph is in its character map, and `[` and `]` are. So the active button label is **`[ Turn In ]`**, not `▸ Turn In ◂`. Buttons use Marcellus (`--display`).
+- Labels: `Pick Up`, `Questing`, `[ Turn In ]`. For the other lanes the active label is `[ Pick Up ]` or `[ Questing ]`. This replaces the faint `• ` prefix (`ACTIVE_MARK`, `qm-main/TwinmapBridge.lua:550`).
+- Mode line directly under the button row, before the checkbox block: `{ type = "text", text = "Showing Turn In · 7 quests", tone = "accent" }`. Other lanes: `Showing Questing · N quests`, `Showing Pick Up · N quests`. A `text` block is one paragraph (`Ext.svelte` `.text`, padding 6 px 16 px), and `accent` colours it gold (`Ext.svelte` `.text.tone`). A `stats` block would draw a label and a big value, which is heavier than needed. The mode line replaces the v5 spacer between the buttons and the checkboxes.
+
+### Block lists and counts
+
+Collapsible zones with Next Step, mode line, XP per minute and star:
+
+```lua
+{ type = "heading", text = "Next step · Dynamic route" },                         -- 1
+{ type = "list", key = "next-step", rows = { nextStepRow } },                       -- 2
+{ type = "actions", items = { { key = "go-next", label = "Go" } } },               -- 3  Go starts Questmeister's route
+{ type = "stats", items = { Level, XP, Ready XP, Trip } },                          -- 4
+{ type = "progress", what = "To level 34", progress = { 5030, 58600 } },            -- 5
+{ type = "actions", items = {                                                      -- 6
+  { key = "lane-pick",  label = "Pick Up" },
+  { key = "lane-quest", label = "Questing" },
+  { key = "lane-turn",  label = "[ Turn In ]" } } },
+{ type = "text", text = "Showing Turn In · 7 quests", tone = "accent" },            -- 7
+{ type = "actions", items = {                                                      -- 8
+  { key = "scope-global", label = "All zones", check = true, on = true },
+  { key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = true } } },
+-- per zone, one block:
+{ type = "list", key = "z-turn-" .. zoneKey, title = zoneName, rows = zoneRows },
+```
+
+| Layout | Fixed blocks | Per zone | 6 zones | Zone cap under 30 |
+|---|---|---|---|---|
+| Collapsible zones (08, 08b, 11, 11b), current | 8 | 1 titled list | 14 | 22 (20 with v7's two fixed blocks) |
+| Serif zone headings (07, 07b), superseded by the titled foldable lists | 8 | 2 (heading + untitled list) | 20 | 11 |
+
+### XP, XP per minute and star
+
+Row fields used (`docs/api/twinmap.lua:31-41`): `what`, `value`, `note`, `tone`, `place`. No colours, no HTML.
+
+- XP stays in `value`: `+250 XP`, `+1,200 XP`, and so on, Ed's Level 33 numbers. Craftsman's Writ: Explosive Sheep has no XP, so no value and no XP/min.
+- XP per minute goes in `note`, after `Best set`: `note = "Best set · 96 XP/min"`. A row with no Best set would use `note = "96 XP/min"`. Putting it in `value` beside the XP would crowd the distance on the right.
+- Star: `what = { quest = qid, text = "★ The Missing Diplomat" }`. `text` is shown when given (`ExtValue.svelte:42`). ★ (U+2605) is not in Barlow Semi Condensed or Marcellus, so it is drawn from a fallback font. Check it on Ed's machines.
+- Tone stays as before: `good` for Best set rows, which colours the note green, so the XP/min in that note is green too.
+
+Field name and format in the optimizer:
+- `xpPerMin = minutes > 0 and xp / minutes or 0` (`Questmeister/Logic/Estimate.lua:530`).
+- Zone Feed shows it as `string.format("%d XP/min", math.floor(xpPerMin + 0.5))` (`Questmeister/ZoneFeed.lua:613` and `701`). The panel should use the same whole-number `N XP/min` format.
+
+**Example values:** no Level 33 optimizer output for these turn-ins was available. The XP/min figures in 11 and 11b are examples: The Missing Diplomat 96, The Doomed Fleet 63, Southshore 31, Vahlarriel's Search 74, Wharfmaster Dizzywig 88, Goblin Sponsorship 52. The ★ on The Missing Diplomat follows from those example values. The mockup legend says so.
+
+### Wide panels
+
+At 680 px the titled zone lists form two columns: Stormwind City, Wetlands and Hillsbrad Foothills on the left; Arathi Highlands, Desolace and The Barrens on the right. Each column is about 340 px. Because the panel is over 420 px, the note sits beside the name (`Ext.svelte:735`), so in the left column names and notes are cut with an ellipsis: "The Missing …", "Best se…", "31 XP…". The right column fits, except where a note is long. Seen in 08b and 11b. This is Twinmap's native layout, accepted by decision, but the cut text is worth a look.
+
+### Mockups
+
+- `07-twinmap-phase2-next-step.png`, `07b-twinmap-phase2-next-step-wide.png`: re-rendered with `[ Turn In ]` and the mode line.
+- `08-twinmap-phase2-collapsible-zones.png`, `08b-twinmap-phase2-collapsible-zones-wide.png`: re-rendered with `[ Turn In ]` and the mode line; 08b now shows the two-column layout.
+- `11-twinmap-phase2-xp-star-collapsible-zones.png`: 1400×1300, two 410 px panels, all open and two zones folded, with XP, example XP/min and ★.
+- `11b-twinmap-phase2-xp-star-wide-two-column.png`: 1100×1300, 680 px, two columns.
+
+Mockups 07, 08 and 11 are current, pending live review. Mockup 06 (v5) is superseded by v6/v6b.
+
+## v7 Multi-select + Guide me (Ed, Dec 27, 3:12 PM call)
+
+**Status: proposal, pending Ed's approval.** Nothing visual from this section is installed until Ed approves the mockups.
+
+Ed asked for multi-select quests and a **Guide me** button in the Questmeister panel, building on the v5/v6b single panel. The player picks several quests in the quest list. **Guide me** sends them to the Twinmap Guide in nearest-first order. As each one is finished, the next moves up into Next step. Ed's request named shift-click as the picking gesture; which gesture picks is an open decision (see Open decisions).
+
+Sources checked on Dec 27, 2026: Twinmap `origin/main` at `6577538` (1.14.0; the panel, row and button code is unchanged from the `src/main/` copy), and Questmeister `main` at `32f02b6` (`Questmeister/TwinmapBridge.lua`).
+
+Mockups (1400 px wide, 410 px panels, same pipeline, fonts and colours as 06 and 11):
+- [`12-twinmap-multiselect-picking.png`](../mockups/12-twinmap-multiselect-picking.png): nothing picked (Guide me disabled) beside 3 picked (Guide me enabled).
+- [`12b-twinmap-multiselect-guide-active.png`](../mockups/12b-twinmap-multiselect-guide-active.png): after Guide me (3). Questmeister panel and Twinmap Guide panel, stop 1 of 3.
+- [`12c-twinmap-multiselect-advanced.png`](../mockups/12c-twinmap-multiselect-advanced.png): The Missing Diplomat turned in. The Doomed Fleet has moved up into Next step, stop 2 of 3.
+
+### API finding: can the player shift-click a quest row in a Twinmap panel? No.
+
+- A list row's fields are `key`, `what`, `count`, `value`, `note`, `progress`, `tone`, `done`, `place` and `group` (`app/src/shared/ext.ts:287`). There is no click key, no selected or lit field, and no modifier field.
+- A row becomes a button only when it has `place`, and that click only shows the place on Twinmap's map (`app/src/renderer/src/Ext.svelte:216-222`). It never reaches the addon.
+- Only buttons and boxes send a click back, as `act(key, on)` (`ext.ts:153`, `:478-483`). The click carries no Shift, Ctrl or Alt state.
+- Buttons have no disabled field: an action is `{ key, label, check, on }` (`ext.ts:155-160`). Twinmap's stylesheet has a dim disabled look (`.btn:disabled`, `ui.css:541-547`), but no panel field turns it on.
+- `pick = true` on an `actions` block lights the chosen button of one choice (`docs/api.md:202`). It does not apply to list rows.
+- So the look of the picks (markers, count, Guide me, Clear picks, Guide steps, Next step) can ship today. **Picking by a modified click on a Twinmap row needs an upstream Twinmap change** (see Upstream asks).
+
+### Selection state on quest rows
+
+- Marker at the start of the row name, in `what.text`: `[ ]` when not picked, `[x]` when picked. `[`, `]` and `x` are in Barlow Semi Condensed and Marcellus. `●`, `○`, `✓` and `☑` are in neither, so they are not used.
+- With the star: `[x] ★ The Missing Diplomat`. The pick marker comes first, then the star.
+- `what = { quest = qid, text = "[x] ★ The Missing Diplomat" }` when picked, `text = "[ ] ★ The Missing Diplomat"` when not. Rows keep their XP in `value`, their `Best set · N XP/min` note and their tone.
+- The mockups also tint picked rows with a faint blue wash. That is a design target only; the markers carry the state on their own.
+- The mockups show the markers on every quest row while the Turn In lane is shown, so the player can see that rows can be picked. Whether they also show in Pick Up and Questing is an open decision.
+
+Count line, a `text` block, placed after the checkbox block and before the Guide me buttons:
+- 0 picked: `text = "Shift-click quests to pick them"`, `tone = "dim"`. The wording follows the gesture; if Ctrl-click is chosen, it reads "Ctrl-click quests to pick them".
+- N picked, not yet guiding: `text = "3 picked"`, `tone = "accent"`. `1 picked` for one.
+- Guiding: `text = "3 picked · guiding nearest first"`, `tone = "accent"`. After a quest is finished: `"2 picked · guiding nearest first"`.
+
+### Guide me and Clear picks
+
+One `actions` block after the count line, before the first zone list:
+
+| State | Items |
+|---|---|
+| 0 picked | `{ key = "guide-me", label = "Pick quests to guide" }`, `{ key = "clear-picks", label = "Clear picks" }`. Both drawn dim (disabled look, upstream). |
+| N picked | `{ key = "guide-me", label = "Guide me (3)" }`, `{ key = "clear-picks", label = "Clear picks" }`. Normal buttons. |
+| Guiding | Same as N picked, with the count of picks still to do: `"Guide me (2)"` in 12c. Pressing it again re-orders the remaining picks nearest first from where the player is now. |
+
+- Until Twinmap can disable a button, the shippable fallback is: with 0 picked, keep the button labelled `"Pick quests to guide"` in its normal look; a press returns `false, "Pick quests first."`, and Twinmap shows that line under the buttons. Clear picks with 0 picked returns `false, "No picks to clear."`.
+- `act("guide-me")`: order the picked quests nearest first from the player's position, make them Questmeister's guided route, send them as the steps of Questmeister's Guide (`me:Guide`, `TwinmapBridge.lua:2962-2971`), and set Next step to the first.
+- `act("clear-picks")`: clear every pick, end the picked route if one is running, and return Next step and the Guide to Questmeister's normal dynamic route.
+- Like every click, these can take up to about 5 s and wait out combat.
+
+### Next step block while guiding
+
+Same three blocks as v6 (`heading`, `list` `next-step`, `actions` Go). Only the row note changes, to show the place in the picked route:
+- 12b: `note = "Turn in · Stormwind City · Picked 1 of 3"`, `value = "+250 XP"`, `tone = "accent"` (blue in the mockup, as in 07 and 11).
+- 12c, after quest 1 is done: `what.text = "The Doomed Fleet"`, `note = "Turn in · Wetlands · Picked 2 of 3"`, `value = "+1,200 XP"`.
+- `Go` still starts Questmeister's route to the stop.
+- The Trip stat follows: `Stop 1 of 3` / `Stop 2 of 3`, with the current quest under it.
+- Colour: the design target for the Next step row is blue `#56B4FF`, which needs an upstream Twinmap change. The shipping fallback is the `accent` tone (gold), because panels only take theme tones.
+
+### Twinmap Guide panel
+
+Questmeister's Guide (`me:Guide`) is the Twinmap Guide panel. While a picked route runs:
+- `title = "Picked quests · Dynamic route"`, `group = "Quests"`. The band reads `Guide` with `Step 1 of 3` at the right; the line under it reads `QUESTMEISTER  Quests` and `0 done`.
+- One step per picked quest, nearest first. `title` = quest name. One line: `kind = "turnin"`, `text = "Turn in · Stormwind City · +250 XP"`. `place` = the turn-in place.
+- `live.states`: finished quests `"done"`, the current one `"current"`, the rest `"next"`. `live.current` = the current step number.
+- Nearest-first order in the mockups follows the distances shown: The Missing Diplomat (88 yd), The Doomed Fleet (5,180 yd), Southshore (8,057 yd). Example order.
+- The current step is drawn in gold by Twinmap (`Guide.svelte` `.step.current`). Blue `#56B4FF` is the design target; gold is the shipping fallback until Twinmap changes.
+
+### Block list and budget
+
+```lua
+{ type = "heading", text = "Next step · Dynamic route" },                         -- 1
+{ type = "list", key = "next-step", rows = { nextStepRow } },                       -- 2
+{ type = "actions", items = { { key = "go-next", label = "Go" } } },               -- 3
+{ type = "stats", items = { Level, XP, Ready XP, Trip } },                          -- 4
+{ type = "progress", what = "To level 34", progress = { 5030, 58600 } },            -- 5
+{ type = "actions", items = { lane buttons } },                                     -- 6
+{ type = "text", text = "Showing Turn In · 7 quests", tone = "accent" },            -- 7
+{ type = "actions", items = { All zones, Nearby turn-ins } },                       -- 8
+{ type = "text", text = "3 picked", tone = "accent" },                              -- 9  new
+{ type = "actions", items = {                                                      -- 10 new
+  { key = "guide-me", label = "Guide me (3)" },
+  { key = "clear-picks", label = "Clear picks" } } },
+-- per zone: { type = "list", key = "z-turn-" .. zoneKey, title = zoneName, rows = zoneRows }
+```
+
+Fixed blocks go from 8 to 10. With 6 zones that is 16 blocks. Zone cap under the 30-block limit: 20 (down from 22). Buttons and boxes: 3 lane buttons + Go + Guide me + Clear picks + 2 boxes = 8 of 12.
+
+### Click behaviour
+
+| Click | Today | Wanted |
+|---|---|---|
+| Click a quest row in Twinmap | Shows the place on Twinmap's map. | Unchanged. |
+| Shift-click a quest row in Twinmap | Same as click: shows the place on the map. Nothing reaches the addon. | Toggles the pick on that quest, and the row shows `[x]` or `[ ]`. Needs the upstream row-click change. |
+| Ctrl-click a quest row in the game | Not used for picking today. | Proposed picking gesture (open decision). |
+| Guide me (N) | Works: button click reaches `act`. | Orders picks nearest first and starts the picked route. |
+| Clear picks | Works: button click reaches `act`. | Clears picks and ends the picked route. |
+| Go | Works. | Starts the route to the current Next step. |
+
+In Questmeister's own in-game windows, shift-click hides a quest (Suppress), or links it in chat when a chat box is open. That is why Ctrl-click is proposed for picking.
+
+### Open decisions
+
+1. **Where picking happens.** Until Twinmap supports row clicks, picking may happen in the in-game quest list instead of the Twinmap panel.
+2. **Which gesture picks.** Ctrl-click is proposed, because Shift-click already hides a quest in the game.
+3. **Lanes.** Whether the pick markers (`[ ]` / `[x]`) show in all three lanes, or only in Turn In as the mockups show.
+4. **Upstream asks (Twinmap).**
+   - Row clicks sent to the addon, with the modifier keys held (`shift`, `ctrl`). A list row field such as `act = "pick:<questID>"` would send the row click to the panel's `act`. A plain click could keep showing the place, and the picking gesture would toggle the pick.
+   - A disabled field on buttons: `disabled = true` on an action item, drawn with Twinmap's existing `.btn:disabled` look and not clickable.
+   - Blue `#56B4FF` instead of gold for the route line, the current Guide step and the next stop. Already known from v6.
+   - Optional: a selected state on list rows, a `selected = true` row field drawn as a lit row, so the pick does not have to live in the name text.
+
+### Example values
+
+XP values are Ed's Level 33 data (XP 5,030 / 58,600). XP/min values are examples: The Missing Diplomat 96, The Doomed Fleet 63, Southshore 31, Vahlarriel's Search 74, Wharfmaster Dizzywig 88, Goblin Sponsorship 52. In 12c the XP, Ready XP and progress stay at the Level 33 example values; the live build would update them after the turn-in.
+
+---
+
+## History (superseded)
+
+These sections describe earlier layouts: the v1 stacked lanes with no buttons, the two-panel Global vs. Zone split, the v2 narrow vertical panel, the v3 three-panel zero-button tabs, and the v4 single-panel zero-button layout. They are kept for reference only. The current design is v6/v6b above, and v7 is a proposal pending Ed's approval.
 
 ## 2. Structure: level-up strip on top, then three lanes
 
@@ -616,143 +890,3 @@ local panel = me:Panel("three-lanes", {
   end,
 })
 ```
-
-## v5: Final Shippable Single-Panel Spec (Ed, Dec 26)
-
-Ed finalized this on the live call. It uses one panel, `me:Panel("three-lanes", { title = "Questmeister", ... })`, and only blocks that Twinmap 1.13 draws today.
-
-Mockup: `06-twinmap-final-single-panel.png` (900×1150, one 410 px panel centered).
-
-Block order, top to bottom:
-1. `stats`: Level 33, XP `5,030 / 58,600` (9%), Ready XP `+6,900` (6 checked, `tone = "good"`), Trip `Stop 1 of 1` (The Missing Diplomat, `tone = "accent"`).
-2. `progress`: `To level 34`, `{ 5030, 58600 }`.
-3. One `actions` block with the three native lane buttons, left to right in Questmeister's classic Three Lanes order: **Pick Up | Questing | • Turn In**. The active lane carries the `• ` prefix, because buttons have no active state of their own.
-   - `{ key = "lane-pick", label = "Pick Up" }`
-   - `{ key = "lane-quest", label = "Questing" }`
-   - `{ key = "lane-turn", label = "• Turn In" }`
-4. Spacer: `{ type = "text", text = "\u00A0" }`, meant to add a blank line between the two `actions` blocks.
-5. A second `actions` block with two slim checkboxes: `{ key = "scope-global", label = "All zones", check = true, on = ... }` and `{ key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = ... }`.
-6. For each zone: `{ type = "heading", text = zoneName }` (bold gold serif, 16 px Marcellus), then an untitled `{ type = "list", ... }`. Zones: Stormwind City, Wetlands, Hillsbrad Foothills, Arathi Highlands, Desolace, The Barrens.
-   - Green `Best set` notes on the 6 checked turn-ins: The Missing Diplomat, The Doomed Fleet, Southshore, Vahlarriel's Search, Wharfmaster Dizzywig, Goblin Sponsorship.
-   - Craftsman's Writ: Explosive Sheep has unknown XP, so its value is left out. No `? XP`.
-
-Block budget: 5 fixed blocks + 2 per zone. Six zones = 17 blocks, and 13 zones = 31, which is one over the 30-block cap. Cap at 12 zones (29 blocks) when the spacer is a block of its own.
-
-**Caveat on the spacer (checked in Twinmap 1.13 source):** the app reads a `text` block with `said(...)`, which trims the string, and JavaScript's `trim()` removes `\u00A0`. A text of only `\u00A0` comes back empty, the required `text` field fails, and the block is dropped (`blockOf(b) ?? {}`). So the nbsp spacer adds no gap in Twinmap 1.13. The mockup draws the requested ~19 px gap anyway. A text holding only `\u200B` (zero-width space) survives `trim()` and would draw a blank line of 6 + 21 + 6 = 33 px, but that is a workaround and has not been tested in the live app. Without any spacer, the two `actions` blocks already sit 8 px + 8 px of padding apart.
-
-## v6 Phase 2: Next Step, collapsible sections, next-stop colour (first usable set, Dec 27)
-
-Source files: Twinmap 1.14.0 (`v1.14.0` tag), saved under `src/main/`. Questmeister `main`, saved as `qm-main/TwinmapBridge.lua`. The XP, XP-per-minute and star rows come in a second pass.
-
-### API finding: can an addon fill Twinmap's Next stop panel? No.
-
-- The addon surfaces are `me:Panel`, `me:Feed`, `me:Guide`, `me:Marks` and `me:Notice` (`docs_api_twinmap.lua:189-210`). None of them is a route or next-stop surface.
-- The Next stop band draws a `Route` and a `Band` (`app_src_renderer_src_NextStop.svelte:24-25`). The band shows the stop name, "n of of", distance, direction and minutes (`app_src_shared_route.ts:159-173`). That route is Twinmap's own route of stops, not guide data.
-- The guide path feeds the **Guide panel**: "Twinmap already reads the guides of Polestar, RestedXP, Guidelime and five more addons by itself, through this same surface" (`docs_api.md:93`; `me:Guide` at `docs_api_twinmap.lua:197-199`). Questmeister already registers one: `me:Guide(GUIDE_KEY, ...)` with `Bridge.buildGuide()` (`qm-main/TwinmapBridge.lua:2000-2004`, `228`).
-- So the shippable Next Step is the top block of the Questmeister panel. The Next stop panel version is a future upstream ask (`10-twinmap-phase2-next-stop-future.png`).
-
-### Next Step block (shippable), mockups 07 and 07b
-
-```lua
-{ type = "heading", text = "Next step" },
-{ type = "list", key = "next-step", rows = {
-  { key = "next", what = { quest = qid, text = "The Missing Diplomat" },
-    note = "Turn in · Stormwind City", value = "+250 XP",
-    place = { map = 1453, x = ..., y = ... } },   -- place adds the distance and arrow
-} },
-{ type = "actions", items = { { key = "go-next", label = "Go" } } },
--- then the v5 blocks: stats, progress, lane buttons, checkboxes, zones
-```
-
-- "Dynamic route" sits beside "Next step" in the heading in the mockup. A `heading` is one plain text, so it can be part of that text. It labels Questmeister as an optimizer-driven route beside the human-written guides.
-- `Go` calls `act("go-next")`, and Questmeister starts its route to the stop, the same as its in-game next step. Like every click, it can take about 5 s and does not run in combat.
-- Block budget: v5 used 3 fixed blocks plus 2 per zone (no spacer, since the nbsp spacer is dropped). Next Step adds 3, so 6 + 2 per zone. 12 zones = 30, which is exactly the cap.
-
-### Collapsible sections, mockups 08, 08b and 09
-
-- Only a list or table **with a `title`** folds. Its title is drawn as `.lt` with the row count and a plus/minus icon (`app_src_renderer_src_Ext.svelte:199-203`). The fold is stored per panel and list key in `localStorage` (`:2-13`), so a stable per-zone `key` keeps each zone's fold. `docs_api.md:243` says the same.
-- `heading` blocks, `group` labels and the panel title (on desktop) do not fold. Folds cannot nest: a folded list hides only its own rows.
-- **Collapsible zones (08):** keep the lane buttons, and make each zone a titled list: `{ type = "list", key = "z-turn-" .. zoneKey, title = zoneName, rows = ... }`. The zone title becomes `.lt` (13 px bold uppercase gold) instead of the approved serif `heading`. That is the trade for folding.
-- **Collapsible lanes (09):** one titled list per lane, `{ title = "Turn In" }`, `{ title = "Questing" }`, `{ title = "Pick Up" }`, with zones as `group` labels (13 px gold at 85%). This replaces the lane buttons. The Questing 10 and Pick Up 14 counts in 09 are carried from the v4 example, not live data.
-- Wide panels: lists that follow each other are grouped (`Ext.svelte:113-120`) and set side by side at 640 px and up (`:813-820`). Titled zone lists follow each other, so at 680 px they would form two columns. **Mockup 08b does not draw that pairing**; it shows one column. To keep one column, put a block that is not a list between zones, which costs blocks, or accept two columns. This needs Ed's call.
-
-### Next-stop colour
-
-The brief asks for the active or next stop in blue `#56B4FF`, never gold, and the route line in `#7CC8FF` with a `#0A1424` outline. Addons cannot set colours: a row's `tone` is one of `"good"`, `"warn"`, `"bad"`, `"dim"`, `"accent"` (`docs_api_twinmap.lua:28`), and the theme picks the colour. `accent` is the gold `#eacba4`. There is no blue tone, and no addon control over the route line. The mockups draw the blue as the design target. Getting it on screen needs a Twinmap change.
-
-### Mockups
-
-- `07-twinmap-phase2-next-step.png`: 900×1280, 410 px panel, Next Step on top.
-- `07b-twinmap-phase2-next-step-wide.png`: 1000×1280, 680 px panel.
-- `08-twinmap-phase2-collapsible-zones.png`: 1400×1300, all zones open, and three zones folded.
-- `08b-twinmap-phase2-collapsible-zones-wide.png`: 1100×1300, 680 px.
-- `09-twinmap-phase2-collapsible-lanes.png`: 900×1300, stacked lanes, Questing and Pick Up folded.
-- `10-twinmap-phase2-next-stop-future.png`: 900×520, Next stop panel concept, upstream ask.
-
-## v6b: Decisions, active-lane marker, XP per minute and star (Dec 27)
-
-### Decisions
-
-- Use collapsible zones (08) and keep the lane buttons.
-- At 640 px and up, accept Twinmap's native two-column layout.
-- Drop 09 (collapsible lanes). The file stays on disk but is not part of the design.
-- `Go` starts Questmeister's route to the stop.
-
-### Active lane marker
-
-- Twinmap's Marcellus font has no `▸` (U+25B8) or `◂` (U+25C2). Checked in `Marcellus-Regular.ttf`: neither glyph is in its character map, and `[` and `]` are. So the active button label is **`[ Turn In ]`**, not `▸ Turn In ◂`. Buttons use Marcellus (`--display`).
-- Labels: `Pick Up`, `Questing`, `[ Turn In ]`. For the other lanes the active label is `[ Pick Up ]` or `[ Questing ]`. This replaces the faint `• ` prefix (`ACTIVE_MARK`, `qm-main/TwinmapBridge.lua:550`).
-- Mode line directly under the button row, before the checkbox block: `{ type = "text", text = "Showing Turn In · 7 quests", tone = "accent" }`. Other lanes: `Showing Questing · N quests`, `Showing Pick Up · N quests`. A `text` block is one paragraph (`Ext.svelte` `.text`, padding 6 px 16 px), and `accent` colours it gold (`Ext.svelte` `.text.tone`). A `stats` block would draw a label and a big value, which is heavier than needed.
-
-### Block lists and counts
-
-Collapsible zones with Next Step, mode line, XP per minute and star:
-
-```lua
-{ type = "heading", text = "Next step · Dynamic route" },                         -- 1
-{ type = "list", key = "next-step", rows = { nextStepRow } },                       -- 2
-{ type = "actions", items = { { key = "go-next", label = "Go" } } },               -- 3  Go starts Questmeister's route
-{ type = "stats", items = { Level, XP, Ready XP, Trip } },                          -- 4
-{ type = "progress", what = "To level 34", progress = { 5030, 58600 } },            -- 5
-{ type = "actions", items = {                                                      -- 6
-  { key = "lane-pick",  label = "Pick Up" },
-  { key = "lane-quest", label = "Questing" },
-  { key = "lane-turn",  label = "[ Turn In ]" } } },
-{ type = "text", text = "Showing Turn In · 7 quests", tone = "accent" },            -- 7
-{ type = "actions", items = {                                                      -- 8
-  { key = "scope-global", label = "All zones", check = true, on = true },
-  { key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = true } } },
--- per zone, one block:
-{ type = "list", key = "z-turn-" .. zoneKey, title = zoneName, rows = zoneRows },
-```
-
-| Layout | Fixed blocks | Per zone | 6 zones | Zone cap under 30 |
-|---|---|---|---|---|
-| Collapsible zones (08, 08b, 11, 11b) | 8 | 1 titled list | 14 | 22 |
-| Serif zone headings (07, 07b) | 8 | 2 (heading + untitled list) | 20 | 11 |
-
-### XP, XP per minute and star
-
-Row fields used (`docs/api/twinmap.lua:31-41`): `what`, `value`, `note`, `tone`, `place`. No colours, no HTML.
-
-- XP stays in `value`: `+250 XP`, `+1,200 XP`, and so on, Ed's Level 33 numbers. Craftsman's Writ: Explosive Sheep has no XP, so no value and no XP/min.
-- XP per minute goes in `note`, after `Best set`: `note = "Best set · 96 XP/min"`. A row with no Best set would use `note = "96 XP/min"`. Putting it in `value` beside the XP would crowd the distance on the right.
-- Star: `what = { quest = qid, text = "★ The Missing Diplomat" }`. `text` is shown when given (`ExtValue.svelte:42`). ★ (U+2605) is not in Barlow Semi Condensed or Marcellus, so it is drawn from a fallback font. Check it on Ed's machines.
-- Tone stays as before: `good` for Best set rows, which colours the note green, so the XP/min in that note is green too.
-
-Field name and format in the optimizer:
-- `xpPerMin = minutes > 0 and xp / minutes or 0` (`Questmeister/Logic/Estimate.lua:530`).
-- Zone Feed shows it as `string.format("%d XP/min", math.floor(xpPerMin + 0.5))` (`Questmeister/ZoneFeed.lua:613` and `701`). The panel should use the same whole-number `N XP/min` format.
-
-**Example values:** no Level 33 optimizer output for these turn-ins was found on the box. The XP/min figures in 11 and 11b are examples: The Missing Diplomat 96, The Doomed Fleet 63, Southshore 31, Vahlarriel's Search 74, Wharfmaster Dizzywig 88, Goblin Sponsorship 52. The ★ on The Missing Diplomat follows from those example values. The mockup legend says so.
-
-### Wide panels
-
-At 680 px the titled zone lists form two columns: Stormwind City, Wetlands and Hillsbrad Foothills on the left; Arathi Highlands, Desolace and The Barrens on the right. Each column is about 340 px. Because the panel is over 420 px, the note sits beside the name (`Ext.svelte:735`), so in the left column names and notes are cut with an ellipsis: "The Missing …", "Best se…", "31 XP…". The right column fits, except where a note is long. Seen in 08b and 11b. This is Twinmap's native layout, accepted by decision, but the cut text is worth a look.
-
-### Mockups
-
-- `07-twinmap-phase2-next-step.png`, `07b-twinmap-phase2-next-step-wide.png`: re-rendered with `[ Turn In ]` and the mode line.
-- `08-twinmap-phase2-collapsible-zones.png`, `08b-twinmap-phase2-collapsible-zones-wide.png`: re-rendered with `[ Turn In ]` and the mode line; 08b now shows the two-column layout.
-- `11-twinmap-phase2-xp-star-collapsible-zones.png`: 1400×1300, two 410 px panels, all open and two zones folded, with XP, example XP/min and ★.
-- `11b-twinmap-phase2-xp-star-wide-two-column.png`: 1100×1300, 680 px, two columns.

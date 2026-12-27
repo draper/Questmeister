@@ -18,7 +18,7 @@ The description follows the code on this branch, addon version **0.3.5.1**.
 | Options panel and `/questmeister` / `/qm` / `/qmt` | Built (0.3.0.0, `/qm twinmap` in 0.3.5.1) | Settings live in the game options and in slash commands. |
 | Walking path drawn from cached road geometry | Built (0.3.5.0) | The world map and minimap follow walkable ground when the path is ready. |
 | About screen | Not possible in current releases | 0.3.0.0 left it out, and later releases did not add it. |
-| Guide me multi-select on the in-game rows | Planned | See Shared behavior. Shift-click today hides a quest or links it in chat. |
+| Guide me multi-select on the in-game rows | Proposal, pending Ed's approval | See Shared behavior and the v7 design in Twinmap UI. Shift-click today hides a quest or links it in chat. |
 | Addon walking the character along the route | Not possible | The route is dots and a bar. The player moves. |
 | Opening the world map from the addon | Not possible | The game keeps that action with the player. |
 
@@ -141,6 +141,15 @@ Checkboxes and fields include:
 
 Panel scale is saved on this computer, from 0.5 to 1.5. It sizes Lodestar, Three Lanes, the old lists, the route bar, the details card, and the live arrow. It does not size the world-map layer or the minimap route.
 
+## Design: Guide me picking in the game (v7 proposal)
+
+**Status: proposal, pending Ed's approval.** The full v7 design is in [Twinmap UI](twinmap-ui.md#design-v7-multi-select--guide-me-ed-dec-27-312-pm-call).
+
+- Twinmap 1.14 does not send a click on a quest row in its panel back to the addon, with or without a modifier key. Until Twinmap supports row clicks, picking for Guide me may happen in the in-game quest list (Three Lanes and Lodestar).
+- Which gesture picks is an open decision. Ctrl-click is proposed, because Shift-click already hides a quest in the game (or links it in chat when a chat box is open).
+- Whether the pick boxes (the `[ ]` / `[x]` markers) show in all three lanes is an open decision.
+- The in-game world-map route already uses `#56B4FF`. In Twinmap, blue for Next step, the current Guide stop, and the route is the design target and needs an upstream Twinmap change; the shipping fallback there is the accent tone (gold).
+
 ## Known limits
 
 - Questmeister never walks, fights, loots, or sends keystrokes.
@@ -159,6 +168,7 @@ Panel scale is saved on this computer, from 0.5 to 1.5. It sizes Lodestar, Three
 
 ### Dec 27 2026
 
+- Added the Guide me picking design note for the v7 proposal, pending Ed's approval, with the open decisions on where picking happens and which gesture picks.
 - Wrote this in-game spec from the 0.3.5.1 code on the Twinmap review branch.
 - Recorded `/qm twinmap` as the in-game diagnostic for the bridge.
 - Recorded that 0.3.5.1 leaves the game map pin off the current step while Twinmap is guiding, and leaves Questmeister's own route drawing in place.

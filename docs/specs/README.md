@@ -16,7 +16,8 @@ The addon version on this branch is **0.3.5.1**. The last tagged release is **0.
 - The live addon under `Questmeister/`.
 - Twinmap layout notes and mockups:
   - [Design spec](source/twinmap-panel-design-spec.md)
-  - [06 approved single panel](mockups/06-twinmap-final-single-panel.png)
-  - [07 Next step](mockups/07-twinmap-phase2-next-step.png), [08 foldable zones](mockups/08-twinmap-phase2-collapsible-zones.png), and [11 XP, star, and foldable zones](mockups/11-twinmap-phase2-xp-star-collapsible-zones.png) are phase-2 proposals awaiting approval.
+  - [06 v5 single panel](mockups/06-twinmap-final-single-panel.png), superseded by v6/v6b.
+  - [07 Next step](mockups/07-twinmap-phase2-next-step.png), [08 foldable zones](mockups/08-twinmap-phase2-collapsible-zones.png), and [11 XP, star, and foldable zones](mockups/11-twinmap-phase2-xp-star-collapsible-zones.png) show the current v6/v6b layout, pending live review.
+  - [12 picking](mockups/12-twinmap-multiselect-picking.png), [12b guide active](mockups/12b-twinmap-multiselect-guide-active.png), and [12c first quest done](mockups/12c-twinmap-multiselect-advanced.png) show the v7 multi-select and Guide me proposal, pending Ed's approval.
 
 Player install text stays in `Questmeister/README-public.md`. Release notes stay in `CHANGELOG.md`.

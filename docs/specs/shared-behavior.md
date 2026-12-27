@@ -20,7 +20,7 @@ Addon version on this branch: **0.3.5.1**. Last tagged release: **0.3.5.0**.
 | Nearby turn-ins on Twinmap | Built (0.3.5.0 as a nearest-turn-in action, checkbox and reload in 0.3.5.1, commit `32f02b6`) | The checkbox routes the closest ready turn-in and survives `/reload`. |
 | Per-character Twinmap choices, trip cleared on a real character change, kept across `/reload` | Built (0.3.5.1, commit `32f02b6`) | A new character should not inherit the last character's trip. |
 | Realm name wait, and a click made before the realm name arrives | Built (0.3.5.1, commit `32f02b6`) | The character key is `Name-Realm`. A blank realm is not a key. |
-| Guide me: shift-click several quests, press Guide me, follow them in proximity order, advance Next step as each one finishes | Planned | The owner asked for this flow. It is not in the code, the changelog, or the tests yet. |
+| Guide me: pick several quests, press Guide me, follow them in proximity order, advance Next step as each one finishes | Planned | The owner asked for this flow. It is not in the code, the changelog, or the tests yet. |
 | Reputation ranking that actually reorders Pick Up | Planned | `/qm goal rep` is documented as a ranking switch. The score function does not read the goal. |
 | Automating movement, combat, loot, or key presses | Not possible | Questmeister is a guide. The player still walks, fights, and talks to NPCs. |
 | Opening the world map for the player | Not possible | The game does not let an addon open that map. |
@@ -128,12 +128,14 @@ The first character to load after the per-character change copies any older acco
 
 This flow is planned. It is not in the addon today.
 
-1. The player shift-click-selects several quests.
+1. The player picks several quests. The request named shift-click; the picking gesture is an open decision, and Ctrl-click is proposed because shift-click already hides a quest in the game.
 2. The player presses **Guide me**.
 3. Those quests go into the guide in proximity order: the closest useful stop first, then the next nearest, and so on.
 4. Each completed quest advances the guide. The finished quest leaves the head of the list, and **Next step** shows the new current stop.
 
 Today, shift-click on a quest row hides the quest, or links it in chat if a chat box is open. A plain click routes one quest. The trip can hold several selected quests, ordered from the last click. There is no Guide me button, and shift-click does not build a multi-quest guide.
+
+The v7 design is a proposal, pending Ed's approval. Its open decisions are listed in [Twinmap UI](twinmap-ui.md#design-v7-multi-select--guide-me-ed-dec-27-312-pm-call): where picking happens until Twinmap supports row clicks, which gesture picks, whether the pick markers show in all three lanes, and the upstream Twinmap asks.
 
 ## Known limits
 
