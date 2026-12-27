@@ -133,6 +133,7 @@ Routing/SPF/Journey/Hazards.lua
 Routing/SPFAdapter.lua
 Routing/TravelTime.lua
 Routing/WalkPolyline.lua
+TravelRecord.lua
 Slash.lua
 Data/RoadsEK.lua
 Data/RoadsKal.lua
