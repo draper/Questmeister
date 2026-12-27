@@ -364,6 +364,25 @@ ok(continentPts and continentPts[1] and continentPts[1].map == 1415
    and type(continentPts[1].x) == "number" and type(continentPts[1].y) == "number",
    "EK walk converts onto the Eastern Kingdoms continent map")
 
+-- A walk point projected just past the destination map must keep its world yards.
+local off = {
+    map = 1453, x = 1.02, y = 0.50,
+    wx = EK_TO.wx, wy = EK_TO.wy, wi = 0, continent = 0,
+}
+local offWorld = Walk.ToWorld({ off })
+local _, offWx, offWy = worldFromMap(1453, 1.02, 0.50)
+local _, badWx, badWy = worldFromMap(1453, 0.0102, 0.50)
+ok(offWorld and offWorld[1] and math.abs(offWorld[1].wx - offWx) < 1
+   and math.abs(offWorld[1].wy - offWy) < 1
+   and math.abs(offWorld[1].wy - badWy) > 10,
+   "an off-map fraction converts as a fraction, not as a percentage")
+local _, pctWx, pctWy = worldFromMap(1429, 0.42, 0.65)
+local pct = { map = 1429, x = 42, y = 65 }
+local pctWorld = Walk.ToWorld({ pct })
+ok(pctWorld and pctWorld[1] and math.abs(pctWorld[1].wx - pctWx) < 1
+   and math.abs(pctWorld[1].wy - pctWy) < 1,
+   "0-100 map coordinates still convert as percentages")
+
 -- Overlay redraw after the async search.
 ok(redraws > 0, "async walk completion refreshes the map overlays (" .. tostring(redraws) .. ")")
 
@@ -453,8 +472,8 @@ ok(fracPts and fracPts[#fracPts] and math.abs((fracPts[#fracPts].y or 0) - liveT
    and math.abs((fracPts[#fracPts].wy or 0) - liveToWy) < 1,
    "a fraction-only end rebuilds world yards from the rewritten map position")
 local cachedAfterSnap = Walk.Points(EK_FROM, EK_TO)
-ok(cachedAfterSnap and ekPts and math.abs((cachedAfterSnap[1].wx or 0) - (ekPts[1].wx or 0)) < 1
-   and math.abs((cachedAfterSnap[1].wx or 0) - liveFromWx) > 1,
+ok(cachedAfterSnap and ekPts and math.abs((cachedAfterSnap[1].wy or 0) - (ekPts[1].wy or 0)) < 1
+   and math.abs((cachedAfterSnap[1].wy or 0) - liveFromWy) > 1,
    "snapping a live route does not rewrite the cached start yards")
 
 local town = { map = 1429, x = MID.x, y = MID.y, wx = MID.wx, wy = MID.wy, wi = 0, title = "mid", stop = true }

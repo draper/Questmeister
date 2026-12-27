@@ -76,10 +76,12 @@ local function worldFromUi(map, x, y)
     if not (map and x and y) then
         return nil
     end
-    if x > 1 or y > 1 then
+    -- Values a little past 0..1 are off-map fractions, not percentages.
+    -- Only 0-100 style coordinates are scaled down.
+    if x > 1.5 or y > 1.5 then
         x, y = x / 100, y / 100
     end
-    if x < 0 or x > 1 or y < 0 or y > 1 then
+    if x < -1 or x > 2 or y < -1 or y > 2 then
         return nil
     end
     if not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then
