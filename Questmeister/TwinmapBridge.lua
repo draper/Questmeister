@@ -1718,19 +1718,20 @@ local function flushGuide()
         Bridge.combatWait = true
         return
     end
-    if not guide then
-        return
+    if guide then
+        local gsig = Bridge.guideSig()
+        local lsig = Bridge.liveSig()
+        if gsig ~= Bridge.lastGuideSig then
+            Bridge.lastGuideSig = gsig
+            Bridge.lastLiveSig = lsig
+            guide:Changed("guide")
+        elseif lsig ~= Bridge.lastLiveSig then
+            Bridge.lastLiveSig = lsig
+            guide:Changed()
+        end
     end
-    local gsig = Bridge.guideSig()
-    local lsig = Bridge.liveSig()
-    if gsig ~= Bridge.lastGuideSig then
-        Bridge.lastGuideSig = gsig
-        Bridge.lastLiveSig = lsig
-        guide:Changed("guide")
-    elseif lsig ~= Bridge.lastLiveSig then
-        Bridge.lastLiveSig = lsig
-        guide:Changed()
-    end
+    -- The Journey line follows the native pin, so the pin still moves when
+    -- Twinmap has no guide handle.
     Bridge.syncPin()
 end
 

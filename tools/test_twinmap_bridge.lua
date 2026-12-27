@@ -331,6 +331,7 @@ ok(live.target and math.abs(live.target.x - 0.482) < 0.0001, "live target uses 0
 
 -- Step move notifies live; stop-list change notifies the whole guide.
 mock.changed = {}
+local pinBeforeStep = #pinCalls
 NAV.G.st.idx = 2
 NAV.G.st.stage = "questing"
 NAV.G.refresh()
@@ -342,6 +343,13 @@ for _, c in ipairs(mock.changed) do
     end
 end
 ok(sawLive, "step move calls guide:Changed()")
+local pinMoved = false
+for i = pinBeforeStep + 1, #pinCalls do
+    if pinCalls[i].op == "set" then
+        pinMoved = true
+    end
+end
+ok(pinMoved, "step move still mirrors the active stop to the native map pin")
 
 mock.changed = {}
 NAV.G.st = nil
