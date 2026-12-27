@@ -74,6 +74,33 @@ C_EncodingUtil = {
     end,
 }
 Enum = { CompressionMethod = { Zlib = 1 }, UIMapType = { Zone = 3 } }
+UNKNOWN = "Unknown"
+function canaccessvalue()
+    return true
+end
+function GetFramerate()
+    return 60
+end
+function geterrorhandler()
+    return function(err)
+        error(err, 0)
+    end
+end
+C_SpellBook = { IsSpellKnown = function() return false end }
+C_Spell = { IsSpellUsable = function() return false end }
+C_MountJournal = {
+    GetMountIDs = function() return {} end,
+    GetMountInfoByID = function() return nil end,
+}
+function CreateVector2D(x, y)
+    return {
+        x = x,
+        y = y,
+        GetXY = function(self)
+            return self.x, self.y
+        end,
+    }
+end
 
 local combatOn = false
 function InCombatLockdown()
