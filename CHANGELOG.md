@@ -1,3 +1,29 @@
+## Questmeister 0.3.5.0
+
+Questmeister now opens as a native panel in Twinmap, routes along real roads and walkable terrain, and can jump straight to your nearest ready turn-in.
+
+**Important: fully quit and restart World of Warcraft after installing this update. A /reload is not enough. This release adds new addon files and a new addon icon, and the game only loads those at startup.**
+
+### What is new
+
+- **Twinmap Forever integration:** Native Questmeister panel in Twinmap with your level/XP status strip, Pick Up / Questing / Turn In switcher, All zones and Nearby turn-ins filters, zone-grouped quest lists, and live trip guide HUD.
+- **Embedded walking and road routing:** Built-in walking pathfinding now powers travel-time estimates, trip ordering, and blue world-map and minimap route lines along real roads and walkable terrain, with instant fallback during combat or while computing.
+- **Nearest Turn-In:** Quick action to route straight to your closest ready turn-in.
+- **Addon icon:** Added the Questmeister crest icon to the in-game addon list.
+
+### Fixes
+
+- **Item-started quests:** Hides quests started by an item from Pick Up until you hold the starter item.
+- **Gerenzo Wrenchwhistle route fix:** Routes the Stonetalon climb via the Cragpool Lake trail start (66.4, 37.7) before Gerenzo (63.9, 39.9).
+
+### Changes
+
+- **License:** Updated to GPL-3.0.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then fully restart the game. A /reload will not load the new files and textures.
+
 ## Questmeister 0.3.4.0
 
 World-map route pins now stay at their normal size when the map is zoomed, maximized, or switched.
