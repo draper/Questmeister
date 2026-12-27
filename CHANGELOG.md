@@ -14,7 +14,7 @@ A /reload is enough after updating. This release adds no new files or textures, 
 ### Fixes
 
 - **Nearby turn-ins:** the Twinmap checkbox stays on after a /reload, and the nearby turn-in is routed again. If nothing ready is nearby, it stays on and the panel says Nothing ready nearby.
-- **Next Step Go:** Go starts the route to the step shown on the panel and keeps that quest on the route.
+- **Next Step Go:** Go starts the route to the step shown on the panel and keeps that quest on the route. If that step has no place, Go can still use the quest location.
 - **XP per minute:** the rate stays on the row when the rest of the note is long, and it uses the quests you already have.
 - **One route line:** while Twinmap is guiding the trip, Questmeister no longer places the game map pin on the current step, so Twinmap can keep its blue guide line.
 - **Lane buttons:** the active lane is marked on the button row, and a line under it says which lane is showing and how many quests it has. On a Twinmap that supports joined buttons, the current lane is lit instead.

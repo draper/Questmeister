@@ -2386,10 +2386,10 @@ function Bridge.routeNextStep()
     if not step then
         return false, "Nothing to do next"
     end
-    -- Go routes the stop or place shown on the panel. A quest-log fallback can
-    -- resolve a different stop, so it is used only when the panel has no place.
+    -- Go routes the place shown on the panel. A quest-log fallback can resolve a
+    -- different stop, so it is used only when the panel is not showing a place.
     local routed = routeShownStop(step)
-    if not routed and not step.stop and not step.place and step.row and type(QM.routeQuestLogRow) == "function" then
+    if not routed and not step.place and step.row and type(QM.routeQuestLogRow) == "function" then
         local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
         routed = ok and accepted and true or false
     end

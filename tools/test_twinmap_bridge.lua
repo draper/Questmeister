@@ -1947,6 +1947,38 @@ ok(Questmeister.lastGo and (Questmeister.lastGo.questID == 783 or Questmeister.l
 ok(NAV.G.st and NAV.G.st.qid == 783 and NAV.anchorQid == 783,
     "Go keeps the shown quest on the route")
 
+NAV.G.st = {
+    stops = { { title = "Kobold Camp Cleanup", questID = 7, kind2 = "obj" } },
+    idx = 1,
+    stage = "questing",
+    qid = 7,
+    title = "Kobold Camp Cleanup",
+}
+NAV.trip.stops = NAV.G.st.stops
+NAV.byID[7] = { questID = 7, title = "Kobold Camp Cleanup", zone = "Elwynn Forest" }
+local bareStep = B.nextStep()
+ok(bareStep and bareStep.stop and bareStep.place == nil,
+    "a trip stop without coordinates has no place on Next Step")
+Questmeister.RouteTo = function()
+    return false, "no stop to route"
+end
+local bareCalls = 0
+QM.routeQuestLogRow = function(row)
+    bareCalls = bareCalls + 1
+    NAV.G.st = {
+        stops = { { map = 1429, x = 0.475, y = 0.352, title = "Kobold Camp Cleanup", questID = 7 } },
+        idx = 1,
+        stage = "quest",
+        title = "Kobold Camp Cleanup",
+    }
+    return row and row.questID == 7
+end
+local bareGo = pdef.act("go-next")
+ok(bareGo ~= false and bareCalls == 1,
+    "Go uses the quest-log route when the shown stop has no place")
+NAV.G.st = nil
+NAV.trip.stops = {}
+
 local savedTurnGroups = QM.TurnGroups
 QM.TurnGroups = {
     zoneOfPoint = function(stop)
