@@ -538,10 +538,119 @@ local function comma(n)
 end
 
 local function xpValue(xp, estimated)
-    if not xp then
-        return "? XP"
+    if xp == nil then
+        return nil
     end
     return (estimated and "~+" or "+") .. comma(xp) .. " XP"
+end
+
+local ACTIVE_MARK = "\226\128\162 "
+local DOT = " \194\183 "
+local LANE_OK = { turn = true, quest = true, pick = true }
+local SCOPE_OK = { zone = true, global = true }
+local LANE_TITLE = { turn = "Turn In", quest = "Questing", pick = "Pick Up" }
+
+function Bridge.loadChoices()
+    local lane, scope = "turn", "zone"
+    local db = QUESTMEISTER_DB
+    if type(db) == "table" then
+        if LANE_OK[db.twinmapLane] then
+            lane = db.twinmapLane
+        end
+        if SCOPE_OK[db.twinmapScope] then
+            scope = db.twinmapScope
+        end
+    end
+    Bridge.lane = lane
+    Bridge.scope = scope
+end
+
+local function saveChoices()
+    if type(QUESTMEISTER_DB) == "table" then
+        QUESTMEISTER_DB.twinmapLane = Bridge.lane
+        QUESTMEISTER_DB.twinmapScope = Bridge.scope
+    end
+end
+
+Bridge.loadChoices()
+
+local function currentZoneName()
+    if QM.currentZoneCandidates then
+        local ok, _, label = pcall(QM.currentZoneCandidates)
+        if ok and type(label) == "string" and label ~= "" then
+            return label
+        end
+    end
+    if type(GetRealZoneText) == "function" then
+        local ok, name = pcall(GetRealZoneText)
+        if ok and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
+    local groups = liveGroups()
+    for _, g in ipairs(groups or {}) do
+        if g.current and type(g.zone) == "string" and g.zone ~= "" then
+            return g.zone
+        end
+    end
+    return nil
+end
+
+local function hereKeys()
+    local keys = {}
+    if QM.currentZoneCandidates then
+        local ok, list = pcall(QM.currentZoneCandidates)
+        if ok and type(list) == "table" then
+            for _, k in ipairs(list) do
+                keys[k] = true
+            end
+        end
+    end
+    local name = currentZoneName()
+    if name then
+        keys[string.lower(name)] = true
+    end
+    return keys
+end
+
+local function playerInDungeon()
+    if type(IsInInstance) == "function" then
+        local ok, inside, kind = pcall(IsInInstance)
+        if ok and inside and (kind == nil or kind == "party" or kind == "raid" or kind == "scenario" or kind == "dungeon") then
+            return true
+        end
+    end
+    if C_Map and C_Map.GetBestMapForUnit and C_Map.GetMapInfo then
+        local ok, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+        if ok and mapID then
+            local infoOk, info = pcall(C_Map.GetMapInfo, mapID)
+            local mapType = infoOk and type(info) == "table" and info.mapType or nil
+            if mapType == 4 or mapType == 5 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function zoneEmptyText()
+    local name = currentZoneName()
+    if name then
+        return "Nothing here in " .. name .. ". Press Global to see every zone."
+    end
+    return "Nothing here in this zone. Press Global to see every zone."
+end
+
+local function laneTitle(lane)
+    local scopeWord = Bridge.scope == "global" and "Global" or "Zone"
+    return (LANE_TITLE[lane] or "Turn In") .. DOT .. scopeWord
+end
+
+local function buttonLabel(active, text)
+    if active then
+        return ACTIVE_MARK .. text
+    end
+    return text
 end
 
 local function tripStopIndex(qid)
@@ -624,11 +733,14 @@ local function questPlace(row, ready)
     if not row or not row.questID then
         return nil
     end
-    if ready and NAV and NAV.turnInStop then
-        local ok, stop = pcall(NAV.turnInStop, row.questID, row.title)
-        if ok and stop then
-            return Bridge.place(stop.map, stop.x, stop.y, false)
+    if ready then
+        if NAV and NAV.turnInStop then
+            local ok, stop = pcall(NAV.turnInStop, row.questID, row.title)
+            if ok and stop then
+                return Bridge.place(stop.map, stop.x, stop.y, false)
+            end
         end
+        return nil
     end
     if NAV and NAV.objectiveStop then
         local ok, stop = pcall(NAV.objectiveStop, row, NAV.playerPos and NAV.playerPos())
@@ -805,77 +917,81 @@ function Bridge.panelTurnList()
     local here = NAV and NAV.playerPos and NAV.playerPos() or nil
     local groups
     if QM.TurnGroups and QM.TurnGroups.build then
-        local ok, built = pcall(QM.TurnGroups.build, entries, here, {})
+        local ok, built = pcall(QM.TurnGroups.build, entries, here, hereKeys())
         if ok then
             groups = built
         end
     end
     if not groups then
         local byZone, order = {}, {}
+        local zoneName = currentZoneName()
         for _, e in ipairs(entries) do
             local name = zoneOf(e.row)
             local g = byZone[name]
             if not g then
-                g = { name = name, here = false, rows = {} }
+                local hereZone = zoneName and string.lower(name) == string.lower(zoneName)
+                g = { name = name, here = hereZone and true or false, rows = {} }
                 byZone[name] = g
                 order[#order + 1] = g
             end
             g.rows[#g.rows + 1] = e
         end
+        table.sort(order, function(a, b)
+            if a.here ~= b.here then
+                return a.here and true or false
+            end
+            return false
+        end)
         groups = order
     end
+    local zoneOnly = Bridge.scope ~= "global"
     for _, g in ipairs(groups) do
-        local group = g.name or "Unknown zone"
-        if g.here then
-            group = group .. " · here"
-        elseif g.minutes then
-            group = group .. " · ~" .. tostring(math.max(1, math.floor(g.minutes + 0.5))) .. " min"
-        end
-        group = clip(group, TITLE_MAX)
-        for _, e in ipairs(g.rows or {}) do
-            if #rows >= MAX_ROWS then
-                break
-            end
-            local it = e.it or {}
-            local qid = it.qid
-            local row = e.row or { questID = qid, title = it.title }
-            local dest = e.place and e.place.dest
-            local place = dest and Bridge.place(dest.map, dest.x, dest.y, false) or questPlace(row, true)
-            local sub = ""
-            if QM.TurnGroups and QM.TurnGroups.subLine then
-                local ok, text = pcall(QM.TurnGroups.subLine, e)
-                if ok then
-                    sub = text or ""
+        if not zoneOnly or g.here then
+            local group = clip(g.name or "Unknown zone", TITLE_MAX)
+            for _, e in ipairs(g.rows or {}) do
+                if #rows >= MAX_ROWS then
+                    break
                 end
+                local it = e.it or {}
+                local qid = it.qid
+                local row = e.row or { questID = qid, title = it.title }
+                local dest = e.place and e.place.dest
+                local place = dest and Bridge.place(dest.map, dest.x, dest.y, false) or questPlace(row, true)
+                local best = st.inBest and st.inBest[qid]
+                local active = activeQuestId()
+                local isActive = active and num(qid) == active
+                local note, tone = nil, nil
+                if not place then
+                    tone = "dim"
+                    note = "No location"
+                elseif isActive then
+                    tone = "accent"
+                    if best then
+                        note = "Best set"
+                    end
+                elseif best then
+                    tone = "good"
+                    note = "Best set"
+                elseif row.isElite then
+                    tone = "warn"
+                end
+                rows[#rows + 1] = {
+                    key = qid,
+                    what = { quest = qid, text = clip(it.title or row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
+                    value = xpValue(it.xp, false),
+                    note = note,
+                    tone = tone,
+                    place = place,
+                    group = group,
+                }
             end
-            local note = prefixNote(qid, sub)
-            local onTrip = tripStopIndex(qid) ~= nil
-            if st.inBest and st.inBest[qid] and not onTrip then
-                note = noteClip("Best set · " .. (sub ~= "" and sub or (it.title or "")))
-            end
-            if not place then
-                note = noteClip((note ~= "" and (note .. " · ") or "") .. "no location")
-            end
-            local tone = rowTone(qid, row.isElite, place)
-            if not tone and place then
-                tone = "good"
-            end
-            rows[#rows + 1] = {
-                key = qid,
-                what = { quest = qid, text = clip(it.title or row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
-                value = xpValue(e.known and it.xp or it.xp, false),
-                note = note ~= "" and note or nil,
-                tone = tone,
-                place = place,
-                group = group,
-            }
         end
     end
     return {
         type = "list",
         key = "turn",
-        title = "Turn In",
-        empty = "Nothing ready to turn in.",
+        title = laneTitle("turn"),
+        empty = zoneOnly and zoneEmptyText() or "Nothing ready to turn in.",
         rows = rows,
     }
 end
@@ -929,34 +1045,39 @@ function Bridge.panelQuestList(groups)
                     end
                 end
             end
-            for _, group in ipairs(res.groups or {}) do
-                for _, item in ipairs(group.questRows or {}) do
-                    local qid = item.qid or item.questID
-                    local live = qid and liveByID[qid]
-                    local row = live
-                    if live and (type(live.title) ~= "string" or live.title == "") then
-                        row = {
-                            questID = live.questID or qid,
-                            title = item.name or item.title,
-                            level = live.level or item.level,
-                            objectives = live.objectives,
-                            isElite = live.isElite,
-                            zone = live.zone,
-                        }
-                    elseif not live then
-                        row = {
-                            questID = qid,
-                            title = item.name or item.title,
-                            level = item.level,
-                            objectives = item.objectives,
-                            isElite = item.isElite,
-                        }
+            local showDungeonGroup = Bridge.scope == "global" or playerInDungeon()
+            if showDungeonGroup then
+                for _, group in ipairs(res.groups or {}) do
+                    for _, item in ipairs(group.questRows or {}) do
+                        local qid = item.qid or item.questID
+                        local live = qid and liveByID[qid]
+                        local row = live
+                        if live and (type(live.title) ~= "string" or live.title == "") then
+                            row = {
+                                questID = live.questID or qid,
+                                title = item.name or item.title,
+                                level = live.level or item.level,
+                                objectives = live.objectives,
+                                isElite = live.isElite,
+                                zone = live.zone,
+                            }
+                        elseif not live then
+                            row = {
+                                questID = qid,
+                                title = item.name or item.title,
+                                level = item.level,
+                                objectives = item.objectives,
+                                isElite = item.isElite,
+                            }
+                        end
+                        addQuestRow(rows, seen, row, "Dungeons")
                     end
-                    addQuestRow(rows, seen, row, "Dungeons")
                 end
             end
         end
     end
+    local zoneOnly = Bridge.scope ~= "global"
+    local hideDungeonIds = dgQids and (Bridge.scope == "global" or playerInDungeon())
     local ordered = {}
     for _, g in ipairs(groups or {}) do
         ordered[#ordered + 1] = g
@@ -968,18 +1089,20 @@ function Bridge.panelQuestList(groups)
         return false
     end)
     for _, g in ipairs(ordered) do
-        for _, row in ipairs(g.rows or {}) do
-            local qid = row.questID
-            if qid and not (dgQids and dgQids[qid]) and not (readyFn and readyFn(row)) then
-                addQuestRow(rows, seen, row, g.zone or zoneOf(row))
+        if not zoneOnly or g.current then
+            for _, row in ipairs(g.rows or {}) do
+                local qid = row.questID
+                if qid and not (hideDungeonIds and dgQids[qid]) and not (readyFn and readyFn(row)) then
+                    addQuestRow(rows, seen, row, g.zone or zoneOf(row))
+                end
             end
         end
     end
     return {
         type = "list",
         key = "quest",
-        title = "Questing",
-        empty = "No quests in progress.",
+        title = laneTitle("quest"),
+        empty = zoneOnly and zoneEmptyText() or "No quests in progress.",
         rows = rows,
     }
 end
@@ -994,80 +1117,153 @@ function Bridge.panelPickList(groups)
             dgQids = res.qids
         end
     end
-    local ordered = {}
-    for _, g in ipairs(groups or {}) do
-        ordered[#ordered + 1] = g
-    end
-    table.sort(ordered, function(a, b)
-        if a.current ~= b.current then
-            return a.current and true or false
+    local zoneOnly = Bridge.scope ~= "global"
+    local function addPick(rec, groupName)
+        if not rec or rec.available == false or rec.turnin or (dgQids and dgQids[rec.questID]) then
+            return
         end
-        return false
-    end)
+        if #rows >= MAX_ROWS then
+            return
+        end
+        local place = giverPlace(rec)
+        local mins = rec.minutes and math.max(1, math.floor(rec.minutes + 0.5)) or nil
+        local note = "#" .. tostring(rec.rank or (#rows + 1))
+        if mins then
+            note = note .. " · ~" .. tostring(mins) .. " min"
+        end
+        if rec.isElite then
+            note = note .. " · Elite"
+        end
+        note = prefixNote(rec.questID, note)
+        if not place then
+            note = noteClip(note .. " · no location")
+        end
+        local estimated = rec.xpSource == "level estimate"
+        rows[#rows + 1] = {
+            key = rec.questID or rec.title,
+            what = { quest = rec.questID, text = clip(rec.title or ("Quest " .. tostring(rec.questID)), NOTE_HARD) },
+            value = xpValue(rec.xp, estimated),
+            note = note,
+            tone = rowTone(rec.questID, rec.isElite, place),
+            place = place,
+            group = clip(groupName, TITLE_MAX),
+        }
+    end
     local feedLoading = false
-    for _, g in ipairs(ordered) do
-        local groupName = g.zone or "Pick Up"
-        for _, rec in ipairs(g.recs or {}) do
-            if rec and rec.available ~= false and not rec.turnin and not (dgQids and dgQids[rec.questID]) then
-                if #rows >= MAX_ROWS then
-                    break
-                end
-                local place = giverPlace(rec)
-                local mins = rec.minutes and math.max(1, math.floor(rec.minutes + 0.5)) or nil
-                local note = "#" .. tostring(rec.rank or (#rows + 1))
-                if mins then
-                    note = note .. " · ~" .. tostring(mins) .. " min"
-                end
-                if rec.isElite then
-                    note = note .. " · Elite"
-                end
-                note = prefixNote(rec.questID, note)
-                if not place then
-                    note = noteClip(note .. " · no location")
-                end
-                local estimated = rec.xpSource == "level estimate"
-                rows[#rows + 1] = {
-                    key = rec.questID or rec.title,
-                    what = { quest = rec.questID, text = clip(rec.title or ("Quest " .. tostring(rec.questID)), NOTE_HARD) },
-                    value = xpValue(rec.xp, estimated),
-                    note = note,
-                    tone = rowTone(rec.questID, rec.isElite, place),
-                    place = place,
-                    group = clip(groupName, TITLE_MAX),
-                }
-            end
-        end
-    end
-    if dgQids and QM.Dungeons and QM.Dungeons.collectForLane then
-        local okLog, logRows = pcall(QM.readLiveQuestLog)
-        local okD, res = pcall(QM.Dungeons.collectForLane, "pick", { logRows = okLog and logRows or {} })
-        if okD and res then
-            for _, group in ipairs(res.groups or {}) do
-                for _, rec in ipairs(group.pickRows or {}) do
-                    local qid = rec.qid or rec.questID
-                    if qid and #rows < MAX_ROWS then
-                        local place = giverPlace(rec)
-                        if not place and NAV and NAV.pickupStop then
-                            local okStop, stop = pcall(NAV.pickupStop, qid, rec.name or rec.title)
-                            if okStop and stop then
-                                place = Bridge.place(stop.map, stop.x, stop.y, false)
-                            end
-                        end
-                        rows[#rows + 1] = {
-                            key = qid,
-                            what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
-                            value = xpValue(rec.xp, rec.xpSource == "level estimate"),
-                            note = prefixNote(qid, rec.isElite and "Elite" or rec.town),
-                            tone = rowTone(qid, rec.isElite, place),
-                            place = place,
-                            group = "Dungeons",
-                        }
+    if zoneOnly then
+        local cap = (ZF and ZF.ZONE_FEED_TOP_CURRENT) or 8
+        local shown = 0
+        for _, g in ipairs(groups or {}) do
+            if g.current then
+                for _, rec in ipairs(g.recs or {}) do
+                    if shown >= cap then
+                        break
+                    end
+                    local before = #rows
+                    addPick(rec, g.zone or "Pick Up")
+                    if #rows > before then
+                        shown = shown + 1
                     end
                 end
             end
         end
+    else
+        local ranked = nil
+        if NAV and NAV.TL and type(NAV.TL.globalPicks) == "function" and QM.readLiveQuestLog then
+            local okLog, logRows = pcall(QM.readLiveQuestLog)
+            local okPick, list = pcall(NAV.TL.globalPicks, okLog and logRows or {}, true)
+            if okPick and type(list) == "table" then
+                ranked = list
+            end
+        end
+        if not ranked then
+            ranked = {}
+            for _, g in ipairs(groups or {}) do
+                for _, rec in ipairs(g.recs or {}) do
+                    ranked[#ranked + 1] = rec
+                end
+            end
+            table.sort(ranked, function(a, b)
+                local sa, sb = tonumber(a and a.score) or 0, tonumber(b and b.score) or 0
+                if sa ~= sb then
+                    return sa > sb
+                end
+                return (tonumber(a and a.questID) or 0) < (tonumber(b and b.questID) or 0)
+            end)
+        end
+        local zoneOrder, byZone = {}, {}
+        local taken = 0
+        for _, rec in ipairs(ranked) do
+            if taken >= 40 then
+                break
+            end
+            if rec and rec.available ~= false and not rec.turnin and not (dgQids and dgQids[rec.questID]) then
+                local zone = rec.zone or "Pick Up"
+                if not byZone[zone] then
+                    byZone[zone] = {}
+                    zoneOrder[#zoneOrder + 1] = zone
+                end
+                byZone[zone][#byZone[zone] + 1] = rec
+                taken = taken + 1
+            end
+        end
+        for _, zone in ipairs(zoneOrder) do
+            for _, rec in ipairs(byZone[zone]) do
+                addPick(rec, zone)
+            end
+        end
     end
-    local empty = "No pickups found nearby."
+    local showDungeons = (not zoneOnly) or playerInDungeon()
+    if showDungeons and dgQids and QM.Dungeons and QM.Dungeons.collectForLane then
+        local okLog, logRows = pcall(QM.readLiveQuestLog)
+        local okD, res = pcall(QM.Dungeons.collectForLane, "pick", { logRows = okLog and logRows or {} })
+        if okD and res then
+            local dungeonPicks = {}
+            for _, group in ipairs(res.groups or {}) do
+                for _, rec in ipairs(group.pickRows or {}) do
+                    dungeonPicks[#dungeonPicks + 1] = rec
+                end
+            end
+            table.sort(dungeonPicks, function(a, b)
+                local ca, cb = tonumber(a.cost) or 1, tonumber(b.cost) or 1
+                if ca ~= cb then
+                    return ca < cb
+                end
+                local la, lb = tonumber(a.level) or 0, tonumber(b.level) or 0
+                if la ~= lb then
+                    return la < lb
+                end
+                return (tonumber(a.qid or a.questID) or 0) < (tonumber(b.qid or b.questID) or 0)
+            end)
+            local dungeonShown = 0
+            for _, rec in ipairs(dungeonPicks) do
+                if dungeonShown >= 5 or #rows >= MAX_ROWS then
+                    break
+                end
+                local qid = rec.qid or rec.questID
+                if qid then
+                    local place = giverPlace(rec)
+                    if not place and NAV and NAV.pickupStop then
+                        local okStop, stop = pcall(NAV.pickupStop, qid, rec.name or rec.title)
+                        if okStop and stop then
+                            place = Bridge.place(stop.map, stop.x, stop.y, false)
+                        end
+                    end
+                    rows[#rows + 1] = {
+                        key = qid,
+                        what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
+                        value = xpValue(rec.xp, rec.xpSource == "level estimate"),
+                        note = prefixNote(qid, rec.isElite and "Elite" or rec.town),
+                        tone = rowTone(qid, rec.isElite, place),
+                        place = place,
+                        group = "Dungeons",
+                    }
+                    dungeonShown = dungeonShown + 1
+                end
+            end
+        end
+    end
+    local empty = zoneOnly and zoneEmptyText() or "No pickups found nearby."
     if ZF and ZF.zoneFeedCache and ZF.zoneFeedCache.building then
         empty = "Zone Feed is reading Questmeister's quest list."
         feedLoading = true
@@ -1075,7 +1271,7 @@ function Bridge.panelPickList(groups)
     return {
         type = "list",
         key = "pick",
-        title = "Pick Up",
+        title = laneTitle("pick"),
         empty = empty,
         rows = rows,
     }, feedLoading
@@ -1163,23 +1359,57 @@ function Bridge.enforceCaps(blocks)
     return out
 end
 
-function Bridge.buildPanel()
-    local groups = liveGroups()
-    local st = NAV and NAV.stripState
-    local stops = tripStops()
-    if not groups and not st and #stops == 0 then
-        return {}
+function Bridge.act(key)
+    Bridge.loadChoices()
+    local laneFor = { ["lane-turn"] = "turn", ["lane-quest"] = "quest", ["lane-pick"] = "pick" }
+    local scopeFor = { ["scope-zone"] = "zone", ["scope-global"] = "global" }
+    if laneFor[key] then
+        if Bridge.lane ~= laneFor[key] then
+            Bridge.lane = laneFor[key]
+            saveChoices()
+        end
+        return
     end
-    local blocks = {}
+    if scopeFor[key] then
+        if Bridge.scope ~= scopeFor[key] then
+            Bridge.scope = scopeFor[key]
+            saveChoices()
+        end
+        return
+    end
+    return false, "Unknown button"
+end
+
+function Bridge.buildPanel()
+    Bridge.loadChoices()
+    local groups = liveGroups()
+    local blocks = {
+        {
+            type = "actions",
+            items = {
+                { key = "lane-turn", label = buttonLabel(Bridge.lane == "turn", "Turn In") },
+                { key = "lane-quest", label = buttonLabel(Bridge.lane == "quest", "Questing") },
+                { key = "lane-pick", label = buttonLabel(Bridge.lane == "pick", "Pick Up") },
+            },
+        },
+        {
+            type = "actions",
+            items = {
+                { key = "scope-zone", label = buttonLabel(Bridge.scope == "zone", "Zone") },
+                { key = "scope-global", label = buttonLabel(Bridge.scope == "global", "Global") },
+            },
+        },
+    }
     for _, block in ipairs(Bridge.panelLevelBlocks()) do
         blocks[#blocks + 1] = block
     end
-    blocks[#blocks + 1] = Bridge.panelTurnList()
-    local route = Bridge.routeLine()
-    blocks[#blocks + 1] = { type = "text", text = route, tone = (#stops > 0) and "accent" or nil }
-    blocks[#blocks + 1] = Bridge.panelQuestList(groups)
-    blocks[#blocks + 1] = { type = "text", text = " " }
-    blocks[#blocks + 1] = Bridge.panelPickList(groups)
+    if Bridge.lane == "quest" then
+        blocks[#blocks + 1] = Bridge.panelQuestList(groups)
+    elseif Bridge.lane == "pick" then
+        blocks[#blocks + 1] = Bridge.panelPickList(groups)
+    else
+        blocks[#blocks + 1] = Bridge.panelTurnList()
+    end
     return Bridge.enforceCaps(blocks)
 end
 
@@ -1335,10 +1565,13 @@ end
 if me.Panel then
     panel = me:Panel(PANEL_KEY, {
         title = "Questmeister",
-        about = "Questmeister's Three Lanes: Turn In, Questing and Pick Up, with the level-up strip.",
+        about = "Questmeister's Three Lanes: Turn In, Questing and Pick Up, by zone or globally.",
         empty = "Questmeister has no quests to show yet.",
         build = function()
             return Bridge.buildPanel()
+        end,
+        act = function(key)
+            return Bridge.act(key)
         end,
     })
 end
