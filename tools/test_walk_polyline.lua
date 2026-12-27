@@ -576,7 +576,7 @@ ok(minimap:find("MM.TEX_DOT", 1, true) ~= nil and minimap:find("qm-dot", 1, true
    "minimap route dots keep the qm-dot texture")
 
 local tocText = readAll(ROOT .. "/Questmeister.toc") or ""
-ok(tocText:find("## Version: 0.3.4.0", 1, true) ~= nil, "toc version stays 0.3.4.0")
+ok(tocText:find("## Version: 0.3.5.0", 1, true) ~= nil, "toc version stays 0.3.5.0")
 ok(tocText:find("Routing/WalkPolyline.lua", 1, true) ~= nil, "toc loads WalkPolyline.lua")
 
 io.write(string.format("%d passed, %d failed\n", passed, failed))
