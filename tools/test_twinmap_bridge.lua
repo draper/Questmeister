@@ -285,6 +285,7 @@ Questmeister = {
     end,
 }
 
+local eliteShownFlag = false
 local QM = {
     NAV = NAV,
     prepareQuestLogGroups = function()
@@ -292,6 +293,9 @@ local QM = {
     end,
     questReadyForTurnIn = function(row)
         return row and (row.isComplete or row.questID == 18)
+    end,
+    setEliteQuestsShown = function(on)
+        eliteShownFlag = on and true or false
     end,
     readLiveQuestLog = function()
         return {
@@ -938,6 +942,16 @@ for _, row in ipairs(eliteShown.rows or {}) do
     end
 end
 ok(sawEliteShown, "Global Pick Up shows elite quests when elites are shown")
+mock.panelShown = true
+mock.changed = {}
+QM.setEliteQuestsShown(false)
+local eliteRefresh = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "panels" then
+        eliteRefresh = true
+    end
+end
+ok(eliteRefresh and eliteShownFlag == false, "changing the elite setting refreshes the shown Twinmap panel")
 
 NAV.TL.globalPicks = function()
     return nil, "Reading Questmeister's quest list. Global pickups fill in within a few seconds."

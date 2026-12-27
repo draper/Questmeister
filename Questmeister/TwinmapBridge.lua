@@ -1649,6 +1649,15 @@ if Questmeister and type(Questmeister.RefreshQuestLog) == "function" then
     end
 end
 
+if type(QM.setEliteQuestsShown) == "function" then
+    local origElite = QM.setEliteQuestsShown
+    QM.setEliteQuestsShown = function(...)
+        local a, b, c = origElite(...)
+        Bridge.queuePanelIfShown()
+        return a, b, c
+    end
+end
+
 local function panelShown()
     return panel and type(panel.IsShown) == "function" and panel:IsShown()
 end
