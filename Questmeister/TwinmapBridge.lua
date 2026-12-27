@@ -1376,6 +1376,176 @@ function Bridge.enforceCaps(blocks)
     return out
 end
 
+local function readyTurnEntries()
+    local entries = {}
+    local seen = {}
+    local st = NAV and NAV.stripState or {}
+    local byID = NAV and NAV.byID or {}
+    local function add(qid, title, row)
+        qid = num(qid)
+        if not qid or seen[qid] then
+            return
+        end
+        seen[qid] = true
+        row = row or byID[qid] or { questID = qid, title = title }
+        entries[#entries + 1] = {
+            qid = qid,
+            title = title or row.title,
+            row = row,
+        }
+    end
+    for _, it in ipairs(st.items or {}) do
+        add(it.qid, it.title, it.row)
+    end
+    for _, it in ipairs(st.unknown or {}) do
+        add(it.qid, it.title, it.row)
+    end
+    if #entries == 0 and QM.readLiveQuestLog then
+        local ok, allRows = pcall(QM.readLiveQuestLog)
+        if ok and type(allRows) == "table" then
+            local readyFn = QM.questReadyForTurnIn
+            for _, row in ipairs(allRows) do
+                if readyFn and readyFn(row) then
+                    add(row.questID, row.title, row)
+                end
+            end
+        end
+    end
+    return entries
+end
+
+local function turnInStopOf(qid, title)
+    if not (NAV and type(NAV.turnInStop) == "function") then
+        return nil
+    end
+    local ok, stop = pcall(NAV.turnInStop, qid, title)
+    if ok and type(stop) == "table" and stop.map and stop.x and stop.y then
+        return stop
+    end
+    return nil
+end
+
+local function travelCost(here, stop)
+    if not (here and stop) then
+        return math.huge
+    end
+    if NAV and type(NAV.yards) == "function" then
+        local ok, yards = pcall(NAV.yards, here, stop)
+        if ok and type(yards) == "number" then
+            return yards
+        end
+    end
+    local hereMap, stopMap = num(here.map), num(stop.map)
+    local hx, hy = Bridge.frac(here.x, false), Bridge.frac(here.y, false)
+    local sx, sy = Bridge.frac(stop.x, false), Bridge.frac(stop.y, false)
+    if hx and hy and sx and sy and (not hereMap or not stopMap or hereMap == stopMap) then
+        local dx, dy = hx - sx, hy - sy
+        return math.sqrt(dx * dx + dy * dy)
+    end
+    if NAV and type(NAV.minutes) == "function" then
+        local ok, minutes = pcall(NAV.minutes, here, stop, { budget = 0 })
+        if ok and type(minutes) == "number" then
+            return minutes
+        end
+    end
+    return 1e9
+end
+
+local function inCurrentZone(row)
+    local name = currentZoneName()
+    if not name or not row then
+        return false
+    end
+    local zone = zoneOf(row)
+    return zone and string.lower(zone) == string.lower(name)
+end
+
+function Bridge.nearestTurnIn()
+    local here = NAV and NAV.playerPos and NAV.playerPos() or nil
+    local zoneBest, anyBest
+    for _, entry in ipairs(readyTurnEntries()) do
+        local stop = turnInStopOf(entry.qid, entry.title)
+        if stop then
+            local candidate = {
+                qid = entry.qid,
+                title = entry.title,
+                row = entry.row,
+                stop = stop,
+                cost = travelCost(here, stop),
+                here = inCurrentZone(entry.row),
+            }
+            local function better(current)
+                if not current then
+                    return true
+                end
+                if candidate.cost ~= current.cost then
+                    return candidate.cost < current.cost
+                end
+                return candidate.qid < current.qid
+            end
+            if better(anyBest) then
+                anyBest = candidate
+            end
+            if candidate.here and better(zoneBest) then
+                zoneBest = candidate
+            end
+        end
+    end
+    return zoneBest or anyBest
+end
+
+local function selectTurnInQuest(pick)
+    if not (NAV and pick and pick.qid) then
+        return false
+    end
+    NAV.sel = NAV.sel or {}
+    NAV.seq = (num(NAV.seq) or 0) + 1
+    local entry = NAV.sel[pick.qid]
+    if entry then
+        entry.seq = NAV.seq
+        entry.title = pick.title or entry.title
+    else
+        NAV.sel[pick.qid] = { seq = NAV.seq, title = pick.title }
+    end
+    NAV.anchorQid = pick.qid
+    NAV.readoutHidden = false
+    if type(NAV.StartPoll) == "function" then
+        pcall(NAV.StartPoll, false)
+    end
+    if type(NAV.Recalc) == "function" then
+        local ok = pcall(NAV.Recalc, "select")
+        if ok then
+            return true
+        end
+    end
+    if type(QM.routeQuestLogRow) == "function" and pick.row then
+        local ok, accepted = pcall(QM.routeQuestLogRow, pick.row)
+        if ok and accepted then
+            return true
+        end
+    end
+    if Questmeister and type(Questmeister.RouteTo) == "function" and pick.stop then
+        local ok, accepted = pcall(Questmeister.RouteTo, pick.stop)
+        if ok and accepted then
+            return true
+        end
+    end
+    return NAV.sel[pick.qid] ~= nil
+end
+
+function Bridge.routeNearestTurnIn()
+    local pick = Bridge.nearestTurnIn()
+    if not pick then
+        return false, "No nearby turn-in ready"
+    end
+    if not selectTurnInQuest(pick) then
+        return false, "No nearby turn-in ready"
+    end
+    -- Recalc queues a refresh. Flush now so the panel, pin, marks and guide move together.
+    Bridge.flushNow()
+    return true
+end
+
 function Bridge.act(key)
     Bridge.loadChoices()
     local laneFor = { ["lane-turn"] = "turn", ["lane-quest"] = "quest", ["lane-pick"] = "pick" }
@@ -1393,6 +1563,9 @@ function Bridge.act(key)
             saveChoices()
         end
         return
+    end
+    if key == "route_nearest_turnin" then
+        return Bridge.routeNearestTurnIn()
     end
     return false, "Unknown button"
 end
@@ -1414,6 +1587,12 @@ function Bridge.buildPanel()
             items = {
                 { key = "scope-zone", label = buttonLabel(Bridge.scope == "zone", "Zone") },
                 { key = "scope-global", label = buttonLabel(Bridge.scope == "global", "Global") },
+            },
+        },
+        {
+            type = "actions",
+            items = {
+                { key = "route_nearest_turnin", label = "Nearest Turn-In" },
             },
         },
     }

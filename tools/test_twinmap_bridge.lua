@@ -442,7 +442,7 @@ GetRealZoneText = function() return "Elwynn Forest" end
 QUESTMEISTER_DB = {}
 B.loadChoices()
 local blocks = pdef.build()
-ok(type(blocks) == "table" and #blocks == 5, "panel sends exactly five blocks")
+ok(type(blocks) == "table" and #blocks == 6, "panel sends exactly six blocks")
 ok(blocks[1] and blocks[1].type == "actions" and blocks[2] and blocks[2].type == "actions",
     "lane and scope buttons sit above the level-up strip")
 ok(blocks[1].items[1].key == "lane-turn" and blocks[1].items[1].label == "\226\128\162 Turn In",
@@ -452,16 +452,20 @@ ok(blocks[1].items[2].label == "Questing" and blocks[1].items[3].label == "Pick 
 ok(blocks[2].items[1].key == "scope-zone" and blocks[2].items[1].label == "\226\128\162 Zone",
     "the active Zone button is marked")
 ok(blocks[2].items[2].label == "Global", "the inactive Global button stays unmarked")
-ok(blocks[3] and blocks[3].type == "stats", "level-up stats follow the buttons")
-ok(blocks[4] and blocks[4].type == "progress", "level-up progress follows the stats")
+ok(blocks[3] and blocks[3].type == "actions" and blocks[3].items[1]
+    and blocks[3].items[1].key == "route_nearest_turnin"
+    and blocks[3].items[1].label == "Nearest Turn-In",
+    "Nearest Turn-In is its own action row")
+ok(blocks[4] and blocks[4].type == "stats", "level-up stats follow the buttons")
+ok(blocks[5] and blocks[5].type == "progress", "level-up progress follows the stats")
 local labels = {}
-for _, item in ipairs(blocks[3].items or {}) do
+for _, item in ipairs(blocks[4].items or {}) do
     labels[item.label] = item
 end
 ok(labels.Level and labels.XP and labels["Ready XP"] and labels.Trip, "stats are Level, XP, Ready XP and Trip")
 ok(labels.Trip.value == "Stop 1 of 3" and labels.Trip.tone == "accent", "Trip stat names the active stop")
-ok(blocks[4].what == "To level 6", "progress asks for the next level")
-ok(blocks[4].progress and blocks[4].progress[1] == 1200 and blocks[4].progress[2] == 2800, "progress uses current and max XP")
+ok(blocks[5].what == "To level 6", "progress asks for the next level")
+ok(blocks[5].progress and blocks[5].progress[1] == 1200 and blocks[5].progress[2] == 2800, "progress uses current and max XP")
 
 local lists, texts, buttons = {}, {}, 0
 for _, block in ipairs(blocks) do
@@ -475,7 +479,8 @@ for _, block in ipairs(blocks) do
 end
 ok(#lists == 1 and lists[1].key == "turn", "only the active Turn In list is sent")
 ok(#texts == 0, "the single-lane panel sends no separator text")
-ok(buttons == 5, "the two action rows use 5 of 12 button slots")
+ok(buttons == 6, "the action rows use 6 of 12 button slots")
+ok(buttons <= 12, "Nearest Turn-In stays within the 12-button limit")
 ok(lists[1].title == "Turn In \194\183 Zone", "the Turn In list title names Zone scope")
 
 local turnRow = lists[1].rows[1]
@@ -487,7 +492,7 @@ ok(turnRow.group == "Elwynn Forest", "Turn In rows carry a zone group")
 
 pdef.act("lane-quest")
 local questBlocks = pdef.build()
-local questList = questBlocks[5]
+local questList = questBlocks[6]
 ok(questList and questList.key == "quest" and questList.title == "Questing \194\183 Zone",
     "Questing keeps a stable list key")
 local questRow = questList.rows[1]
@@ -498,7 +503,7 @@ ok(questRow.note and questRow.note:find("Stop 2", 1, true), "later trip stops pr
 
 pdef.act("lane-pick")
 local pickBlocks = pdef.build()
-local pickList = pickBlocks[5]
+local pickList = pickBlocks[6]
 ok(pickList and pickList.key == "pick" and pickList.title == "Pick Up \194\183 Zone",
     "Pick Up keeps a stable list key")
 local pickRow = pickList.rows[1]
@@ -523,6 +528,122 @@ B.loadChoices()
 ok(B.lane == "quest" and B.scope == "zone", "stored choices are validated and default to Turn In and Zone")
 pdef.act("lane-turn")
 pdef.act("scope-zone")
+
+-- Nearest Turn-In routes the closest ready turn-in that has a location.
+local savedStripItems = NAV.stripState.items
+local savedStripUnknown = NAV.stripState.unknown
+local savedTurnInStop = NAV.turnInStop
+local savedPlayerPos = NAV.playerPos
+local savedRecalc = NAV.Recalc
+local savedTripStops = NAV.trip.stops
+local savedGuideState = NAV.G.st
+local savedBy21 = NAV.byID[21]
+local savedBy22 = NAV.byID[22]
+NAV.sel = {}
+NAV.seq = 0
+NAV.stripState.items = {
+    { qid = 18, title = "Brotherhood of Thieves", xp = 625 },
+    { qid = 21, title = "Far Elwynn Turn In", xp = 100 },
+    { qid = 22, title = "Westfall Turn In", xp = 80 },
+}
+NAV.stripState.unknown = {}
+NAV.byID[21] = { questID = 21, title = "Far Elwynn Turn In", zone = "Elwynn Forest", isComplete = true }
+NAV.byID[22] = { questID = 22, title = "Westfall Turn In", zone = "Westfall", isComplete = true }
+NAV.playerPos = function()
+    return { map = 1429, x = 0.42, y = 0.65 }
+end
+NAV.turnInStop = function(qid)
+    if qid == 18 then
+        return { map = 1429, x = 0.50, y = 0.60, title = "near elwynn" }
+    end
+    if qid == 21 then
+        return { map = 1429, x = 0.90, y = 0.10, title = "far elwynn" }
+    end
+    if qid == 22 then
+        return { map = 1429, x = 0.421, y = 0.651, title = "westfall" }
+    end
+    return nil
+end
+NAV.Recalc = function(reason)
+    savedRecalc(reason)
+    local bestQ, bestSeq
+    for qid, entry in pairs(NAV.sel or {}) do
+        if not bestSeq or (entry.seq or 0) > bestSeq then
+            bestQ, bestSeq = qid, entry.seq or 0
+        end
+    end
+    if bestQ then
+        local stop = NAV.turnInStop(bestQ)
+        local title = NAV.sel[bestQ].title
+        NAV.trip.stops = {
+            { map = stop.map, x = stop.x, y = stop.y, title = title, qtitle = title, questID = bestQ, kind2 = "turn" },
+        }
+        NAV.G.st = {
+            stops = NAV.trip.stops,
+            idx = 1,
+            stage = "turnin",
+            qid = bestQ,
+            title = title,
+        }
+        NAV.anchorQid = bestQ
+    end
+end
+local nearest = B.nearestTurnIn()
+ok(nearest and nearest.qid == 18, "Nearest Turn-In prefers the current zone, then the shortest trip")
+mock.changed = {}
+local pinBeforeNearest = #pinCalls
+local routed, routeWhy = pdef.act("route_nearest_turnin")
+ok(routed ~= false and routeWhy == nil, "clicking Nearest Turn-In returns cleanly")
+ok(NAV.sel[18] and NAV.anchorQid == 18, "Nearest Turn-In makes the closest current-zone turn-in the active route")
+ok(NAV.G.st and NAV.G.st.qid == 18, "Nearest Turn-In updates Questmeister's guide state")
+local panelAfterRoute, marksAfterRoute = false, false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "panels" then
+        panelAfterRoute = true
+    elseif c.kind == "marks" then
+        marksAfterRoute = true
+    end
+end
+ok(panelAfterRoute, "Nearest Turn-In refreshes the Twinmap panel")
+ok(marksAfterRoute, "Nearest Turn-In refreshes Twinmap marks")
+local pinAfterRoute = false
+for i = pinBeforeNearest + 1, #pinCalls do
+    local call = pinCalls[i]
+    if call.op == "set" and call.point and math.abs(call.point.x - 0.50) < 0.0001 and math.abs(call.point.y - 0.60) < 0.0001 then
+        pinAfterRoute = true
+    end
+end
+ok(pinAfterRoute, "Nearest Turn-In mirrors the chosen turn-in to the native map pin")
+
+NAV.turnInStop = function()
+    return nil, "no turn-in location"
+end
+local noLocOk, noLocWhy = pdef.act("route_nearest_turnin")
+ok(noLocOk == false and noLocWhy == "No nearby turn-in ready",
+    "a ready turn-in with no location returns a clear failure")
+
+NAV.stripState.items = {}
+NAV.stripState.unknown = {}
+local savedRead = QM.readLiveQuestLog
+QM.readLiveQuestLog = function()
+    return {}
+end
+local emptyOk, emptyWhy = pdef.act("route_nearest_turnin")
+ok(emptyOk == false and emptyWhy == "No nearby turn-in ready",
+    "no ready turn-in returns a clear failure")
+QM.readLiveQuestLog = savedRead
+
+NAV.stripState.items = savedStripItems
+NAV.stripState.unknown = savedStripUnknown
+NAV.turnInStop = savedTurnInStop
+NAV.playerPos = savedPlayerPos
+NAV.Recalc = savedRecalc
+NAV.trip.stops = savedTripStops
+NAV.G.st = savedGuideState
+NAV.byID[21] = savedBy21
+NAV.byID[22] = savedBy22
+NAV.sel = {}
+NAV.anchorQid = nil
 
 mock.changed = {}
 Questmeister.RefreshQuestLog()
@@ -673,7 +794,7 @@ QM.Dungeons = {
 }
 pdef.act("lane-quest")
 pdef.act("scope-zone")
-local zoneQuest = pdef.build()[5]
+local zoneQuest = pdef.build()[6]
 local zoneDungeon = false
 for _, row in ipairs(zoneQuest.rows or {}) do
     if row.key == 2040 then
@@ -684,7 +805,7 @@ ok(not zoneDungeon, "Zone Questing leaves dungeon quests out while the player is
 pdef.act("scope-global")
 local dungeonBlocks = pdef.build()
 local dungeonQuest, dungeonProgress = false, false
-for _, row in ipairs(dungeonBlocks[5].rows or {}) do
+for _, row in ipairs(dungeonBlocks[6].rows or {}) do
     if row.key == 2040 and row.group == "Dungeons" then
         dungeonQuest = row.what and row.what.text == "Underground Assault"
         dungeonProgress = row.progress and row.progress[1] == 0 and row.progress[2] == 1
@@ -695,7 +816,7 @@ ok(dungeonProgress, "dungeon Questing rows keep live objective progress")
 
 pdef.act("lane-pick")
 pdef.act("scope-zone")
-local zonePick = pdef.build()[5]
+local zonePick = pdef.build()[6]
 local zoneDungeonPick = false
 for _, row in ipairs(zonePick.rows or {}) do
     if row.group == "Dungeons" then
@@ -706,7 +827,7 @@ ok(not zoneDungeonPick, "Zone Pick Up leaves the Dungeons group out while the pl
 pdef.act("scope-global")
 local pickDungeonBlocks = pdef.build()
 local dungeonPick, dungeonPlace = false, false
-for _, row in ipairs(pickDungeonBlocks[5].rows or {}) do
+for _, row in ipairs(pickDungeonBlocks[6].rows or {}) do
     if row.key == 2041 and row.group == "Dungeons" then
         dungeonPick = true
         dungeonPlace = row.place and math.abs(row.place.x - 0.424) < 0.0001
@@ -755,7 +876,7 @@ NAV.turnInStop = function(qid)
 end
 pdef.act("lane-turn")
 pdef.act("scope-zone")
-local zoneTurn = pdef.build()[5]
+local zoneTurn = pdef.build()[6]
 local sawWestfallTurn = false
 for _, row in ipairs(zoneTurn.rows or {}) do
     if row.key == 22 then
@@ -764,7 +885,7 @@ for _, row in ipairs(zoneTurn.rows or {}) do
 end
 ok(zoneTurn.title == "Turn In \194\183 Zone" and not sawWestfallTurn, "Zone Turn In keeps only the current turn-in zone")
 pdef.act("scope-global")
-local globalTurn = pdef.build()[5]
+local globalTurn = pdef.build()[6]
 local westfallTurn
 for _, row in ipairs(globalTurn.rows or {}) do
     if row.key == 22 then
@@ -779,7 +900,7 @@ ok(globalTurn.rows[1] and globalTurn.rows[1].group == "Elwynn Forest", "Global T
 
 pdef.act("lane-quest")
 pdef.act("scope-zone")
-local zoneQuesting = pdef.build()[5]
+local zoneQuesting = pdef.build()[6]
 local sawWestfallQuest = false
 for _, row in ipairs(zoneQuesting.rows or {}) do
     if row.key == 12 then
@@ -788,7 +909,7 @@ for _, row in ipairs(zoneQuesting.rows or {}) do
 end
 ok(not sawWestfallQuest, "Zone Questing keeps only the current zone")
 pdef.act("scope-global")
-local globalQuesting = pdef.build()[5]
+local globalQuesting = pdef.build()[6]
 local sawWestfallQuestGlobal = false
 for _, row in ipairs(globalQuesting.rows or {}) do
     if row.key == 12 and row.group == "Westfall" then
@@ -799,7 +920,7 @@ ok(sawWestfallQuestGlobal, "Global Questing includes other zones")
 
 pdef.act("lane-pick")
 pdef.act("scope-zone")
-local zonePicks = pdef.build()[5]
+local zonePicks = pdef.build()[6]
 local sawWestfallPick = false
 for _, row in ipairs(zonePicks.rows or {}) do
     if row.key == 36 then
@@ -808,18 +929,18 @@ for _, row in ipairs(zonePicks.rows or {}) do
 end
 ok(not sawWestfallPick, "Zone Pick Up keeps only the current zone")
 groups[1].recs[1].xp = nil
-local unknownPick = pdef.build()[5]
+local unknownPick = pdef.build()[6]
 ok(unknownPick.rows[1] and unknownPick.rows[1].value == nil, "unknown pickup XP is omitted")
 groups[1].recs[1].xp = 170
 groups[1].recs = {}
-local emptyZone = pdef.build()[5]
+local emptyZone = pdef.build()[6]
 ok(#emptyZone.rows == 0 and emptyZone.empty == "Nothing here in Elwynn Forest. Press Global to see every zone.",
     "an empty Zone lane names the current zone")
 GetRealZoneText = function() return "" end
 QM.prepareQuestLogGroups = function()
     return { { zone = "", key = "", current = true, recs = {}, rows = {} } }
 end
-local emptyUnknown = pdef.build()[5]
+local emptyUnknown = pdef.build()[6]
 ok(emptyUnknown.empty == "Nothing here in this zone. Press Global to see every zone.",
     "an empty Zone lane falls back when the zone name is unavailable")
 QM.prepareQuestLogGroups = function()
@@ -839,7 +960,7 @@ groups[1].recs = {
     },
 }
 pdef.act("scope-global")
-local globalPicks = pdef.build()[5]
+local globalPicks = pdef.build()[6]
 local sawWestfallPickGlobal = false
 for _, row in ipairs(globalPicks.rows or {}) do
     if row.key == 36 and row.group == "Westfall" then
@@ -858,7 +979,7 @@ QM.Dungeons.collectForLane = function(lane)
     end
     return { qids = {}, groups = { { pickRows = pickRows } } }
 end
-local cappedDungeon = pdef.build()[5]
+local cappedDungeon = pdef.build()[6]
 local dungeonCount, firstDungeon = 0, nil
 for _, row in ipairs(cappedDungeon.rows or {}) do
     if row.group == "Dungeons" then
@@ -877,7 +998,7 @@ C_Map.GetBestMapForUnit = function() return 1454 end
 C_Map.GetMapInfo = function() return { mapType = 5, name = "Orgrimmar" } end
 pdef.act("lane-pick")
 pdef.act("scope-zone")
-local microPick = pdef.build()[5]
+local microPick = pdef.build()[6]
 local microDungeon = false
 for _, row in ipairs(microPick.rows or {}) do
     if row.group == "Dungeons" then
@@ -886,7 +1007,7 @@ for _, row in ipairs(microPick.rows or {}) do
 end
 ok(not microDungeon, "a micro map does not count as being inside a dungeon")
 C_Map.GetMapInfo = function() return { mapType = 4, name = "Ragefire Chasm" } end
-local dungeonMapPick = pdef.build()[5]
+local dungeonMapPick = pdef.build()[6]
 local dungeonMapShown = false
 for _, row in ipairs(dungeonMapPick.rows or {}) do
     if row.group == "Dungeons" then
@@ -908,7 +1029,7 @@ NAV.TL.globalPicks = function(_, showElites)
     return list
 end
 pdef.act("scope-global")
-local eliteHidden = pdef.build()[5]
+local eliteHidden = pdef.build()[6]
 local sawElite = false
 for _, row in ipairs(eliteHidden.rows or {}) do
     if row.key == 99 then
@@ -917,7 +1038,7 @@ for _, row in ipairs(eliteHidden.rows or {}) do
 end
 ok(not sawElite, "Global Pick Up hides elite quests when elites are hidden")
 QM.eliteQuestsShown = function() return true end
-local eliteShown = pdef.build()[5]
+local eliteShown = pdef.build()[6]
 local sawEliteShown = false
 for _, row in ipairs(eliteShown.rows or {}) do
     if row.key == 99 then
@@ -932,7 +1053,7 @@ ok(panelSrc:find("Questmeister.RefreshQuestLog()", 1, true) ~= nil,
 NAV.TL.globalPicks = function()
     return nil, "Reading Questmeister's quest list. Global pickups fill in within a few seconds."
 end
-local unreadGlobal = pdef.build()[5]
+local unreadGlobal = pdef.build()[6]
 ok(#unreadGlobal.rows == 0 and unreadGlobal.empty == "Reading Questmeister's quest list. Global pickups fill in within a few seconds.",
     "Global Pick Up keeps the not-ready message instead of a partial zone list")
 NAV.TL.globalPicks = nil
