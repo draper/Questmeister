@@ -403,7 +403,8 @@ function UnitLevel() return level end
 function UnitName() return "Knore" end
 local shiftDown = false
 function IsShiftKeyDown() return shiftDown end
-function IsControlKeyDown() return false end
+local ctrlDown = false
+function IsControlKeyDown() return ctrlDown end
 function IsAltKeyDown() return false end
 local chatLog = {}
 function print(...)
@@ -614,10 +615,12 @@ if row then
         return true
     end
     shiftDown = true
+    ctrlDown = true
     onClick(row, "LeftButton")
     shiftDown = false
+    ctrlDown = false
     qm.OpenSuppressMenu = realMenu
-    ok(suppressOpened, "shift-click on a Global pickup opens the Suppress menu")
+    ok(suppressOpened, "Ctrl-Shift-click on a Global pickup opens the Suppress menu")
 end
 
 -- Questing on Global is the full log, not a class-only list.

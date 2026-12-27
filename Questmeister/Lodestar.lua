@@ -714,7 +714,7 @@ local function makeRow(parent, i)
         LS.syncWrapState()
         if GameTooltip then
             pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: hide", 1, 1, 1)
+            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide", 1, 1, 1)
             pcall(GameTooltip.Show, GameTooltip)
         end
     end)
@@ -738,12 +738,15 @@ local function makeRow(parent, i)
             end
             return
         end
-        -- Ctrl + Shift + left click picks the quest for Guide me.
+        -- Plain Shift + left click picks the quest for Guide me. With a chat
+        -- box open it links the quest and does not pick. Ctrl + Shift opens Suppress.
+        local T = NAV.TL
+        if e0 and T and T.shiftLink and T.shiftLink(mouseButton, e0.row) then
+            return
+        end
         if e0 and QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, e0.row) then
             return
         end
-        -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
-        local T = NAV.TL
         if e0 and T and T.shiftHide and T.shiftHide(mouseButton, e0.row, e0.lane ~= "turn") then
             return
         end
@@ -1358,7 +1361,7 @@ local function makeHero(f)
         LS.syncWrapState()
         if GameTooltip then
             pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: hide", 1, 1, 1)
+            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide", 1, 1, 1)
             pcall(GameTooltip.Show, GameTooltip)
         end
     end)
@@ -1384,10 +1387,13 @@ local function makeHero(f)
             end
             return
         end
+        local T = NAV.TL
+        if T and T.shiftLink and T.shiftLink(mouseButton, e.row) then
+            return
+        end
         if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, e.row) then
             return
         end
-        local T = NAV.TL
         if T and T.shiftHide and T.shiftHide(mouseButton, e.row, e.lane ~= "turn") then
             return
         end

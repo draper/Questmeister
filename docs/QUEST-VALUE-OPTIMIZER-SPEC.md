@@ -567,7 +567,7 @@ Pick Up rows in both modes show:
 
 Tooltip adds: XP, work minutes, travel `how`, confidence tier, and the Beta note in Global Mode.
 
-Click: existing select and route. Right-click: quest details. Shift-click: Suppress, unchanged.
+Click: existing select and route. Right-click: quest details. Shift-click: pick the quest for Guide me. With a chat box open, Shift-click links the quest and does not pick. Ctrl-Shift-click: Suppress.
 
 ### 7.4 Confidence cue
 

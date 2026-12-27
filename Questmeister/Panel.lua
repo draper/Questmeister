@@ -277,6 +277,9 @@ local function panelRowClick(self, mouseButton)
     if T and T.rightDetails and T.rightDetails(mouseButton, self.questRow) then
         return
     end
+    if T and T.shiftLink and T.shiftLink(mouseButton, self.questRow) then
+        return
+    end
     if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.questRow) then
         return
     end

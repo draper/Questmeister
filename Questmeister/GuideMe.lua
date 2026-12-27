@@ -1,6 +1,7 @@
 -- Guide me: pick several quests, then send them into the trip in proximity
--- order from the player's current position. Shift + left click stays on
--- Suppress and chat links. Ctrl + Shift + left click toggles a pick.
+-- order from the player's current position. Plain Shift + left click toggles
+-- a pick. With a chat box open, Shift + left click links the quest and does
+-- not pick. Ctrl + Shift + left click opens the Suppress menu.
 -- Placeholder look lives in GuideMe.STYLE until a design mockup lands.
 local _, QM = ...
 
@@ -25,7 +26,7 @@ GM.STYLE = {
     nativeWash = { 0.53, 0.80, 1.0, 0.28 },
     nativeInset = { 0.53, 0.80, 1.0, 1 },
     nativeText = { 0.53, 0.80, 1.0 },
-    hint = "Ctrl+Shift click a quest to pick it. Guide me routes the picks from here.",
+    hint = "Shift-click a quest to pick it. Guide me routes the picks from here.",
 }
 
 local function num(v)
@@ -330,7 +331,8 @@ function GM.clear()
     return true
 end
 
--- Ctrl + Shift + left click, with Alt up. Plain Shift stays on Suppress and chat.
+-- Plain Shift + left click, with Ctrl and Alt up. A chat box open is handled
+-- by the row click before this runs, so a link does not also pick.
 function GM.pickGesture(mouseButton)
     if mouseButton ~= "LeftButton" then
         return false
@@ -338,10 +340,7 @@ function GM.pickGesture(mouseButton)
     if not (IsShiftKeyDown and IsShiftKeyDown()) then
         return false
     end
-    if not (IsControlKeyDown and IsControlKeyDown()) then
-        return false
-    end
-    if IsAltKeyDown and IsAltKeyDown() then
+    if (IsControlKeyDown and IsControlKeyDown()) or (IsAltKeyDown and IsAltKeyDown()) then
         return false
     end
     return true
@@ -349,6 +348,10 @@ end
 
 function GM.onRowClick(mouseButton, row)
     if not GM.pickGesture(mouseButton) or type(row) ~= "table" then
+        return false
+    end
+    local TL = NAV and NAV.TL
+    if TL and type(TL.chatBoxOpen) == "function" and TL.chatBoxOpen() then
         return false
     end
     local src = row

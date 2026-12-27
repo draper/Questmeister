@@ -152,27 +152,36 @@ local GM = loadGuide()
 ok(GM ~= nil, "GuideMe table is published")
 ok(GM.STYLE and GM.STYLE.buttonLabel == "Guide me", "placeholder labels live on GuideMe.STYLE")
 
--- Selection gesture: plain Shift is not a pick. Ctrl+Shift is.
+-- Selection gesture: plain Shift picks. Ctrl+Shift does not. Chat open does not pick.
 keys.shift, keys.ctrl, keys.alt = true, false, false
-ok(GM.pickGesture("LeftButton") == false, "plain Shift + left click is not the Guide me pick")
-ok(GM.onRowClick("LeftButton", { questID = 7, title = "Kobold Camp Cleanup" }) == false,
-    "plain Shift + left click does not pick a quest")
-ok(GM.count() == 0, "plain Shift leaves the pick list empty")
-
-keys.shift, keys.ctrl = true, true
-ok(GM.pickGesture("LeftButton") == true, "Ctrl + Shift + left click is the pick gesture")
-ok(GM.onRowClick("LeftButton", { questID = 7, title = "Kobold Camp Cleanup" }) == true, "Ctrl + Shift picks Kobold Camp Cleanup")
-ok(GM.onRowClick("LeftButton", { questID = 33, title = "Wolves Across the Border" }) == true, "Ctrl + Shift picks a second quest")
-ok(GM.onRowClick("LeftButton", { questID = 18, title = "Brotherhood of Thieves" }) == true, "Ctrl + Shift picks a third quest")
+ok(GM.pickGesture("LeftButton") == true, "plain Shift + left click is the Guide me pick")
+ok(GM.onRowClick("LeftButton", { questID = 7, title = "Kobold Camp Cleanup" }) == true, "plain Shift picks Kobold Camp Cleanup")
+ok(GM.onRowClick("LeftButton", { questID = 33, title = "Wolves Across the Border" }) == true, "plain Shift picks a second quest")
+ok(GM.onRowClick("LeftButton", { questID = 18, title = "Brotherhood of Thieves" }) == true, "plain Shift picks a third quest")
 ok(GM.count() == 3 and GM.isPicked(7) and GM.isPicked(18) and GM.isPicked(33), "three quests stay picked")
-ok(GM.onRowClick("LeftButton", { questID = 33, title = "Wolves Across the Border" }) == true, "Ctrl + Shift again unpicks a quest")
+ok(GM.onRowClick("LeftButton", { questID = 33, title = "Wolves Across the Border" }) == true, "plain Shift again unpicks a quest")
 ok(GM.count() == 2 and not GM.isPicked(33), "the unpicked quest leaves the list")
 GM.toggle(33, "Wolves Across the Border")
 ok(GM.count() == 3, "toggle puts the third quest back")
 
-keys.shift, keys.ctrl, keys.alt = true, true, true
+keys.ctrl = true
+ok(GM.pickGesture("LeftButton") == false, "Ctrl + Shift + left click is not the Guide me pick")
+ok(GM.onRowClick("LeftButton", { questID = 7, title = "Kobold Camp Cleanup" }) == false,
+    "Ctrl + Shift + left click does not unpick a quest")
+ok(GM.isPicked(7), "Ctrl + Shift leaves the pick in place")
+keys.ctrl = false
+
+keys.shift, keys.alt = true, true
 ok(GM.pickGesture("LeftButton") == false, "Alt blocks the pick gesture")
 keys.alt = false
+
+NAV.TL = {
+    chatBoxOpen = function() return true end,
+}
+ok(GM.onRowClick("LeftButton", { questID = 7, title = "Kobold Camp Cleanup" }) == false,
+    "Shift + left click with a chat box open does not pick")
+ok(GM.isPicked(7), "a chat-open Shift click leaves the existing pick")
+NAV.TL = nil
 
 -- Proximity order from the player: Brotherhood is nearest, then Wolves, then Kobolds.
 local ordered = GM.orderedStops()
