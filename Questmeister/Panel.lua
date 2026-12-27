@@ -125,11 +125,17 @@ setEliteQuestsShown = function(on)
     if NAV.SyncElite then
         NAV.SyncElite(on)
     end
-    if questLogFrame and questLogFrame:IsShown() and paintQuestLogFrame then
-        paintQuestLogFrame()
-    end
-    if NAV.TL and NAV.TL.shown() then
-        NAV.TL.paint()
+    -- RefreshQuestLog is defined later in this file and, when Twinmap is loaded,
+    -- is wrapped so the second-screen panel rebuilds with the new elite setting.
+    if Questmeister and type(Questmeister.RefreshQuestLog) == "function" then
+        Questmeister.RefreshQuestLog()
+    else
+        if questLogFrame and questLogFrame:IsShown() and paintQuestLogFrame then
+            paintQuestLogFrame()
+        end
+        if NAV.TL and NAV.TL.shown() then
+            NAV.TL.paint()
+        end
     end
 end
 
