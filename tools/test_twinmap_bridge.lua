@@ -41,6 +41,13 @@ ok(last == "TwinmapBridge.lua", "toc loads TwinmapBridge.lua last")
 local src = readAll(REPO .. "/Questmeister/TwinmapBridge.lua") or ""
 ok(src:find("TwinmapAPI and TwinmapAPI.v1", 1, true) ~= nil, "bridge checks TwinmapAPI.v1")
 ok(src:find("if not api then", 1, true) ~= nil, "bridge returns when TwinmapAPI.v1 is missing")
+ok(src:find('title = "Questmeister"', 1, true) ~= nil, "panel registration title is Questmeister")
+ok(src:find('title = "Trip Guide"', 1, true) ~= nil, "guide registration title is Trip Guide")
+ok(src:find('title = "Trip Pins"', 1, true) ~= nil, "trip marks registration title is Trip Pins")
+ok(src:find('title = "Pickup Pins"', 1, true) ~= nil, "pickup marks registration title is Pickup Pins")
+ok(src:find('title = "Questmeister trip"', 1, true) == nil, "old Questmeister trip registration title is gone")
+ok(src:find('title = "Questmeister pickups"', 1, true) == nil, "old Questmeister pickups registration title is gone")
+ok(src:find('local title = "Trip Guide"', 1, true) ~= nil, "buildGuide fallback title is Trip Guide")
 
 -- Graceful no-op when TwinmapAPI is missing.
 TwinmapAPI = nil
@@ -442,6 +449,30 @@ ok(mock.guides.trip ~= nil and B.guide ~= nil, "me:Guide stays registered for th
 local pdef = mock.panels["three-lanes"] and mock.panels["three-lanes"].def
 ok(pdef and pdef.title == "Questmeister", "panel title is Questmeister")
 ok(pdef and type(pdef.build) == "function" and type(pdef.act) == "function", "Questmeister panel has build and act")
+
+local tripMarksDef = mock.marks.trip and mock.marks.trip.def
+local pickMarksDef = mock.marks.picks and mock.marks.picks.def
+ok(gdef and gdef.title == "Trip Guide", "guide title is Trip Guide")
+ok(tripMarksDef and tripMarksDef.title == "Trip Pins", "trip marks title is Trip Pins")
+ok(pickMarksDef and pickMarksDef.title == "Pickup Pins", "pickup marks title is Pickup Pins")
+local regTitles = {
+    pdef and pdef.title,
+    gdef and gdef.title,
+    tripMarksDef and tripMarksDef.title,
+    pickMarksDef and pickMarksDef.title,
+}
+local seenTitle = {}
+local titlesUnique = true
+for _, title in ipairs(regTitles) do
+    if type(title) ~= "string" or seenTitle[title] then
+        titlesUnique = false
+    else
+        seenTitle[title] = true
+    end
+end
+ok(titlesUnique, "Twinmap registration titles Questmeister, Trip Guide, Trip Pins and Pickup Pins are unique")
+ok(seenTitle["Questmeister"] and seenTitle["Trip Guide"] and seenTitle["Trip Pins"] and seenTitle["Pickup Pins"],
+    "Twinmap registration titles are Questmeister, Trip Guide, Trip Pins and Pickup Pins")
 
 local function blocksOf(kind)
     if kind == "quest" then

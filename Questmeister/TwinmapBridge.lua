@@ -230,7 +230,7 @@ function Bridge.buildGuide()
     if #steps == 0 then
         return nil
     end
-    local title = "Questmeister trip"
+    local title = "Trip Guide"
     local st = guideState()
     if st and st.title then
         title = clip(st.title, GUIDE_TITLE_MAX)
@@ -1998,7 +1998,7 @@ end
 
 if me.Guide then
     guide = me:Guide(GUIDE_KEY, {
-        title = "Questmeister trip",
+        title = "Trip Guide",
         about = "Questmeister trip stops and the active guided step.",
         guide = function()
             return Bridge.buildGuide()
@@ -2011,7 +2011,7 @@ end
 
 if me.Marks then
     marksTrip = me:Marks(MARKS_TRIP, {
-        title = "Questmeister trip",
+        title = "Trip Pins",
         icon = "Interface\\Icons\\INV_Misc_Map_01",
         about = "Stops on the current Questmeister trip.",
         build = function(map)
@@ -2019,7 +2019,7 @@ if me.Marks then
         end,
     })
     marksPicks = me:Marks(MARKS_PICKS, {
-        title = "Questmeister pickups",
+        title = "Pickup Pins",
         icon = "Interface\\GossipFrame\\AvailableQuestIcon",
         about = "Zone Feed pickups on this map.",
         build = function(map)
