@@ -995,6 +995,63 @@ end
 ok(emptyNote, "the panel notes Nothing ready nearby when nothing is ready")
 pdef.act("nearby-turnins", false)
 
+-- A /reload keeps Nearby turn-ins on and routes the nearby turn-in again.
+NAV.turnInStop = function(qid)
+    if qid == 18 then
+        return { map = 1429, x = 0.50, y = 0.60, title = "near elwynn" }
+    end
+    if qid == 21 then
+        return { map = 1429, x = 0.90, y = 0.10, title = "far elwynn" }
+    end
+    if qid == 22 then
+        return { map = 1436, x = 0.421, y = 0.651, title = "westfall" }
+    end
+    if qid == 23 then
+        return { map = 1429, x = 0.43, y = 0.64, title = "westfall log, elwynn turn-in" }
+    end
+    return nil
+end
+NAV.playerPos = function()
+    return { map = 1429, x = 0.42, y = 0.65 }
+end
+NAV.sel = { [783] = { seq = 1, title = "A Threat Within" } }
+NAV.seq = 1
+NAV.anchorQid = 783
+NAV.stripState.items = {
+    { qid = 18, title = "Brotherhood of Thieves", xp = 625 },
+    { qid = 21, title = "Far Elwynn Turn In", xp = 100 },
+    { qid = 22, title = "Westfall Turn In", xp = 80 },
+    { qid = 23, title = "Logged in Westfall", xp = 90 },
+}
+NAV.stripState.unknown = {}
+QM.readLiveQuestLog = function()
+    return {
+        NAV.byID[18],
+        NAV.byID[21],
+        NAV.byID[22],
+        NAV.byID[23],
+    }
+end
+pdef.act("nearby-turnins", true)
+ok(NAV.anchorQid == 23, "Nearby turn-ins is routing before the simulated reload")
+NAV.sel = {}
+NAV.seq = 0
+NAV.anchorQid = nil
+NAV.trip.stops = {}
+NAV.G.st = nil
+B.nearbySaved = nil
+B.nearbySession = nil
+B.nearbyTurnIns = nil
+QUESTMEISTER_DB.twinmapNearby = true
+pdef.build()
+ok(B.nearbyTurnIns == true and nearbyItem(pdef.build()) and nearbyItem(pdef.build()).on == true,
+    "Nearby turn-ins stays on after a reload")
+ok(NAV.anchorQid == 23 and NAV.sel[23] ~= nil,
+    "a saved Nearby turn-ins mode routes the nearby turn-in again after a reload")
+pdef.act("nearby-turnins", false)
+ok(B.nearbyTurnIns == false and NAV.sel[23] == nil,
+    "turning Nearby turn-ins off after a reload restores the trip from before that mode")
+
 NAV.stripState.items = savedStripItems
 NAV.stripState.unknown = savedStripUnknown
 NAV.turnInStop = savedTurnInStop
@@ -1012,6 +1069,7 @@ NAV.sel = {}
 NAV.anchorQid = nil
 B.nearbyTurnIns = false
 B.nearbySaved = nil
+B.nearbySession = true
 if type(QUESTMEISTER_DB) == "table" then
     QUESTMEISTER_DB.twinmapNearby = false
 end
@@ -1832,15 +1890,54 @@ ok(pickNext and pickNext.source == "pick" and pickNext.qid == 783 and pickNext.a
     "Next Step falls back to a pickup")
 
 NAV.G.Start = function() return true end
-Questmeister.RouteTo = function()
-    Questmeister.routed = (Questmeister.routed or 0) + 1
-    return true
-end
 NAV.Recalc = function()
     QM_NAV_RECALC = (QM_NAV_RECALC or 0) + 1
 end
+Questmeister.RouteTo = function()
+    return false, "no route"
+end
+QM.routeQuestLogRow = function()
+    return false
+end
+local goFail, goWhy = pdef.act("next-go")
+ok(goFail == false and goWhy == "Could not start that route",
+    "Go fails when selecting the quest does not start a route")
+Questmeister.RouteTo = function(stop)
+    Questmeister.routed = (Questmeister.routed or 0) + 1
+    Questmeister.lastGo = stop
+    return true
+end
 local goOk = pdef.act("next-go")
 ok(goOk ~= false, "Go starts a route to the Next Step")
+ok(Questmeister.lastGo and (Questmeister.lastGo.questID == 783 or Questmeister.lastGo.title == "A Threat Within"
+    or (Questmeister.lastGo.map == 1429 and math.abs((Questmeister.lastGo.x or 0) - 0.482) < 0.001)),
+    "Go routes to the step shown on the panel")
+
+local savedTurnGroups = QM.TurnGroups
+QM.TurnGroups = {
+    zoneOfPoint = function(stop)
+        if stop and math.abs((stop.x or 0) - 0.482) < 0.001 then
+            return "Stormwind City"
+        end
+        return "Elwynn Forest"
+    end,
+}
+NAV.G.st = {
+    stops = {
+        { map = 1429, x = 0.482, y = 0.429, title = "A Threat Within (giver)", verb = "pickup", questID = 783 },
+    },
+    idx = 1,
+    stage = "pickup",
+    qid = 783,
+    title = "A Threat Within",
+}
+NAV.trip.stops = NAV.G.st.stops
+NAV.byID[783] = { questID = 783, title = "A Threat Within", zone = "Elwynn Forest" }
+local zoned = B.nextStep()
+ok(zoned and zoned.zone == "Stormwind City", "Next Step names the zone of the current stop")
+QM.TurnGroups = savedTurnGroups
+NAV.G.st = nil
+NAV.trip.stops = {}
 
 ok(B.laneModeLine("turn", 7) == "Showing Turn In \194\183 7 quests", "the mode line uses the plural quest count")
 ok(B.laneModeLine("quest", 1) == "Showing Questing \194\183 1 quest", "the mode line uses quest for a count of 1")
@@ -1891,6 +1988,71 @@ local noXp = findRow(pdef.build(), 22)
 ok(noXp and noXp.value == nil and (noXp.note == nil or not tostring(noXp.note):find("XP/min", 1, true)),
     "a row with no XP shows neither XP nor XP per minute")
 B.xpPerMin = savedRate
+
+local savedProgress = NAV.TL.progress
+groups[1].rows = {
+    {
+        questID = 7,
+        title = "Kobold Camp Cleanup",
+        zone = "Elwynn Forest",
+        xp = 170,
+        objectives = { { text = "Kobold Vermin slain: 3/10", have = 3, need = 10, finished = false, type = "monster" } },
+    },
+}
+NAV.TL.progress = function()
+    return 0.3, "Kobold Vermin slain across the whole of Elwynn Forest and the hills beyond"
+end
+B.xpPerMin = function(qid, xp)
+    if xp == nil then
+        return nil
+    end
+    return 42
+end
+pdef.act("lane-quest")
+local longNote = findRow(pdef.build(), 7)
+ok(longNote and longNote.note and longNote.note:find("42 XP/min", 1, true),
+    "a long quest note still shows XP per minute")
+ok(longNote and longNote.note and #longNote.note <= 48, "the rated note stays within the note limit")
+NAV.TL.progress = savedProgress
+B.xpPerMin = savedRate
+
+local seenCtx
+QM.Data = {
+    Own = {
+        Facts = function(qid)
+            return { questId = qid, xp = 625, level = 5 }
+        end,
+    },
+}
+QM.Logic = {
+    Estimate = {
+        Quest = function(_, ctx)
+            seenCtx = ctx
+            return { xpPerMin = 18 }
+        end,
+    },
+}
+NAV.byID[18] = {
+    questID = 18,
+    title = "Brotherhood of Thieves",
+    zone = "Elwynn Forest",
+    isComplete = true,
+    objectives = { { index = 1, have = 8, need = 8 } },
+}
+QM.readLiveQuestLog = function()
+    return { NAV.byID[18] }
+end
+local liveRate = B.xpPerMin(18, 625, 20)
+ok(liveRate == 18, "XP per minute uses the live estimator when it can")
+ok(seenCtx and seenCtx.inLog and seenCtx.inLog[18] and seenCtx.complete and seenCtx.complete[18],
+    "the estimator sees that the quest is in the log and ready to turn in")
+ok(seenCtx and seenCtx.progress and seenCtx.progress[18] and seenCtx.progress[18][1] == 8,
+    "the estimator sees the live objective progress")
+ok(seenCtx and seenCtx.position and seenCtx.position.uiMapId == 1429,
+    "the estimator sees the player position")
+QM.Data = nil
+QM.Logic = nil
+QM.readLiveQuestLog = savedReadNearest
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then

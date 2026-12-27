@@ -230,6 +230,9 @@ function Bridge.buildGuide()
     if not Bridge.sessionReady() then
         return nil
     end
+    if Bridge.resumeNearby then
+        Bridge.resumeNearby()
+    end
     local steps, stops = guideSteps()
     if #steps == 0 then
         return nil
@@ -467,12 +470,13 @@ local function plainText(s)
     return s
 end
 
-local function noteClip(s)
+local function noteClip(s, n)
     s = plainText(s)
+    n = n or NOTE_MAX
     if ZF and ZF.truncate then
-        return ZF.truncate(s, NOTE_MAX)
+        return ZF.truncate(s, n)
     end
-    return clip(s, NOTE_MAX)
+    return clip(s, n)
 end
 
 local function comma(n)
@@ -613,6 +617,38 @@ function Bridge.laneModeLine(lane, count)
     return "Showing " .. laneName(lane) .. DOT .. tostring(count) .. " " .. noun
 end
 
+local function estimatePosition()
+    if not (NAV and type(NAV.playerPos) == "function") then
+        return nil
+    end
+    local ok, here = pcall(NAV.playerPos)
+    if not ok or type(here) ~= "table" then
+        return nil
+    end
+    local map = num(here.uiMapId or here.map)
+    local x, y = num(here.x), num(here.y)
+    if not (map and x and y) then
+        return nil
+    end
+    return { uiMapId = map, map = map, x = x, y = y }
+end
+
+local function estimateRows()
+    if QM.readLiveQuestLog then
+        local ok, rows = pcall(QM.readLiveQuestLog)
+        if ok and type(rows) == "table" then
+            return rows
+        end
+    end
+    local rows = {}
+    if NAV and type(NAV.byID) == "table" then
+        for _, row in pairs(NAV.byID) do
+            rows[#rows + 1] = row
+        end
+    end
+    return rows
+end
+
 local function estimateContext()
     local level = NAV and NAV.stripState and NAV.stripState.level or 1
     if type(UnitLevel) == "function" then
@@ -621,14 +657,36 @@ local function estimateContext()
             level = tonumber(live)
         end
     end
+    local inLog, complete, progress = {}, {}, {}
+    for _, row in ipairs(estimateRows()) do
+        local id = type(row) == "table" and num(row.questID or row.id)
+        if id then
+            inLog[id] = true
+            if row.isComplete or row.complete then
+                complete[id] = true
+            end
+            if type(row.objectives) == "table" then
+                local have = {}
+                for i, obj in ipairs(row.objectives) do
+                    local key = type(obj) == "table" and tonumber(obj.index) or i
+                    have[key] = type(obj) == "table" and tonumber(obj.have) or tonumber(obj) or 0
+                end
+                progress[id] = have
+            end
+        end
+    end
+    local pos = estimatePosition()
     return {
         level = level,
-        inLog = {},
-        complete = {},
-        progress = {},
+        inLog = inLog,
+        complete = complete,
+        progress = progress,
+        position = pos,
+        uiMapId = pos and pos.uiMapId or nil,
         cells = {},
         facts = {},
         favor = {},
+        legCache = {},
     }
 end
 
@@ -671,7 +729,19 @@ local function withRate(note, xp, rate)
         return note
     end
     if note and note ~= "" then
-        return noteClip(note .. DOT .. text)
+        local suffix = DOT .. text
+        local room = NOTE_MAX - #suffix
+        if room < 1 then
+            return text
+        end
+        local prefix = note
+        if #prefix > room then
+            prefix = noteClip(prefix, room)
+        end
+        if prefix == "" then
+            return text
+        end
+        return prefix .. suffix
     end
     return text
 end
@@ -952,6 +1022,28 @@ local function zoneOf(row)
         return clip(row.zone, TITLE_MAX)
     end
     return "Unknown zone"
+end
+
+local function stopZone(stop, row, fallback)
+    if stop and QM.TurnGroups and type(QM.TurnGroups.zoneOfPoint) == "function" then
+        local ok, name = pcall(QM.TurnGroups.zoneOfPoint, stop)
+        if ok and type(name) == "string" and name ~= "" then
+            return clip(name, TITLE_MAX)
+        end
+    end
+    if stop and stop.map and ZF and type(ZF.mapName) == "function" then
+        local ok, name = pcall(ZF.mapName, stop.map)
+        if ok and type(name) == "string" and name ~= "" then
+            return clip(name, TITLE_MAX)
+        end
+    end
+    if type(fallback) == "string" and fallback ~= "" then
+        return clip(fallback, TITLE_MAX)
+    end
+    if row then
+        return zoneOf(row)
+    end
+    return currentZoneName() or "Unknown zone"
 end
 
 local function bestSetNote(st)
@@ -1910,12 +2002,35 @@ local function wantOn(current, on)
     return on and true or false
 end
 
+function Bridge.resumeNearby()
+    if Bridge.nearbySession then
+        return
+    end
+    local ready = Bridge.sessionReady()
+    if not ready then
+        return
+    end
+    Bridge.loadChoices()
+    Bridge.nearbySession = true
+    if not Bridge.nearbyTurnIns then
+        return
+    end
+    -- After a reload the earlier trip is gone, so the snapshot is whatever is
+    -- selected now. Turning Nearby turn-ins off can still restore that trip.
+    Bridge.nearbySaved = Bridge.snapshotTrip()
+    local routed = Bridge.routeNearestTurnIn()
+    if not routed then
+        Bridge.nearbySaved = nil
+    end
+end
+
 function Bridge.act(key, on)
     local ready, why = Bridge.sessionReady()
     if not ready then
         return false, why
     end
     Bridge.loadChoices()
+    Bridge.resumeNearby()
     local laneFor = { ["lane-turn"] = "turn", ["lane-quest"] = "quest", ["lane-pick"] = "pick" }
     if laneFor[key] then
         if Bridge.lane ~= laneFor[key] then
@@ -1953,6 +2068,7 @@ function Bridge.act(key, on)
     if key == "nearby-turnins" then
         local nextNearby = wantOn(Bridge.nearbyTurnIns, on)
         if nextNearby and not Bridge.nearbyTurnIns then
+            Bridge.nearbySession = true
             Bridge.nearbySaved = Bridge.snapshotTrip()
             local routed = Bridge.routeNearestTurnIn()
             Bridge.nearbyTurnIns = true
@@ -1966,6 +2082,7 @@ function Bridge.act(key, on)
             return true
         end
         if (not nextNearby) and Bridge.nearbyTurnIns then
+            Bridge.nearbySession = true
             Bridge.nearbyTurnIns = false
             saveChoices()
             local saved = Bridge.nearbySaved
@@ -2047,7 +2164,7 @@ function Bridge.nextStep()
             qid = qid,
             title = stopTitle(stop, st and st.idx or 1),
             action = actionWord(kind),
-            zone = (row and zoneOf(row)) or currentZoneName() or "Unknown zone",
+            zone = stopZone(stop, row),
             xp = xpForQuest(qid),
             place = Bridge.place(stop.map, stop.x, stop.y, false),
             stop = stop,
@@ -2064,7 +2181,7 @@ function Bridge.nextStep()
             qid = best.qid,
             title = best.title or row.title or ("Quest " .. tostring(best.qid)),
             action = "Turn in",
-            zone = zoneOf(row),
+            zone = stopZone(turnStop, row),
             xp = best.xp or xpForQuest(best.qid),
             place = turnStop and Bridge.place(turnStop.map, turnStop.x, turnStop.y, false) or questPlace(row, true),
             stop = turnStop,
@@ -2078,7 +2195,7 @@ function Bridge.nextStep()
             qid = near.qid,
             title = near.title,
             action = "Turn in",
-            zone = zoneOf(near.row),
+            zone = stopZone(near.stop, near.row),
             xp = xpForQuest(near.qid),
             place = near.stop and Bridge.place(near.stop.map, near.stop.x, near.stop.y, false) or nil,
             stop = near.stop,
@@ -2143,24 +2260,17 @@ function Bridge.routeNextStep()
     if not step then
         return false, "Nothing to do next"
     end
-    if step.qid and selectTurnInQuest({
-        qid = step.qid,
-        title = step.title,
-        row = step.row,
-        stop = step.stop,
-    }) then
-        Bridge.flushNow()
-        return true
-    end
-    if step.row and type(QM.routeQuestLogRow) == "function" then
-        local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
+    -- Go has to start a route to the step on the panel. Selecting the quest is
+    -- not enough: Recalc can succeed while the first stop is a different quest.
+    if Questmeister and type(Questmeister.RouteTo) == "function" and step.stop then
+        local ok, accepted = pcall(Questmeister.RouteTo, step.stop)
         if ok and accepted then
             Bridge.flushNow()
             return true
         end
     end
-    if Questmeister and type(Questmeister.RouteTo) == "function" and step.stop then
-        local ok, accepted = pcall(Questmeister.RouteTo, step.stop)
+    if step.row and type(QM.routeQuestLogRow) == "function" then
+        local ok, accepted = pcall(QM.routeQuestLogRow, step.row)
         if ok and accepted then
             Bridge.flushNow()
             return true
@@ -2172,6 +2282,7 @@ function Bridge.routeNextStep()
             x = step.place.x,
             y = step.place.y,
             title = step.title,
+            questID = step.qid,
         })
         if ok and accepted then
             Bridge.flushNow()
@@ -2225,6 +2336,7 @@ function Bridge.buildPanel()
         return { { type = "text", text = why } }
     end
     Bridge.loadChoices()
+    Bridge.resumeNearby()
     local lane = Bridge.lane or "turn"
     local groups = liveGroups()
     local blocks = {}
