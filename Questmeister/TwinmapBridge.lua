@@ -444,6 +444,9 @@ function Bridge.bindCharacter()
     Bridge.boundChar = key or Bridge.boundChar
     Bridge.halted = false
     Bridge.loadChoices()
+    if QM.GuideMe and type(QM.GuideMe.bind) == "function" then
+        pcall(QM.GuideMe.bind)
+    end
 end
 
 function Bridge.syncPin()
@@ -1431,7 +1434,16 @@ local function giverPlace(rec)
     return nil
 end
 
+local function guidePicked(qid)
+    local GM = QM.GuideMe
+    return GM and type(GM.isPicked) == "function" and GM.isPicked(qid)
+end
+
 local function rowTone(qid, elite, place)
+    if guidePicked(qid) then
+        -- Placeholder pick mark. Twinmap has no blue tone; accent is the nearest.
+        return (QM.GuideMe and QM.GuideMe.STYLE and QM.GuideMe.STYLE.twinmapTone) or "accent"
+    end
     if not place then
         return "dim"
     end
@@ -1443,6 +1455,17 @@ local function rowTone(qid, elite, place)
         return "warn"
     end
     return nil
+end
+
+local function pickedNote(qid, note)
+    if not guidePicked(qid) then
+        return note
+    end
+    local mark = (QM.GuideMe and QM.GuideMe.STYLE and QM.GuideMe.STYLE.twinmapNote) or "Picked"
+    if note and note ~= "" then
+        return noteClip(mark .. DOT .. note)
+    end
+    return mark
 end
 
 function Bridge.panelTurnList()
@@ -1539,6 +1562,10 @@ function Bridge.panelTurnList()
                 end
                 local rate = Bridge.xpPerMin(qid, it.xp)
                 note = withRate(note, it.xp, rate)
+                if guidePicked(qid) then
+                    tone = rowTone(qid, row.isElite, place)
+                    note = pickedNote(qid, note)
+                end
                 zoneRows[#zoneRows + 1] = {
                     key = qid,
                     what = { quest = qid, text = clip(it.title or row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1579,6 +1606,7 @@ local function addQuestRow(rows, seen, row)
     local xp = row.xp
     local rate = Bridge.xpPerMin(qid, xp)
     note = withRate(note ~= "" and note or nil, xp, rate)
+    note = pickedNote(qid, note)
     rows[#rows + 1] = {
         key = qid,
         what = { quest = qid, text = clip(row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1740,6 +1768,7 @@ function Bridge.panelPickList(groups)
         local estimated = rec.xpSource == "level estimate"
         local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
         note = withRate(note, rec.xp, rate)
+        note = pickedNote(rec.questID, note)
         local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
         sec.rows[#sec.rows + 1] = {
             key = rec.questID or rec.title,
@@ -1879,7 +1908,7 @@ function Bridge.panelPickList(groups)
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
                         value = xpValue(rec.xp, rec.xpSource == "level estimate"),
-                        note = withRate(prefixNote(qid, rec.isElite and "Elite" or rec.town), rec.xp, rate),
+                        note = pickedNote(qid, withRate(prefixNote(qid, rec.isElite and "Elite" or rec.town), rec.xp, rate)),
                         rate = rate,
                         tone = rowTone(qid, rec.isElite, place),
                         place = place,
@@ -2369,6 +2398,27 @@ function Bridge.act(key, on)
         end
         return true
     end
+    if key == "guide-me" then
+        local GM = QM.GuideMe
+        if not (GM and type(GM.start) == "function") then
+            return false, "Guide me is not ready"
+        end
+        local ok, why = GM.start()
+        if not ok then
+            return false, why or "Select quests first"
+        end
+        Bridge.flushNow()
+        return true
+    end
+    if key == "guide-clear" then
+        local GM = QM.GuideMe
+        if not (GM and type(GM.clear) == "function") then
+            return false, "Guide me is not ready"
+        end
+        GM.clear()
+        Bridge.flushNow()
+        return true
+    end
     if key == "nearby-turnins" then
         local nextNearby = wantOn(Bridge.nearbyTurnIns, on)
         if nextNearby and not Bridge.nearbyTurnIns then
@@ -2724,6 +2774,38 @@ local function nextStepBlocks()
     return blocks
 end
 
+local function guideMePresent()
+    local GM = QM.GuideMe
+    return GM and GM.STYLE and true or false
+end
+
+local function guidePickCountText()
+    local GM = QM.GuideMe
+    local n = (GM and type(GM.count) == "function") and GM.count() or 0
+    if n == 1 then
+        return "1 quest picked"
+    end
+    return tostring(n) .. " quests picked"
+end
+
+-- v7: selection count, then Guide me and Clear picks. Two extra blocks.
+local function guideMeBlocks()
+    local GM = QM.GuideMe
+    if not (GM and GM.STYLE) then
+        return {}
+    end
+    return {
+        { type = "text", text = guidePickCountText(), tone = "accent" },
+        {
+            type = "actions",
+            items = {
+                { key = "guide-me", label = GM.STYLE.buttonLabel },
+                { key = "guide-clear", label = GM.STYLE.clearLabel },
+            },
+        },
+    }
+end
+
 function Bridge.buildPanel()
     local ready, why = Bridge.sessionReady()
     if not ready then
@@ -2791,11 +2873,18 @@ function Bridge.buildPanel()
     if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
         blocks[#blocks + 1] = { type = "text", text = "Nothing ready nearby" }
     end
+    for _, block in ipairs(guideMeBlocks()) do
+        blocks[#blocks + 1] = block
+    end
     -- 8 fixed blocks, plus an optional nearby note. 22 zone lists fit the
-    -- 30-block cap; the note drops the cap by one.
+    -- 30-block cap; the note drops the cap by one. Guide me adds two blocks,
+    -- so the zone cap drops from 22 to 20 while those blocks are present.
     local zoneCap = ZONE_CAP
+    if guideMePresent() then
+        zoneCap = ZONE_CAP - 2
+    end
     if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
-        zoneCap = ZONE_CAP - 1
+        zoneCap = zoneCap - 1
     end
     appendZones(blocks, sections, zoneCap, emptyKey, emptyText)
     local step = Bridge.nextStep()

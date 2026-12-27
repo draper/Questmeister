@@ -738,6 +738,10 @@ local function makeRow(parent, i)
             end
             return
         end
+        -- Ctrl + Shift + left click picks the quest for Guide me.
+        if e0 and QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, e0.row) then
+            return
+        end
         -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
         local T = NAV.TL
         if e0 and T and T.shiftHide and T.shiftHide(mouseButton, e0.row, e0.lane ~= "turn") then
@@ -1378,6 +1382,9 @@ local function makeHero(f)
             if e.row and T and T.rightDetails then
                 T.rightDetails(mouseButton, e.row)
             end
+            return
+        end
+        if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, e.row) then
             return
         end
         local T = NAV.TL

@@ -385,6 +385,11 @@ function NAV.TL.row(key, i)
             end
         end
         if mouseButton == "LeftButton" and self.questRow and not self.tlHeader then
+            -- Ctrl + Shift + left click picks the quest for Guide me. Plain
+            -- Shift stays on the Suppress menu and chat links.
+            if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.questRow) then
+                return
+            end
             -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
             local lk = self.laneKey
             if NAV.TL.shiftHide(mouseButton, self.questRow, lk == "pick" or lk == "quest") then
@@ -948,8 +953,16 @@ function NAV.TL.showRowChrome(r, mode)
         return
     end
     NAV.TL.applySelMark(r)
+    if r.wash.SetVertexColor then
+        r.wash:SetVertexColor(0.53, 0.80, 1.0, 0.16)
+    end
+    if r.inset and r.inset.SetVertexColor then
+        r.inset:SetVertexColor(0.53, 0.80, 1.0, 1)
+    end
     local selected = NAV.TL.rowIsSelected(r)
-    if selected or mode == "selected" then
+    if QM.GuideMe and QM.GuideMe.markRow(r) then
+        -- Picked rows keep the Guide me mark from GuideMe.STYLE.
+    elseif selected or mode == "selected" then
         r.wash:Show()
         if r.inset then
             r.inset:Show()
@@ -1120,6 +1133,9 @@ function NAV.TL.ensure()
         end
     end)
     f.rescan = rescan
+    if QM.GuideMe and QM.GuideMe.ensureButtons then
+        QM.GuideMe.ensureButtons(f, rescan)
+    end
     local saved = T.fs(f, "GameFontHighlightSmall", 11, 0.8, 0.8, 0.8)
     saved:SetJustifyH("RIGHT")
     saved:SetPoint("RIGHT", close, "LEFT", -6, 0)
@@ -2095,6 +2111,9 @@ function NAV.TL.wrapPickButtons()
             local own = b:GetScript("OnClick")
             b.qmTextWrapped = true
             b:SetScript("OnClick", function(self, mouseButton, ...)
+                if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.pickRec) then
+                    return
+                end
                 if NAV.TL.rightDetails(mouseButton, self.pickRec) or NAV.TL.shiftHide(mouseButton, self.pickRec, true) then
                     return
                 end
@@ -4018,6 +4037,9 @@ function NAV.TL.paintInner()
     T.paintTabs()
     T.paintSaved()
     T.paintRescan()
+    if QM.GuideMe and QM.GuideMe.paintButtons then
+        QM.GuideMe.paintButtons(f)
+    end
     local hiddenN = (hidden or 0) + (feedHidden or 0)
     f.pill.text:SetText(string.format("Show Elite Quests (%s %s %d hidden)", showElites and "on" or "off", T.DOT, hiddenN))
     if showElites then

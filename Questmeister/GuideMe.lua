@@ -1,0 +1,888 @@
+-- Guide me: pick several quests, then send them into the trip in proximity
+-- order from the player's current position. Shift + left click stays on
+-- Suppress and chat links. Ctrl + Shift + left click toggles a pick.
+-- Placeholder look lives in GuideMe.STYLE until a design mockup lands.
+local _, QM = ...
+
+QM = QM or {}
+local NAV = QM.NAV
+
+local GM = {
+    picks = {},
+    order = {},
+    guiding = false,
+    boundChar = nil,
+    pending = nil,
+}
+QM.GuideMe = GM
+
+-- One restyle place for the placeholder button, clear control, and pick mark.
+GM.STYLE = {
+    buttonLabel = "Guide me",
+    clearLabel = "Clear picks",
+    twinmapTone = "accent",
+    twinmapNote = "Picked",
+    nativeWash = { 0.53, 0.80, 1.0, 0.28 },
+    nativeInset = { 0.53, 0.80, 1.0, 1 },
+    nativeText = { 0.53, 0.80, 1.0 },
+    hint = "Ctrl+Shift click a quest to pick it. Guide me routes the picks from here.",
+}
+
+local function num(v)
+    v = tonumber(v)
+    if type(v) ~= "number" or v ~= v then
+        return nil
+    end
+    return v
+end
+
+local function realmPending()
+    if GM.charKey() then
+        return false
+    end
+    if type(UnitName) ~= "function" then
+        return false
+    end
+    local ok, name = pcall(UnitName, "player")
+    return ok and type(name) == "string" and name ~= ""
+end
+
+function GM.charKey()
+    if QM.characterKey then
+        local ok, key = pcall(QM.characterKey)
+        if ok and type(key) == "string" and key ~= "" then
+            return key
+        end
+        return nil
+    end
+    local name, realm
+    if type(UnitName) == "function" then
+        local ok, value = pcall(UnitName, "player")
+        if ok and type(value) == "string" and value ~= "" then
+            name = value
+        end
+    end
+    if type(GetRealmName) == "function" then
+        local ok, value = pcall(GetRealmName)
+        if ok and type(value) == "string" and value ~= "" then
+            realm = value
+        end
+    end
+    if name and realm then
+        return name .. "-" .. realm
+    end
+    return nil
+end
+
+local function store(create)
+    local db = QUESTMEISTER_DB
+    if type(db) ~= "table" then
+        if not create then
+            return nil
+        end
+        QUESTMEISTER_DB = {}
+        db = QUESTMEISTER_DB
+    end
+    local key = GM.charKey()
+    if not key then
+        return nil
+    end
+    -- Same Name-Realm key the Twinmap bridge uses for per-character choices.
+    if type(db.twinmapByChar) ~= "table" then
+        if not create then
+            return nil
+        end
+        db.twinmapByChar = {}
+    end
+    if type(db.twinmapByChar[key]) ~= "table" then
+        if not create then
+            return nil
+        end
+        db.twinmapByChar[key] = {}
+    end
+    return db.twinmapByChar[key]
+end
+
+local function copyPicks(src)
+    local picks, order = {}, {}
+    if type(src) ~= "table" then
+        return picks, order
+    end
+    local list = src.order or src.picks or src
+    if type(src.picks) == "table" and src.order == nil then
+        list = src.picks
+    end
+    if type(src.order) == "table" then
+        for _, qid in ipairs(src.order) do
+            qid = num(qid)
+            local rec = type(src.picks) == "table" and src.picks[qid] or src.picks and src.picks[tostring(qid)]
+            if qid and not picks[qid] then
+                picks[qid] = {
+                    qid = qid,
+                    title = type(rec) == "table" and rec.title or (type(rec) == "string" and rec) or nil,
+                }
+                order[#order + 1] = qid
+            end
+        end
+    end
+    if type(src.picks) == "table" then
+        for qid, rec in pairs(src.picks) do
+            qid = num(qid)
+            if qid and not picks[qid] then
+                picks[qid] = {
+                    qid = qid,
+                    title = type(rec) == "table" and rec.title or (type(rec) == "string" and rec) or nil,
+                }
+                order[#order + 1] = qid
+            end
+        end
+    elseif type(list) == "table" and src.order == nil and src.picks == nil then
+        for _, rec in ipairs(list) do
+            local qid = num(type(rec) == "table" and (rec.qid or rec.questID) or rec)
+            if qid and not picks[qid] then
+                picks[qid] = {
+                    qid = qid,
+                    title = type(rec) == "table" and rec.title or nil,
+                }
+                order[#order + 1] = qid
+            end
+        end
+    end
+    return picks, order
+end
+
+function GM.persist()
+    if realmPending() then
+        GM.pending = {
+            picks = GM.picks,
+            order = GM.order,
+            guiding = GM.guiding,
+        }
+        return
+    end
+    local slot = store(true)
+    if type(slot) ~= "table" then
+        return
+    end
+    local picks = {}
+    for qid, rec in pairs(GM.picks) do
+        picks[qid] = { qid = qid, title = rec.title }
+    end
+    local order = {}
+    for i, qid in ipairs(GM.order) do
+        order[i] = qid
+    end
+    slot.guidePicks = picks
+    slot.guideOrder = order
+    slot.guideMe = GM.guiding and true or false
+    GM.pending = nil
+end
+
+function GM.load()
+    if realmPending() then
+        return
+    end
+    local pending = GM.pending
+    local slot = store(false)
+    local picks, order = {}, {}
+    local guiding = false
+    if type(slot) == "table" then
+        picks, order = copyPicks({ picks = slot.guidePicks, order = slot.guideOrder })
+        guiding = slot.guideMe == true
+    end
+    if pending then
+        picks, order = copyPicks(pending)
+        guiding = pending.guiding and true or false
+        GM.pending = nil
+    end
+    GM.picks = picks
+    GM.order = order
+    GM.guiding = guiding
+    if pending then
+        GM.persist()
+    end
+end
+
+function GM.clearLive()
+    GM.picks = {}
+    GM.order = {}
+    GM.guiding = false
+end
+
+function GM.bind()
+    local key = GM.charKey()
+    if GM.boundChar and key and GM.boundChar ~= key then
+        -- A real character change drops the previous character's live picks.
+        -- That character's saved picks stay under its own key.
+        GM.clearLive()
+        if NAV then
+            if GM.wasGuiding then
+                NAV.sel = {}
+                if type(NAV.trip) == "table" then
+                    NAV.trip.stops = {}
+                end
+            end
+        end
+        GM.wasGuiding = false
+    end
+    if key then
+        GM.boundChar = key
+    end
+    GM.load()
+    if GM.guiding then
+        GM.applyTrip(false)
+    elseif NAV and GM.boundChar then
+        -- Leave a trip the player built by clicking rows. Only a Guide me
+        -- trip is restored from the saved picks.
+    end
+    GM.paint()
+end
+
+function GM.isPicked(qid)
+    qid = num(qid)
+    return qid ~= nil and GM.picks[qid] ~= nil
+end
+
+function GM.count()
+    local n = 0
+    for _ in pairs(GM.picks) do
+        n = n + 1
+    end
+    return n
+end
+
+function GM.list()
+    local out = {}
+    for _, qid in ipairs(GM.order) do
+        local rec = GM.picks[qid]
+        if rec then
+            out[#out + 1] = rec
+        end
+    end
+    for qid, rec in pairs(GM.picks) do
+        local seen = false
+        for _, id in ipairs(out) do
+            if id.qid == qid then
+                seen = true
+                break
+            end
+        end
+        if not seen then
+            out[#out + 1] = rec
+        end
+    end
+    return out
+end
+
+local function rememberOrder(qid)
+    for _, id in ipairs(GM.order) do
+        if id == qid then
+            return
+        end
+    end
+    GM.order[#GM.order + 1] = qid
+end
+
+local function forgetOrder(qid)
+    local kept = {}
+    for _, id in ipairs(GM.order) do
+        if id ~= qid then
+            kept[#kept + 1] = id
+        end
+    end
+    GM.order = kept
+end
+
+function GM.toggle(qid, title)
+    qid = num(qid)
+    if not qid then
+        return false
+    end
+    if GM.picks[qid] then
+        GM.picks[qid] = nil
+        forgetOrder(qid)
+    else
+        GM.picks[qid] = { qid = qid, title = title }
+        rememberOrder(qid)
+    end
+    GM.persist()
+    if GM.guiding then
+        GM.applyTrip(true)
+    end
+    GM.paint()
+    return GM.picks[qid] ~= nil
+end
+
+function GM.clear()
+    local wasGuiding = GM.guiding
+    GM.clearLive()
+    GM.persist()
+    if wasGuiding and NAV then
+        NAV.sel = {}
+        if type(NAV.Recalc) == "function" then
+            pcall(NAV.Recalc, "clear")
+        end
+        if NAV.G and type(NAV.G.Stop) == "function" then
+            pcall(NAV.G.Stop, true)
+        end
+    end
+    GM.paint()
+    return true
+end
+
+-- Ctrl + Shift + left click, with Alt up. Plain Shift stays on Suppress and chat.
+function GM.pickGesture(mouseButton)
+    if mouseButton ~= "LeftButton" then
+        return false
+    end
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then
+        return false
+    end
+    if not (IsControlKeyDown and IsControlKeyDown()) then
+        return false
+    end
+    if IsAltKeyDown and IsAltKeyDown() then
+        return false
+    end
+    return true
+end
+
+function GM.onRowClick(mouseButton, row)
+    if not GM.pickGesture(mouseButton) or type(row) ~= "table" then
+        return false
+    end
+    local src = row
+    if row.turnin and type(row.row) == "table" then
+        src = row.row
+    end
+    local qid = num(src.questID)
+    if not qid then
+        return false
+    end
+    GM.toggle(qid, src.title or src.name)
+    return true
+end
+
+local function playerHere()
+    if NAV and type(NAV.playerPos) == "function" then
+        local ok, here = pcall(NAV.playerPos)
+        if ok and type(here) == "table" then
+            return here
+        end
+    end
+    return nil
+end
+
+local function liveRow(qid)
+    if NAV and NAV.byID and NAV.byID[qid] then
+        return NAV.byID[qid]
+    end
+    if QM.readLiveQuestLog then
+        local ok, rows = pcall(QM.readLiveQuestLog)
+        if ok and type(rows) == "table" then
+            for _, row in ipairs(rows) do
+                if num(row.questID) == qid then
+                    return row
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function questDone(qid)
+    qid = num(qid)
+    if not qid then
+        return true
+    end
+    if type(QM.isQuestFlaggedCompleted) == "function" then
+        local ok, done = pcall(QM.isQuestFlaggedCompleted, qid)
+        if ok and done then
+            return true
+        end
+    end
+    if C_QuestLog and type(C_QuestLog.IsQuestFlaggedCompleted) == "function" then
+        local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, qid)
+        if ok and done then
+            return true
+        end
+    end
+    return false
+end
+
+function GM.stopFor(qid, title)
+    qid = num(qid)
+    if not qid or not NAV then
+        return nil
+    end
+    local row = liveRow(qid)
+    local here = playerHere()
+    local stop, kind
+    if row then
+        local ready = QM.questReadyForTurnIn and QM.questReadyForTurnIn(row)
+        if ready and type(NAV.turnInStop) == "function" then
+            stop = NAV.turnInStop(qid, title or row.title)
+            kind = "turn"
+        elseif type(NAV.objectiveStop) == "function" then
+            stop = NAV.objectiveStop(row, here)
+            kind = "obj"
+        end
+    elseif type(NAV.pickupStop) == "function" then
+        stop = NAV.pickupStop(qid, title)
+        kind = "pick"
+    end
+    if type(stop) ~= "table" then
+        return nil
+    end
+    stop.questID = qid
+    stop.kind2 = kind
+    stop.qtitle = title or (row and row.title) or stop.title
+    stop.quests = { qid }
+    return stop
+end
+
+local function minutesBetween(a, b)
+    if NAV and type(NAV.minutes) == "function" then
+        local ok, m = pcall(NAV.minutes, a, b, { budget = 8 })
+        if ok and type(m) == "number" then
+            return m
+        end
+    end
+    if a and b and a.x and b.x and a.y and b.y then
+        local dx, dy = (a.x - b.x), (a.y - b.y)
+        return math.sqrt(dx * dx + dy * dy)
+    end
+    return 9999
+end
+
+-- Existing NAV.order starts from the highest seq stop, then nearest neighbour
+-- and 2-opt. A stand-in stop at the player makes that first hop the nearest
+-- pick from the current position.
+function GM.orderFromHere(stops, here)
+    stops = stops or {}
+    if #stops <= 1 then
+        return stops
+    end
+    here = here or playerHere()
+    if NAV and type(NAV.order) == "function" and here and (here.map or here.uiMapId) and here.x and here.y then
+        local start = {
+            map = here.map or here.uiMapId,
+            x = here.x,
+            y = here.y,
+            seq = 1000000,
+            title = "here",
+            quests = {},
+            guideHere = true,
+        }
+        local bag = { start }
+        for i, stop in ipairs(stops) do
+            stop.seq = stop.seq or (#stops - i + 1)
+            bag[#bag + 1] = stop
+        end
+        local ok, ordered = pcall(NAV.order, bag)
+        if ok and type(ordered) == "table" then
+            local out = {}
+            for _, stop in ipairs(ordered) do
+                if not stop.guideHere then
+                    out[#out + 1] = stop
+                end
+            end
+            if #out == #stops then
+                return out
+            end
+        end
+    end
+    local left, path = {}, {}
+    for i, stop in ipairs(stops) do
+        left[i] = stop
+    end
+    local from = here
+    while true do
+        local pick, pickI, pickD
+        for i, stop in pairs(left) do
+            local d = from and minutesBetween(from, stop) or i
+            if not pickD or d < pickD or (d == pickD and i < pickI) then
+                pick, pickI, pickD = stop, i, d
+            end
+        end
+        if not pick then
+            break
+        end
+        path[#path + 1] = pick
+        left[pickI] = nil
+        from = pick
+    end
+    return path
+end
+
+function GM.orderedStops()
+    local stops = {}
+    for _, rec in ipairs(GM.list()) do
+        if not questDone(rec.qid) then
+            local stop = GM.stopFor(rec.qid, rec.title)
+            if stop then
+                stops[#stops + 1] = stop
+            end
+        end
+    end
+    return GM.orderFromHere(stops, playerHere())
+end
+
+local function fillSel(stops)
+    if not NAV then
+        return
+    end
+    NAV.sel = {}
+    NAV.seq = 0
+    local n = #stops
+    for i, stop in ipairs(stops) do
+        local qid = num(stop.questID)
+        if qid then
+            NAV.seq = NAV.seq + 1
+            -- Highest seq is the first stop, matching NAV.order's anchor rule.
+            NAV.sel[qid] = {
+                seq = n - i + 1,
+                title = stop.qtitle or stop.title,
+                pickup = stop.kind2 == "pick" or nil,
+                guideMe = true,
+            }
+        end
+    end
+    NAV.seq = n
+    if stops[1] then
+        NAV.anchorQid = stops[1].questID
+    end
+end
+
+function GM.applyTrip(route)
+    if not NAV then
+        return false, "Questmeister navigation is not ready"
+    end
+    GM.dropFinished()
+    local stops = GM.orderedStops()
+    if #stops == 0 then
+        return false, "Select quests first"
+    end
+    local order = {}
+    for _, stop in ipairs(stops) do
+        order[#order + 1] = stop.questID
+        if GM.picks[stop.questID] and stop.qtitle then
+            GM.picks[stop.questID].title = stop.qtitle
+        end
+    end
+    -- Keep any pick that has no stop yet, after the ordered ones.
+    for _, rec in ipairs(GM.list()) do
+        local seen = false
+        for _, qid in ipairs(order) do
+            if qid == rec.qid then
+                seen = true
+                break
+            end
+        end
+        if not seen then
+            order[#order + 1] = rec.qid
+        end
+    end
+    GM.order = order
+    fillSel(stops)
+    NAV.guideMe = true
+    if type(NAV.StartPoll) == "function" then
+        pcall(NAV.StartPoll, false)
+    end
+    if type(NAV.Recalc) == "function" then
+        pcall(NAV.Recalc, route and "select" or "log")
+    end
+    if route and stops[1] and Questmeister and type(Questmeister.RouteTo) == "function" then
+        local pts = {}
+        for _, stop in ipairs(stops) do
+            pts[#pts + 1] = { map = stop.map, x = stop.x, y = stop.y, title = stop.title, kind = stop.kind2 or "quest" }
+        end
+        pcall(Questmeister.RouteTo, pts)
+    end
+    GM.persist()
+    GM.paint()
+    return true
+end
+
+function GM.start()
+    if GM.count() == 0 then
+        return false, "Select quests first"
+    end
+    GM.guiding = true
+    GM.wasGuiding = true
+    local ok, why = GM.applyTrip(true)
+    if not ok then
+        GM.guiding = false
+        GM.persist()
+        return false, why
+    end
+    return true
+end
+
+function GM.dropFinished()
+    local changed = false
+    for qid in pairs(GM.picks) do
+        local drop = questDone(qid)
+        if not drop and NAV and type(NAV.sel) == "table" and GM.guiding then
+            local row = liveRow(qid)
+            local entry = NAV.sel[qid]
+            if entry and entry.wasInLog and not row then
+                drop = true
+            end
+        end
+        if drop then
+            GM.picks[qid] = nil
+            forgetOrder(qid)
+            if NAV and NAV.sel then
+                NAV.sel[qid] = nil
+            end
+            changed = true
+        end
+    end
+    if changed then
+        GM.persist()
+    end
+    return changed
+end
+
+-- A picked quest that finished or left the log rolls off. The next remaining
+-- pick becomes the first trip stop, so Next step and the route move with it.
+function GM.advance(qid)
+    qid = num(qid)
+    local rolled = false
+    if qid and GM.picks[qid] then
+        GM.picks[qid] = nil
+        forgetOrder(qid)
+        if NAV and NAV.sel then
+            NAV.sel[qid] = nil
+        end
+        rolled = true
+    end
+    if GM.dropFinished() then
+        rolled = true
+    end
+    if not rolled and not GM.guiding then
+        return false
+    end
+    GM.persist()
+    if GM.guiding then
+        if GM.count() == 0 then
+            GM.guiding = false
+            GM.persist()
+            if NAV then
+                NAV.sel = {}
+                NAV.guideMe = nil
+                if type(NAV.Recalc) == "function" then
+                    pcall(NAV.Recalc, "clear")
+                end
+            end
+        else
+            GM.applyTrip(true)
+        end
+    end
+    GM.paint()
+    return rolled
+end
+
+function GM.syncTrip()
+    if not GM.guiding then
+        GM.dropFinished()
+        GM.paint()
+        return
+    end
+    if NAV and type(NAV.sel) == "table" then
+        for qid in pairs(GM.picks) do
+            local entry = NAV.sel[qid]
+            if entry and entry.wasInLog and not liveRow(qid) then
+                GM.picks[qid] = nil
+                forgetOrder(qid)
+            end
+        end
+    end
+    GM.dropFinished()
+    if GM.count() == 0 then
+        GM.guiding = false
+        GM.persist()
+        GM.paint()
+        return
+    end
+    -- Recalc already rebuilt the live trip. Keep the saved order in step with
+    -- the remaining picks and refresh the panel marks.
+    local stops = NAV and NAV.trip and NAV.trip.stops or {}
+    if #stops > 0 then
+        local order, seen = {}, {}
+        for _, stop in ipairs(stops) do
+            local qid = num(stop.questID)
+            if qid and GM.picks[qid] and not seen[qid] then
+                order[#order + 1] = qid
+                seen[qid] = true
+            end
+            for _, extra in ipairs(stop.quests or {}) do
+                extra = num(extra)
+                if extra and GM.picks[extra] and not seen[extra] then
+                    order[#order + 1] = extra
+                    seen[extra] = true
+                end
+            end
+        end
+        for _, rec in ipairs(GM.list()) do
+            if not seen[rec.qid] then
+                order[#order + 1] = rec.qid
+            end
+        end
+        GM.order = order
+    end
+    GM.persist()
+    GM.paint()
+end
+
+function GM.paint()
+    local bridge = QM.TwinmapBridge
+    if bridge and type(bridge.queuePanel) == "function" then
+        pcall(bridge.queuePanel)
+    end
+    if NAV and NAV.TL and type(NAV.TL.paint) == "function" and NAV.TL.frame and NAV.TL.frame.IsShown and NAV.TL.frame:IsShown() then
+        pcall(NAV.TL.paint)
+    end
+    if NAV and NAV.TL and NAV.TL.frame then
+        GM.paintButtons(NAV.TL.frame)
+    end
+end
+
+function GM.paintButtons(frame)
+    if type(frame) ~= "table" then
+        return
+    end
+    local n = GM.count()
+    if frame.guideMe and frame.guideMe.SetText then
+        frame.guideMe:SetText(GM.STYLE.buttonLabel)
+        if frame.guideMe.SetAlpha then
+            frame.guideMe:SetAlpha(n > 0 and 1 or 0.55)
+        end
+    end
+    if frame.guideClear and frame.guideClear.SetText then
+        frame.guideClear:SetText(n > 0 and (GM.STYLE.clearLabel .. " (" .. n .. ")") or GM.STYLE.clearLabel)
+        if frame.guideClear.SetAlpha then
+            frame.guideClear:SetAlpha(n > 0 and 1 or 0.55)
+        end
+    end
+end
+
+function GM.ensureButtons(frame, anchor)
+    if type(frame) ~= "table" or frame.guideMe then
+        return
+    end
+    if type(CreateFrame) ~= "function" then
+        return
+    end
+    local style = GM.STYLE
+    local guide = CreateFrame("Button", "QuestmeisterGuideMeButton", frame, "UIPanelButtonTemplate")
+    guide:SetWidth(78)
+    guide:SetHeight(20)
+    if anchor then
+        guide:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
+    else
+        guide:SetPoint("TOPLEFT", frame, "TOPLEFT", 120, -8)
+    end
+    guide:SetText(style.buttonLabel)
+    guide:RegisterForClicks("LeftButtonUp")
+    guide:SetScript("OnClick", function()
+        local ok, why = GM.start()
+        if not ok and NAV and type(NAV.P) == "function" then
+            NAV.P(why or "Select quests first")
+        end
+        local bridge = QM.TwinmapBridge
+        if bridge and type(bridge.flushNow) == "function" then
+            pcall(bridge.flushNow)
+        end
+    end)
+    guide:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText(style.hint, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    guide:SetScript("OnLeave", function()
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
+    end)
+    frame.guideMe = guide
+
+    local clear = CreateFrame("Button", "QuestmeisterGuideClearButton", frame, "UIPanelButtonTemplate")
+    clear:SetWidth(96)
+    clear:SetHeight(20)
+    clear:SetPoint("LEFT", guide, "RIGHT", 4, 0)
+    clear:SetText(style.clearLabel)
+    clear:RegisterForClicks("LeftButtonUp")
+    clear:SetScript("OnClick", function()
+        GM.clear()
+        local bridge = QM.TwinmapBridge
+        if bridge and type(bridge.flushNow) == "function" then
+            pcall(bridge.flushNow)
+        end
+    end)
+    frame.guideClear = clear
+    GM.paintButtons(frame)
+end
+
+function GM.markRow(row)
+    if not (row and row.questRow and row.wash) then
+        return false
+    end
+    local qid = num(row.questRow.questID)
+    if not GM.isPicked(qid) then
+        return false
+    end
+    local wash = GM.STYLE.nativeWash
+    if row.wash.SetVertexColor then
+        row.wash:SetVertexColor(wash[1], wash[2], wash[3], wash[4])
+    end
+    row.wash:Show()
+    if row.inset then
+        local inset = GM.STYLE.nativeInset
+        if row.inset.SetVertexColor then
+            row.inset:SetVertexColor(inset[1], inset[2], inset[3], inset[4])
+        end
+        row.inset:Show()
+    end
+    return true
+end
+
+if NAV and type(NAV.Recalc) == "function" then
+    local orig = NAV.Recalc
+    NAV.Recalc = function(...)
+        local a, b, c = orig(...)
+        pcall(GM.syncTrip)
+        return a, b, c
+    end
+end
+
+if type(CreateFrame) == "function" then
+    local watch = CreateFrame("Frame")
+    for _, eventName in ipairs({
+        "PLAYER_ENTERING_WORLD",
+        "PLAYER_LOGIN",
+        "QUEST_TURNED_IN",
+        "QUEST_REMOVED",
+        "QUEST_LOG_UPDATE",
+    }) do
+        pcall(watch.RegisterEvent, watch, eventName)
+    end
+    watch:SetScript("OnEvent", function(_, event, a)
+        if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+            GM.bind()
+            return
+        end
+        if event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
+            GM.advance(a)
+            return
+        end
+        if event == "QUEST_LOG_UPDATE" then
+            GM.syncTrip()
+        end
+    end)
+end
+
+GM.bind()
