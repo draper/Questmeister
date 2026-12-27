@@ -8,6 +8,7 @@ This file is for people working on the addon. It is not packed into the release 
 - `Core.lua`, `Slash.lua`: saved variables, settings, slash commands and start-up.
 - `Lanes.lua`, `Lodestar.lua`, `PickList.lua`, `Panel.lua`, `Popup.lua`, `Chrome.lua`: panels and shared chrome.
 - `Picker.lua`, `Guide.lua`, `NavBar.lua`, `Navigation.lua`, `RoadData.lua`, `RoadGraphData.lua`, `RoadRoute.lua`: route candidates, guided routes and the road graph, including the cliff-aware terrain gate.
+- `Routing/SPF/`, `Routing/SPFAdapter.lua`: embedded walking grid, pathfinder, transport planner and hazard rules. The adapter is unused by the current route picker. `/questmeister walkcheck` runs a hidden self-test.
 - `Flight.lua`, `FlightData.lua`: flight points and flight legs.
 - `ZoneFeed.lua`, `Logic/`: quest ranking and the optimizer.
 - `Core/`, `Data/`: event bus, quest tables and generated zone data.

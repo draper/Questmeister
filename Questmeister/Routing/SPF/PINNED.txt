@@ -1,0 +1,10 @@
+repo: https://github.com/cjber/shortest-path-forever
+commit: 7f1ae769716c79d08562c2b92cdee5d31dec1212
+commit_short: 7f1ae76
+branch: main
+date: 2026-12-26
+client_interface: 16001
+client_build_travel: 1.60.1.71619
+client_build_walk_grid: 1.60.1.71427
+license: GPL-3.0-or-later
+notes: Walk grid files, routing modules, transport and travel tables, and hazard rules only. UI, locales, ForeverCore, and guide integrations are not included.
