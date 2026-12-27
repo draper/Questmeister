@@ -443,16 +443,7 @@ function Bridge.bindCharacter()
     Bridge.dropLeftoverPins()
     Bridge.boundChar = key or Bridge.boundChar
     Bridge.halted = false
-    if key and Bridge.choicesPending then
-        -- A click made while the realm name was blank stays. Saving it now
-        -- keeps that choice instead of loading the older saved one over it.
-        Bridge.choicesPending = nil
-        if Bridge.persistChoices then
-            Bridge.persistChoices()
-        end
-    else
-        Bridge.loadChoices()
-    end
+    Bridge.loadChoices()
 end
 
 function Bridge.syncPin()
@@ -659,6 +650,8 @@ function Bridge.loadChoices()
     if realmPending() then
         return
     end
+    local pending = Bridge.choicesPending
+    local pendingLane, pendingGlobal, pendingNearby = Bridge.lane, Bridge.global, Bridge.nearbyTurnIns
     local lane, global, nearby = "turn", false, false
     local db = choiceStore()
     if type(db) == "table" then
@@ -677,6 +670,24 @@ function Bridge.loadChoices()
     Bridge.global = global
     Bridge.scope = global and "global" or "zone"
     Bridge.nearbyTurnIns = nearby
+    if pending then
+        -- Keep a click made before the realm name arrived, and leave the
+        -- other saved choices as they were.
+        Bridge.choicesPending = nil
+        if LANE_OK[pendingLane] then
+            Bridge.lane = pendingLane
+        end
+        if pendingGlobal ~= nil then
+            Bridge.global = pendingGlobal and true or false
+            Bridge.scope = Bridge.global and "global" or "zone"
+        end
+        if pendingNearby ~= nil then
+            Bridge.nearbyTurnIns = pendingNearby and true or false
+        end
+        if Bridge.persistChoices then
+            Bridge.persistChoices()
+        end
+    end
 end
 
 local function saveChoices()

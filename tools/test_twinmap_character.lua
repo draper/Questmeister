@@ -413,15 +413,21 @@ chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
 ran, err = pcall(chunk, "Questmeister", QM4)
 ok(ran, "bridge loads again while the realm name is blank (" .. tostring(err) .. ")")
 B = QM4.TwinmapBridge
-QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"] = { lane = "turn", scope = "zone", nearby = false }
+QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"] = { lane = "turn", scope = "global", nearby = true }
 mock.panels["three-lanes"].def.act("lane-pick")
 ok(B.lane == "pick", "a lane click while the realm is blank stays on the panel")
 B.nearbySession = true
 B.nearbySaved = { anchorQid = 33 }
 realm = "Forever"
+mock.panels["three-lanes"].def.build()
+ok(B.lane == "pick", "a panel build after the realm name arrives keeps the earlier lane click")
 B.bindCharacter()
 ok(B.lane == "pick", "a lane click made before the realm name arrives is kept")
-ok(QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].lane == "pick",
+ok(B.global == true and B.nearbyTurnIns == true,
+    "a late lane click leaves the saved scope and Nearby turn-ins choice in place")
+ok(QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].lane == "pick"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].scope == "global"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].nearby == true,
     "that click is saved for this character once the realm name is known")
 ok(B.nearbySaved and B.nearbySaved.anchorQid == 33,
     "a late realm bind keeps the Nearby turn-ins trip snapshot")
