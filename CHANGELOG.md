@@ -13,6 +13,7 @@ A /reload is enough after updating. This release adds no new files or textures, 
 
 ### Fixes
 
+- **Character switch:** Twinmap Next step and the Trip Guide rebuild from the character who is logged in. A leftover trip, guide step, or Questmeister waypoint from the previous character is not reused. If Questmeister is not running on this character, the panel says so and asks you to enable it and type /reload. `/qm twinmap` prints the bridge state.
 - **Nearby turn-ins:** the Twinmap checkbox stays on after a /reload, and the nearby turn-in is routed again. If nothing ready is nearby, it stays on and the panel says Nothing ready nearby.
 - **Next Step Go:** Go starts the route to the step shown on the panel and keeps that quest on the route. If that step has no place, Go still goes to the objective, turn-in, or pickup for that step.
 - **XP per minute:** the rate stays on the row when the rest of the note is long, and it uses the quests you already have.

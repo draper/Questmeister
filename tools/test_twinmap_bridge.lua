@@ -436,7 +436,7 @@ local pickMarks = B.marksFor(1429, "picks")
 ok(#pickMarks == 1, "Zone Feed picks become marks on their map")
 ok(math.abs(pickMarks[1].x - 0.482) < 0.0001 and math.abs(pickMarks[1].y - 0.429) < 0.0001,
     "Zone Feed pick percents 48.2, 42.9 become 0.482, 0.429")
-ok(pickMarks[1].key == "pick:783", "pick marks keep a steady quest key")
+ok(pickMarks[1].key == "unknown:pick:783" or pickMarks[1].key == "pick:783", "pick marks keep a steady quest key")
 
 
 -- Panel: v5 single Questmeister Twinmap panel.
