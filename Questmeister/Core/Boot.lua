@@ -49,3 +49,7 @@ if QM.Bus and QM.Logic and QM.Logic.Optimizer and QM.Logic.Settings then
     start("The optimizer settings", QM.Logic.Settings.Start, port)
     start("The optimizer", QM.Logic.Optimizer.Start, port)
 end
+
+if QM.TravelTime and QM.TravelTime.Bind then
+    start("Walk travel times", QM.TravelTime.Bind)
+end

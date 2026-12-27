@@ -129,7 +129,7 @@ end
 local EDGES = {
     { "Data/Game.lua", { Data = true, Bus = true, Entities = true, public = true, db = true, characterKey = true,
                          readLiveQuestLog = true, OutsideFeedAdapter = true, NAV = true, ZF = true } },
-    { "Core/Boot.lua", { Bus = true, Data = true, Logic = true } },
+    { "Core/Boot.lua", { Bus = true, Data = true, Logic = true, TravelTime = true } },
 }
 for _, entry in ipairs(EDGES) do
     local code = codeOnly(readAll(REPO .. "/Questmeister/" .. entry[1]) or "")
