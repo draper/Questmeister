@@ -2001,6 +2001,39 @@ NAV.objectiveStop = function(row)
 end
 NAV.G.st = nil
 NAV.trip.stops = {}
+NAV.stripState.best = {}
+NAV.stripState.items = {}
+groups[1].rows = {}
+groups[1].recs[1].giver = nil
+NAV.TL.giverPoint = function()
+    return nil
+end
+NAV.pickupStop = function(qid, title)
+    return { map = 1429, x = 0.482, y = 0.429, title = title or ("Quest " .. tostring(qid)) }
+end
+tripNext = B.nextStep()
+ok(tripNext and tripNext.action == "Pick up" and tripNext.place == nil,
+    "a pickup with no giver place has no place on Next Step")
+Questmeister.RouteTo = function(stop)
+    Questmeister.lastGo = stop
+    if stop and math.abs((stop.x or 0) - 0.482) < 0.001 then
+        NAV.G.st = { stops = { stop }, idx = 1, stage = "pickup", title = stop.title }
+        return true
+    end
+    return false, "no stop to route"
+end
+goOk = pdef.act("go-next")
+ok(goOk ~= false and Questmeister.lastGo and math.abs((Questmeister.lastGo.x or 0) - 0.482) < 0.001,
+    "Go routes a no-place pickup to the giver")
+groups[1].recs[1].giver = { map = 1429, uiMapId = 1429, x = 48.2, y = 42.9, name = "Marshal McBride" }
+NAV.TL.giverPoint = function(rec)
+    local g = rec and rec.giver
+    if not g then return nil end
+    return { map = g.map or g.uiMapId, x = g.x / 100, y = g.y / 100 }
+end
+NAV.pickupStop = nil
+NAV.G.st = nil
+NAV.trip.stops = {}
 
 local savedTurnGroups = QM.TurnGroups
 QM.TurnGroups = {

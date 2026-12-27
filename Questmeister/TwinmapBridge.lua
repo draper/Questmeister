@@ -2391,14 +2391,11 @@ local function actionStop(step)
         end
         return nil
     end
-    if step.action == "Pick up" and step.place then
-        return {
-            map = step.place.map,
-            x = step.place.x,
-            y = step.place.y,
-            title = step.title,
-            questID = step.qid,
-        }
+    if step.action == "Pick up" and step.qid and NAV and type(NAV.pickupStop) == "function" then
+        local ok, stop = pcall(NAV.pickupStop, step.qid, step.title)
+        if ok then
+            return routableStop(stop)
+        end
     end
     return nil
 end
