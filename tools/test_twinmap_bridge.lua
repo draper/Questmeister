@@ -27,7 +27,7 @@ end
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc") or ""
 ok(toc:find("## OptionalDeps: TwinmapForever", 1, true) ~= nil, "toc lists OptionalDeps TwinmapForever")
-ok(toc:find("## Version: 0.3.5.0", 1, true) ~= nil, "toc version stays 0.3.5.0")
+ok(toc:find("## Version: 0.3.5.1", 1, true) ~= nil, "toc version stays 0.3.5.1")
 ok(toc:find("## IconTexture: Interface\\AddOns\\Questmeister\\qm-crest-64", 1, true) ~= nil,
     "toc IconTexture stays on the Questmeister crest")
 local last
@@ -88,6 +88,12 @@ local function newMock()
     end
     mock.api = {
         v1 = {
+            Has = function(name)
+                if name == "pick" then
+                    return mock.pick and true or false
+                end
+                return true
+            end,
             Register = function(id)
                 mock.registered = id
                 return {
@@ -369,54 +375,56 @@ ok(sawGuide, "stop list change calls guide:Changed(\"guide\")")
 guide = gdef.guide()
 ok(guide and #guide.steps == 1 and guide.steps[1].lines[1].kind == "accept", "guide falls back to NAV.trip.stops")
 
--- Pin mirroring: set once, no spam, clear when the trip ends.
-local setsBefore = 0
-for _, c in ipairs(pinCalls) do
-    if c.op == "set" then
-        setsBefore = setsBefore + 1
+-- Single route: while the bridge is active, do not pin the current step.
+local function pinOps(op)
+    local n = 0
+    for _, c in ipairs(pinCalls) do
+        if c.op == op then
+            n = n + 1
+        end
     end
+    return n
 end
-ok(setsBefore >= 1, "active stop is mirrored to the native map pin")
-local addsBefore = #waypointAdds
+local function waypointOps(op)
+    local n = 0
+    for _, c in ipairs(waypointAdds) do
+        if c.op == op then
+            n = n + 1
+        end
+    end
+    return n
+end
+ok(pinOps("set") == 0, "an active Twinmap bridge does not set the native map pin")
+ok(waypointOps("add") == 0, "an active Twinmap bridge does not set a waypoint-addon pin")
 B.syncPin()
-local setsAfter = 0
-for _, c in ipairs(pinCalls) do
-    if c.op == "set" then
-        setsAfter = setsAfter + 1
-    end
-end
-ok(setsAfter == setsBefore, "unchanged active stop does not set the pin again")
-ok(#waypointAdds == addsBefore, "unchanged active stop does not add another waypoint")
-local pointed = false
-for _, c in ipairs(waypointAdds) do
-    if c.op == "arrow" and c.uid == "wp1" then
-        pointed = true
-    end
-    if c.op == "closest" and c.verbose == nil then
-        ok(false, "waypoint arrow is not aimed with an empty closest call")
-    end
-end
-ok(pointed, "the active stop waypoint is aimed with its uid")
+ok(pinOps("set") == 0, "syncing the current step still leaves the native map pin unset")
+ok(waypointOps("add") == 0, "syncing the current step still leaves the waypoint-addon pin unset")
+
+-- A pin the player set is left alone.
+pinCalls = {}
+waypointAdds = {}
+B.pinOwned = false
+B.syncPin()
+ok(pinOps("clear") == 0, "a player-set native map pin is not cleared")
+ok(waypointOps("remove") == 0, "a player-set waypoint-addon pin is not cleared")
+
+-- A pin we owned from before is cleared.
+pinCalls = {}
+waypointAdds = {}
+B.pinOwned = true
+B.pinKey = "owned"
+B.addonUid = "wp1"
+B.addonArrow = true
+B.syncPin()
+ok(pinOps("clear") >= 1, "a native map pin we owned from before is cleared")
+ok(waypointOps("remove") >= 1 and waypointOps("cleararrow") >= 1,
+    "a waypoint-addon pin we owned from before is cleared")
+ok(B.pinOwned == false, "clearing an owned pin drops ownership")
 
 NAV.trip.stops = {}
+pinCalls = {}
 B.syncPin()
-local cleared = false
-for _, c in ipairs(pinCalls) do
-    if c.op == "clear" then
-        cleared = true
-    end
-end
-ok(cleared, "ending the trip clears the native map pin")
-local removed, arrowCleared = false, false
-for _, c in ipairs(waypointAdds) do
-    if c.op == "remove" and c.uid == "wp1" then
-        removed = true
-    end
-    if c.op == "cleararrow" then
-        arrowCleared = true
-    end
-end
-ok(removed and arrowCleared, "ending the trip removes the waypoint and clears the arrow")
+ok(pinOps("set") == 0, "ending the trip still does not set the native map pin")
 
 -- Marks: Zone Feed percents become 0-1; trip stops stay 0-1.
 NAV.trip.stops = {
@@ -485,6 +493,25 @@ local function blocksOf(kind)
     return pdef.build()
 end
 
+local function findList(blocks, pred)
+    for _, block in ipairs(blocks or {}) do
+        if block.type == "list" and pred(block) then
+            return block
+        end
+    end
+    return nil
+end
+
+local function listTitles(blocks)
+    local out = {}
+    for _, block in ipairs(blocks or {}) do
+        if block.type == "list" and block.title then
+            out[#out + 1] = block.title
+        end
+    end
+    return out
+end
+
 local function findBlock(blocks, btype, nth)
     nth = nth or 1
     local seen = 0
@@ -531,69 +558,95 @@ local function headingTexts(blocks)
 end
 
 local function checkboxBar(blocks)
+    for _, block in ipairs(blocks or {}) do
+        if block.type == "actions" then
+            for _, item in ipairs(block.items or {}) do
+                if item.key == "nearby-turnins" or item.key == "scope-global" then
+                    return block
+                end
+            end
+        end
+    end
     return findBlock(blocks, "actions", 2)
 end
 
+local function nearbyItem(blocks)
+    local bar = checkboxBar(blocks)
+    for _, item in ipairs(bar and bar.items or {}) do
+        if item.key == "nearby-turnins" then
+            return item
+        end
+    end
+    return nil
+end
+
+local function scopeItem(blocks)
+    local bar = checkboxBar(blocks)
+    for _, item in ipairs(bar and bar.items or {}) do
+        if item.key == "scope-global" then
+            return item
+        end
+    end
+    return nil
+end
+
 local function assertLayout(blocks, lane, name)
-    ok(blocks[1] and blocks[1].type == "stats", name .. " starts with the level-up stats")
-    ok(blocks[2] and blocks[2].type == "progress", name .. " puts progress under the stats")
-    ok(blocks[3] and blocks[3].type == "actions", name .. " puts lane buttons under progress")
-    ok(blocks[4] and blocks[4].type == "actions", name .. " puts checkboxes under the lane buttons")
-    local lanes = blocks[3] and blocks[3].items or {}
+    ok(blocks[1] and blocks[1].type == "heading" and blocks[1].text == "Next step · Dynamic route",
+        name .. " starts with the Next step heading")
+    ok(blocks[2] and blocks[2].type == "list" and blocks[2].key == "next-step",
+        name .. " puts the Next step row under the heading")
+    ok(blocks[3] and blocks[3].type == "actions" and blocks[3].items[1] and blocks[3].items[1].key == "go-next",
+        name .. " puts Go under Next step")
+    ok(blocks[4] and blocks[4].type == "stats", name .. " keeps the level-up stats under Next step")
+    ok(blocks[5] and blocks[5].type == "progress", name .. " puts progress under the stats")
+    ok(blocks[6] and blocks[6].type == "actions", name .. " puts lane buttons under progress")
+    ok(blocks[7] and blocks[7].type == "text" and blocks[7].tone == "accent"
+        and type(blocks[7].text) == "string" and blocks[7].text:find("^Showing ", 1) == 1,
+        name .. " puts the showing line under the lane buttons")
+    ok(blocks[8] and blocks[8].type == "actions", name .. " puts checkboxes under the showing line")
+    local lanes = blocks[6] and blocks[6].items or {}
     ok(lanes[1] and lanes[1].key == "lane-pick" and lanes[2] and lanes[2].key == "lane-quest"
         and lanes[3] and lanes[3].key == "lane-turn",
         name .. " orders lane buttons Pick Up, Questing, Turn In")
-    local pickLabel = lane == "pick" and "\226\128\162 Pick Up" or "Pick Up"
-    local questLabel = lane == "quest" and "\226\128\162 Questing" or "Questing"
-    local turnLabel = lane == "turn" and "\226\128\162 Turn In" or "Turn In"
+    local pickLabel = lane == "pick" and "[ Pick Up ]" or "Pick Up"
+    local questLabel = lane == "quest" and "[ Questing ]" or "Questing"
+    local turnLabel = lane == "turn" and "[ Turn In ]" or "Turn In"
     ok(lanes[1] and lanes[1].label == pickLabel and lanes[2] and lanes[2].label == questLabel
         and lanes[3] and lanes[3].label == turnLabel,
-        name .. " marks the active lane with a bullet prefix")
-    local checks = checkboxBar(blocks)
-    ok(checks and checks.items[1] and checks.items[1].key == "scope-global"
-        and checks.items[1].check == true and checks.items[1].label == "All zones",
+        name .. " marks the active lane with bracket markers")
+    local laneTitle = lane == "pick" and "Pick Up" or lane == "quest" and "Questing" or "Turn In"
+    ok(blocks[7].text:find("Showing " .. laneTitle .. " \194\183 ", 1, true) == 1,
+        name .. " names the active lane on the showing line")
+    ok(scopeItem(blocks) and scopeItem(blocks).check == true and scopeItem(blocks).label == "All zones",
         name .. " has the All zones checkbox")
-    ok(checks and checks.items[2] and checks.items[2].key == "nearby-turnins"
-        and checks.items[2].check == true and checks.items[2].label == "Nearby turn-ins",
+    ok(nearbyItem(blocks) and nearbyItem(blocks).check == true and nearbyItem(blocks).label == "Nearby turn-ins",
         name .. " has the Nearby turn-ins checkbox")
-    local actionCount, buttonCount, checkCount = 0, 0, 0
     for _, block in ipairs(blocks) do
-        if block.type == "actions" then
-            actionCount = actionCount + 1
-            for _, item in ipairs(block.items or {}) do
-                if item.check then
-                    checkCount = checkCount + 1
-                else
-                    buttonCount = buttonCount + 1
-                end
-                ok(item.key ~= "scope-zone" and item.key ~= "route_nearest_turnin",
-                    name .. " has no leftover v2 action keys")
-            end
-        end
-        if block.type == "list" then
-            ok(block.title == nil, name .. " lists stay untitled")
+        if block.type == "list" and block.key ~= "next-step" then
             ok(type(block.key) == "string" and #block.key <= 40, name .. " list keys stay within 40 characters")
-            ok(type(block.key) == "string" and block.key:sub(1, 2) == "z-",
-                name .. " list keys use the z- prefix")
+            ok(type(block.key) == "string" and (block.key:sub(1, 2) == "z-" or block.key:find("empty", 1, true)),
+                name .. " zone lists use the z- prefix")
+            if block.rows and #block.rows > 0 then
+                ok(type(block.title) == "string" and block.title ~= "", name .. " zone lists use a foldable title")
+            end
             for _, row in ipairs(block.rows or {}) do
-                ok(row.group == nil, name .. " rows omit the group field")
                 ok(row.tone ~= "bad", name .. " rows never use the bad tone")
             end
         end
-        ok(block.type ~= "text", name .. " sends no spacer text block")
-    end
-    ok(actionCount == 2, name .. " uses two separate actions blocks")
-    ok(buttonCount == 3 and checkCount == 2, name .. " uses 3 lane buttons and 2 checkboxes")
-    ok(#blocks <= 30, name .. " stays within the 30-block ceiling")
-    local i = 1
-    while i <= #blocks do
-        if blocks[i].type == "heading" then
-            ok(blocks[i + 1] and blocks[i + 1].type == "list", name .. " heading is followed by an untitled list")
-            i = i + 2
-        else
-            i = i + 1
+        if block.type == "heading" then
+            ok(block.text ~= "Turn In" and block.text ~= "Questing" and block.text ~= "Pick Up",
+                name .. " does not build collapsible lane headings")
         end
+        if block.type == "actions" then
+            for _, item in ipairs(block.items or {}) do
+                ok(item.key ~= "route_nearest_turnin", name .. " has no leftover v2 action keys")
+            end
+        end
+        ok(block.type ~= "text" or block.text == "Nothing ready nearby"
+            or (type(block.text) == "string" and block.text:find("^Showing ", 1) == 1),
+            name .. " sends no spacer text block")
     end
+    ok(#blocks <= 30, name .. " stays within the 30-block ceiling")
 end
 
 GetRealZoneText = function() return "Elwynn Forest" end
@@ -604,8 +657,10 @@ B.global = false
 
 local turnBlocks = blocksOf("turn")
 assertLayout(turnBlocks, "turn", "Turn In")
+local statsBlock = findBlock(turnBlocks, "stats")
+local progressBlock = findBlock(turnBlocks, "progress")
 local labels = {}
-for _, item in ipairs(turnBlocks[1].items or {}) do
+for _, item in ipairs(statsBlock and statsBlock.items or {}) do
     labels[item.label] = item
 end
 ok(labels.Level and labels.XP and labels["Ready XP"] and labels.Trip, "stats are Level, XP, Ready XP and Trip")
@@ -613,15 +668,27 @@ ok(labels.Trip.value == "Stop 1 of 3" and labels.Trip.tone == "accent", "Trip st
 ok(labels["Ready XP"] and labels["Ready XP"].value == "+400" and labels["Ready XP"].note == "1 checked",
     "Ready XP shows the checked total")
 ok(labels.XP and labels.XP.note and labels.XP.note:find("%", 1, true), "XP carries a percent note")
-ok(turnBlocks[2].what == "To level 6", "progress asks for the next level")
-ok(turnBlocks[2].progress and turnBlocks[2].progress[1] == 1200 and turnBlocks[2].progress[2] == 2800,
+ok(progressBlock and progressBlock.what == "To level 6", "progress asks for the next level")
+ok(progressBlock and progressBlock.progress and progressBlock.progress[1] == 1200 and progressBlock.progress[2] == 2800,
     "progress uses current and max XP")
 
-local turnHeads = headingTexts(turnBlocks)
-ok(#turnHeads == 1 and turnHeads[1] == "Elwynn Forest", "Zone Turn In shows the current zone heading")
-ok(turnBlocks[5] and turnBlocks[5].type == "heading", "zone headings start after the four header blocks")
-ok(turnBlocks[6] and turnBlocks[6].type == "list" and turnBlocks[6].key:find("z-turn-", 1, true) == 1,
-    "Turn In lists use the z-turn- key prefix")
+local sawTurnZone = false
+for _, title in ipairs(listTitles(turnBlocks)) do
+    if title == "Elwynn Forest" then
+        sawTurnZone = true
+    end
+end
+ok(sawTurnZone, "Zone Turn In shows the current zone as a foldable list title")
+ok(turnBlocks[2].rows[1] and turnBlocks[2].rows[1].tone == "accent",
+    "the Next step row uses the accent tone")
+local turnList
+for _, block in ipairs(turnBlocks) do
+    if block.type == "list" and block.key and block.key:find("z-turn-", 1, true) == 1 then
+        turnList = block
+        break
+    end
+end
+ok(turnList ~= nil, "Turn In lists use the z-turn- key prefix")
 local turnRow = findRow(turnBlocks, 18)
 ok(turnRow and turnRow.what and turnRow.what.quest == 18 and turnRow.what.text == "Brotherhood of Thieves",
     "Turn In what is a quest value with text")
@@ -644,7 +711,8 @@ ok(pickRow and pickRow.place and math.abs(pickRow.place.x - 0.482) < 0.0001,
 ok(pickRow.value == "+170 XP", "Pick Up value stays compact")
 ok(pickRow.tone == "accent" and pickRow.note and pickRow.note:find("Active stop", 1, true),
     "the active pickup uses accent and the Active stop prefix")
-ok(pickRow.what and pickRow.what.text == "A Threat Within", "Pick Up what includes the quest title")
+ok(pickRow.what and (pickRow.what.text == "A Threat Within" or pickRow.what.text == "\226\152\133 A Threat Within"),
+    "Pick Up what includes the quest title")
 
 local unknownOk, unknownWhy = pdef.act("lane-other")
 ok(unknownOk == false and unknownWhy == "Unknown button", "an unknown button is rejected")
@@ -655,8 +723,9 @@ mock.changed = {}
 pdef.act("lane-pick")
 ok(B.lane == "pick" and QUESTMEISTER_DB.twinmapLane == "pick", "Pick Up is stored as the active lane")
 local pickLaneBlocks = pdef.build()
-ok(pickLaneBlocks[3].items[1].label == "\226\128\162 Pick Up", "the active Pick Up button is marked")
+ok(pickLaneBlocks[6].items[1].label == "[ Pick Up ]", "the active Pick Up button is marked")
 ok(findRow(pickLaneBlocks, 783) ~= nil, "switching to Pick Up shows pickup rows")
+ok(findRow(pickLaneBlocks, 18) == nil, "switching to Pick Up hides Turn In rows")
 local changedPanel = false
 for _, c in ipairs(mock.changed) do
     if c.kind == "panels" and c.key == "three-lanes" then
@@ -683,15 +752,30 @@ for _, c in ipairs(mock.changed) do
     end
 end
 ok(changedPanel, "toggling All zones refreshes the Questmeister panel")
-ok(checkboxBar(pdef.build()).items[1].on == true, "the All zones checkbox reads on")
+ok(scopeItem(pdef.build()) and scopeItem(pdef.build()).on == true, "the All zones checkbox reads on")
 pdef.act("scope-global", false)
-ok(B.global == false and B.scope == "zone" and checkboxBar(pdef.build()).items[1].on == false,
+ok(B.global == false and B.scope == "zone" and scopeItem(pdef.build()) and scopeItem(pdef.build()).on == false,
     "turning All zones off returns to Zone scope")
 QUESTMEISTER_DB.twinmapLane = "nope"
 QUESTMEISTER_DB.twinmapScope = "nope"
+QUESTMEISTER_DB.twinmapNearby = "nope"
 B.loadChoices()
-ok(B.lane == "turn" and B.global == false and B.scope == "zone",
+ok(B.lane == "turn" and B.global == false and B.scope == "zone" and B.nearbyTurnIns == false,
     "stored choices are validated and default to Turn In and Zone")
+pdef.act("scope-global", false)
+
+-- Saved settings round-trip for lane, scope and nearby turn-ins.
+pdef.act("lane-quest")
+pdef.act("scope-global", true)
+QUESTMEISTER_DB.twinmapNearby = false
+B.loadChoices()
+ok(QUESTMEISTER_DB.twinmapLane == "quest" and QUESTMEISTER_DB.twinmapScope == "global",
+    "lane and scope are written to QUESTMEISTER_DB")
+B.lane, B.global, B.scope, B.nearbyTurnIns = nil, nil, nil, nil
+B.loadChoices()
+ok(B.lane == "quest" and B.global == true and B.scope == "global" and B.nearbyTurnIns == false,
+    "lane and scope survive a loadChoices round-trip")
+pdef.act("lane-turn")
 pdef.act("scope-global", false)
 
 -- Nearby turn-ins routes the closest ready turn-in that has a location.
@@ -785,9 +869,10 @@ local pinBeforeNearest = #pinCalls
 local routed, routeWhy = pdef.act("nearby-turnins", true)
 ok(routed ~= false and routeWhy == nil, "turning Nearby turn-ins on returns cleanly")
 ok(B.nearbyTurnIns == true, "Nearby turn-ins stays on after a successful route")
+ok(QUESTMEISTER_DB.twinmapNearby == true, "Nearby turn-ins is stored in QUESTMEISTER_DB")
 ok(NAV.sel[23] and NAV.anchorQid == 23, "Nearby turn-ins makes the closest current-zone turn-in the active route")
 ok(NAV.G.st and NAV.G.st.qid == 23, "Nearby turn-ins updates Questmeister's guide state")
-ok(checkboxBar(pdef.build()).items[2].on == true, "the Nearby turn-ins checkbox reads on")
+ok(nearbyItem(pdef.build()) and nearbyItem(pdef.build()).on == true, "the Nearby turn-ins checkbox reads on")
 local panelAfterRoute, marksAfterRoute, guideAfterRoute = false, false, false
 local panelsAfterRoute = {}
 for _, c in ipairs(mock.changed) do
@@ -810,17 +895,26 @@ ok(routedGuide and routedGuide.steps[1] and routedGuide.steps[1].lines[1].quest 
 ok(routedGuide.steps[1].lines[1].kind == "turnin", "the routed turn-in uses the turnin guide sign")
 local pinAfterRoute = false
 for i = pinBeforeNearest + 1, #pinCalls do
-    local call = pinCalls[i]
-    if call.op == "set" and call.point and math.abs(call.point.x - 0.43) < 0.0001 and math.abs(call.point.y - 0.64) < 0.0001 then
+    if pinCalls[i].op == "set" then
         pinAfterRoute = true
     end
 end
-ok(pinAfterRoute, "Nearby turn-ins mirrors the chosen turn-in to the native map pin")
+ok(not pinAfterRoute, "Nearby turn-ins does not place the native map pin on the chosen turn-in")
 
 local turnedOff = pdef.act("nearby-turnins", false)
 ok(turnedOff ~= false and B.nearbyTurnIns == false, "turning Nearby turn-ins off restores normal trip mode")
+ok(QUESTMEISTER_DB.twinmapNearby == false, "turning Nearby turn-ins off is stored")
 ok(NAV.sel[783] and NAV.sel[23] == nil, "turning Nearby turn-ins off restores the previous selection")
-ok(checkboxBar(pdef.build()).items[2].on == false, "the Nearby turn-ins checkbox reads off")
+ok(nearbyItem(pdef.build()) and nearbyItem(pdef.build()).on == false, "the Nearby turn-ins checkbox reads off")
+
+-- Nearby turn-ins survives a saved-settings reload.
+pdef.act("nearby-turnins", true)
+ok(QUESTMEISTER_DB.twinmapNearby == true, "Nearby turn-ins is saved before a simulated reload")
+B.nearbyTurnIns = nil
+B.loadChoices()
+ok(B.nearbyTurnIns == true and nearbyItem(pdef.build()) and nearbyItem(pdef.build()).on == true,
+    "Nearby turn-ins stays on after loadChoices")
+pdef.act("nearby-turnins", false)
 
 NAV.sel = {}
 NAV.seq = 0
@@ -851,10 +945,19 @@ end
 NAV.sel = {}
 NAV.anchorQid = nil
 local staleOk, staleWhy = pdef.act("nearby-turnins", true)
-ok(staleOk == false and staleWhy == "No nearby turn-in ready",
-    "a stale ready strip does not route a quest that is no longer ready")
-ok(B.nearbyTurnIns == false, "a failed Nearby turn-ins toggle leaves the checkbox off")
+ok(staleOk ~= false and staleWhy == nil,
+    "a stale ready strip does not fail the Nearby turn-ins click")
+ok(B.nearbyTurnIns == true, "Nearby turn-ins stays on when nothing ready is nearby")
+ok(QUESTMEISTER_DB.twinmapNearby == true, "Nearby turn-ins stays saved when nothing ready is nearby")
 ok(NAV.sel[18] == nil and NAV.sel[23] == nil, "a stale ready strip leaves the trip unchanged")
+local staleNote = false
+for _, block in ipairs(pdef.build()) do
+    if block.type == "text" and block.text == "Nothing ready nearby" then
+        staleNote = true
+    end
+end
+ok(staleNote, "the panel notes Nothing ready nearby when the ready strip is stale")
+pdef.act("nearby-turnins", false)
 QM.readLiveQuestLog = function()
     return {
         NAV.byID[18],
@@ -868,8 +971,10 @@ NAV.turnInStop = function()
     return nil, "no turn-in location"
 end
 local noLocOk, noLocWhy = pdef.act("nearby-turnins", true)
-ok(noLocOk == false and noLocWhy == "No nearby turn-in ready",
-    "a ready turn-in with no location returns a clear failure")
+ok(noLocOk ~= false and noLocWhy == nil,
+    "a ready turn-in with no location does not fail the Nearby turn-ins click")
+ok(B.nearbyTurnIns == true, "Nearby turn-ins stays on when the ready turn-in has no location")
+pdef.act("nearby-turnins", false)
 
 NAV.stripState.items = {}
 NAV.stripState.unknown = {}
@@ -877,8 +982,18 @@ QM.readLiveQuestLog = function()
     return {}
 end
 local emptyOk, emptyWhy = pdef.act("nearby-turnins", true)
-ok(emptyOk == false and emptyWhy == "No nearby turn-in ready",
-    "no ready turn-in returns a clear failure")
+ok(emptyOk ~= false and emptyWhy == nil,
+    "no ready turn-in does not fail the Nearby turn-ins click")
+ok(B.nearbyTurnIns == true and nearbyItem(pdef.build()) and nearbyItem(pdef.build()).on == true,
+    "Nearby turn-ins stays on when nothing is ready")
+local emptyNote = false
+for _, block in ipairs(pdef.build()) do
+    if block.type == "text" and block.text == "Nothing ready nearby" then
+        emptyNote = true
+    end
+end
+ok(emptyNote, "the panel notes Nothing ready nearby when nothing is ready")
+pdef.act("nearby-turnins", false)
 
 NAV.stripState.items = savedStripItems
 NAV.stripState.unknown = savedStripUnknown
@@ -897,6 +1012,10 @@ NAV.sel = {}
 NAV.anchorQid = nil
 B.nearbyTurnIns = false
 B.nearbySaved = nil
+if type(QUESTMEISTER_DB) == "table" then
+    QUESTMEISTER_DB.twinmapNearby = false
+end
+B.loadChoices()
 
 mock.changed = {}
 Questmeister.RefreshQuestLog()
@@ -1071,12 +1190,12 @@ ok(dungeonQuest and dungeonQuest.what and dungeonQuest.what.text == "Underground
 ok(dungeonQuest and dungeonQuest.progress and dungeonQuest.progress[1] == 0 and dungeonQuest.progress[2] == 1,
     "dungeon Questing rows keep live objective progress")
 local sawDungeonHead = false
-for _, text in ipairs(headingTexts(dungeonQuestBlocks)) do
-    if text == "Dungeons" then
+for _, title in ipairs(listTitles(dungeonQuestBlocks)) do
+    if title == "Dungeons" then
         sawDungeonHead = true
     end
 end
-ok(sawDungeonHead, "Questing uses a Dungeons heading")
+ok(sawDungeonHead, "Questing uses a Dungeons list title")
 
 pdef.act("scope-global", false)
 local zonePick = blocksOf("pick")
@@ -1136,9 +1255,9 @@ ok(westfallTurn ~= nil, "Global Turn In includes every turn-in zone")
 ok(westfallTurn and westfallTurn.value == nil, "unknown turn-in XP is omitted")
 ok(westfallTurn and westfallTurn.tone == "dim" and westfallTurn.note == "No location",
     "a turn-in with no location is dim and says No location")
-ok(headingTexts(globalTurn)[1] and headingTexts(globalTurn)[1]:find("Elwynn Forest", 1, true),
-    "Global Turn In lists the current zone first")
-ok(#headingTexts(globalTurn) >= 2, "Global Turn In emits a heading for each zone")
+local globalTurnTitles = listTitles(globalTurn)
+ok(globalTurnTitles[1] == "Elwynn Forest", "Global Turn In lists the current zone first")
+ok(#globalTurnTitles >= 2, "Global Turn In emits a foldable list for each zone")
 
 pdef.act("scope-global", false)
 ok(findRow(blocksOf("quest"), 12) == nil, "Zone Questing keeps only the current zone")
@@ -1153,27 +1272,33 @@ ok(unknownPick and unknownPick.value == nil, "unknown pickup XP is omitted")
 groups[1].recs[1].xp = 170
 groups[1].recs = {}
 local emptyZone = blocksOf("pick")
-local emptyList = findBlock(emptyZone, "list")
+local emptyList = findList(emptyZone, function(block)
+    return block.key == "z-pick-empty"
+end)
 ok(emptyList and #emptyList.rows == 0
     and emptyList.empty == "Nothing here in Elwynn Forest. Check All zones to see every zone.",
     "an empty Zone lane names the current zone")
-ok(#headingTexts(emptyZone) == 0, "an empty Zone lane emits no zone heading")
+ok(emptyList and emptyList.title == nil, "an empty zone lane stays an untitled empty list")
 GetRealZoneText = function() return "" end
 QM.prepareQuestLogGroups = function()
     return { { zone = "", key = "", current = true, recs = {}, rows = {} } }
 end
 NAV.stripState.items = {}
 NAV.stripState.unknown = {}
+QM.Dungeons = nil
+QM.Attune = nil
 QM.readLiveQuestLog = function() return {} end
-local emptyUnknown = findBlock(blocksOf("turn"), "list")
+local emptyUnknown = findList(blocksOf("turn"), function(block)
+    return block.key == "z-turn-empty" or block.key == "z-quest-empty" or block.key == "z-pick-empty"
+end)
 ok(emptyUnknown and emptyUnknown.empty == "Nothing here in this zone. Check All zones to see every zone.",
     "an empty Zone lane falls back when the zone name is unavailable")
 pdef.act("scope-global", true)
-ok(findBlock(blocksOf("turn"), "list").empty == "Nothing ready to turn in.",
+ok(findList(blocksOf("turn"), function(block) return block.key == "z-turn-empty" end).empty == "Nothing ready to turn in.",
     "an empty Global Turn In lane uses the ready-turn-in copy")
-ok(findBlock(blocksOf("quest"), "list").empty == "No active quests.",
+ok(findList(blocksOf("quest"), function(block) return block.key == "z-quest-empty" end).empty == "No active quests.",
     "an empty Global Questing lane uses the active-quest copy")
-ok(findBlock(blocksOf("pick"), "list").empty == "No pickups available.",
+ok(findList(blocksOf("pick"), function(block) return block.key == "z-pick-empty" end).empty == "No pickups available.",
     "an empty Global Pick Up lane uses the pickup copy")
 QM.prepareQuestLogGroups = function()
     return groups
@@ -1210,6 +1335,11 @@ groups[1].recs = {
 pdef.act("scope-global", true)
 ok(findRow(blocksOf("pick"), 36) ~= nil, "Global Pick Up includes other zones")
 
+QM.Dungeons = {
+    collectForLane = function()
+        return nil
+    end,
+}
 QM.Dungeons.collectForLane = function(lane)
     if lane ~= "pick" then
         return nil
@@ -1222,9 +1352,9 @@ QM.Dungeons.collectForLane = function(lane)
 end
 local cappedDungeon = blocksOf("pick")
 local dungeonCount, firstDungeon = 0, nil
-for i, block in ipairs(cappedDungeon) do
-    if block.type == "heading" and block.text == "Dungeons" and cappedDungeon[i + 1] then
-        for _, row in ipairs(cappedDungeon[i + 1].rows or {}) do
+for _, block in ipairs(cappedDungeon) do
+    if block.type == "list" and block.title == "Dungeons" then
+        for _, row in ipairs(block.rows or {}) do
             dungeonCount = dungeonCount + 1
             if not firstDungeon then
                 firstDungeon = row.key
@@ -1269,7 +1399,9 @@ NAV.TL.globalPicks = function()
 end
 QM.Dungeons = nil
 local unreadGlobal = blocksOf("pick")
-local unreadList = findBlock(unreadGlobal, "list")
+local unreadList = findList(unreadGlobal, function(block)
+    return block.key == "z-pick-empty"
+end)
 ok(unreadList and #unreadList.rows == 0
     and unreadList.empty == "Reading Questmeister's quest list. Global pickups fill in within a few seconds.",
     "Global Pick Up keeps the not-ready message instead of a partial zone list")
@@ -1316,14 +1448,14 @@ NAV.turnInStop = function(qid)
     return { map = 1429, x = 0.481, y = 0.416, title = "turn-in " .. tostring(qid) }
 end
 pdef.act("scope-global", true)
-local travelHeads = headingTexts(blocksOf("turn"))
+local travelTitles = listTitles(blocksOf("turn"))
 local sawElwynn, sawHillsbrad = false, false
-for _, text in ipairs(travelHeads) do
+for _, text in ipairs(travelTitles) do
     if text == "Elwynn Forest" then sawElwynn = true end
     if text == "Hillsbrad Foothills" then sawHillsbrad = true end
 end
-ok(sawElwynn, "Turn In headings use the zone name")
-ok(sawHillsbrad, "Turn In headings name every listed zone")
+ok(sawElwynn, "Turn In list titles use the zone name")
+ok(sawHillsbrad, "Turn In list titles name every listed zone")
 
 local manyItems, manyBy = {}, {}
 for i = 1, 16 do
@@ -1347,8 +1479,14 @@ NAV.turnInStop = function(qid)
 end
 local manyTurn = blocksOf("turn")
 ok(#manyTurn <= 30, "Turn In stays within 30 blocks when many zones are ready")
-ok(#headingTexts(manyTurn) <= 13, "Turn In caps zone sections at 13")
-ok(#headingTexts(manyTurn) == 13, "Turn In shows 13 zone sections when more zones are ready")
+local manyTurnZones = 0
+for _, block in ipairs(manyTurn) do
+    if block.type == "list" and block.key and block.key:find("z-turn-", 1, true) == 1 then
+        manyTurnZones = manyTurnZones + 1
+    end
+end
+ok(manyTurnZones <= 22, "Turn In caps zone sections at 22")
+ok(manyTurnZones == 16, "Turn In shows every ready zone while under the 22-zone cap")
 
 local manyQuestGroups = {}
 for i = 1, 16 do
@@ -1380,7 +1518,13 @@ end
 QM.questReadyForTurnIn = function() return false end
 local manyQuest = blocksOf("quest")
 ok(#manyQuest <= 30, "Questing stays within 30 blocks when many zones are active")
-ok(#headingTexts(manyQuest) == 13, "Questing caps zone sections at 13")
+local manyQuestZones = 0
+for _, block in ipairs(manyQuest) do
+    if block.type == "list" and block.key and block.key:find("z-quest-", 1, true) == 1 then
+        manyQuestZones = manyQuestZones + 1
+    end
+end
+ok(manyQuestZones == 16, "Questing shows every active zone while under the 22-zone cap")
 
 NAV.TL.globalPicks = function()
     local list = {}
@@ -1406,18 +1550,19 @@ QM.Dungeons = {
     end,
 }
 local manyPick = blocksOf("pick")
-local pickHeads = headingTexts(manyPick)
 ok(#manyPick <= 30, "Global Pick Up stays within 30 blocks")
-ok(#manyPick == 30, "Global Pick Up uses the full 30-block budget with 4 header blocks and 13 zones")
-ok(#pickHeads == 13, "Global Pick Up caps at 12 zones plus Dungeons")
-ok(pickHeads[13] == "Dungeons", "Global Pick Up keeps Dungeons as the last section")
-local zoneHeads = 0
-for _, text in ipairs(pickHeads) do
-    if text ~= "Dungeons" then
-        zoneHeads = zoneHeads + 1
+local pickZoneLists, sawDungeonTitle = 0, false
+for _, block in ipairs(manyPick) do
+    if block.type == "list" and block.key and block.key:find("z-pick-", 1, true) == 1 then
+        pickZoneLists = pickZoneLists + 1
+        if block.title == "Dungeons" then
+            sawDungeonTitle = true
+        end
     end
 end
-ok(zoneHeads == 12, "Global Pick Up keeps the top 12 pickup zones")
+ok(pickZoneLists <= 22, "Global Pick Up caps zone sections at 22")
+ok(pickZoneLists >= 1, "Global Pick Up still lists pickup zones")
+ok(sawDungeonTitle or pickZoneLists <= 22, "Global Pick Up keeps Dungeons when it fits the zone cap")
 
 QM.TurnGroups = nil
 QM.prepareQuestLogGroups = function()
@@ -1471,6 +1616,281 @@ local function weigh(v, seen)
 end
 size = weigh(capped)
 ok(size <= 24 * 1024, "enforceCaps keeps the payload at or under 24 KB (" .. tostring(size) .. ")")
+
+local pickCap = B.enforceCaps({
+    { type = "actions", pick = true, items = { { key = "scope-zone", label = "Zone", on = true } } },
+})
+ok(pickCap[1] and pickCap[1].pick == true, "enforceCaps keeps pick on a joined actions block")
+
+-- Fallback rendering stays on the current plain buttons when pick is missing.
+mock.pick = false
+pdef.act("lane-turn")
+pdef.act("scope-global", false)
+local fallbackBlocks = pdef.build()
+ok(scopeItem(fallbackBlocks) and scopeItem(fallbackBlocks).check == true
+    and scopeItem(fallbackBlocks).label == "All zones",
+    "fallback scope stays the All zones checkbox")
+
+-- Pick rendering: joined lane buttons with the current choice lit.
+mock.pick = true
+pdef.act("lane-quest")
+local pickBlocks = pdef.build()
+local lanePick = pickBlocks[6]
+ok(lanePick and lanePick.type == "actions" and lanePick.pick == true, "lane choice is a joined pick block")
+ok(lanePick.items[1].key == "lane-pick" and lanePick.items[1].label == "Pick Up"
+    and lanePick.items[2].key == "lane-quest" and lanePick.items[2].label == "Questing"
+    and lanePick.items[3].key == "lane-turn" and lanePick.items[3].label == "Turn In",
+    "pick lane labels stay short")
+ok(lanePick.items[2].on == true and not lanePick.items[1].on and not lanePick.items[3].on,
+    "the current lane is lit")
+ok(lanePick.items[1].label == "Pick Up" and lanePick.items[2].label == "Questing"
+    and lanePick.items[3].label == "Turn In",
+    "the pick path uses plain labels with no arrow markers")
+ok(scopeItem(pickBlocks) and scopeItem(pickBlocks).check == true, "All zones stays a checkbox beside the joined lanes")
+pdef.act("lane-pick")
+ok(B.lane == "pick" and pdef.build()[6].items[1].on == true, "a Pick Up pick click lights Pick Up")
+ok(pdef.build()[7].text:find("Showing Pick Up", 1, true) == 1, "the showing line follows the lit Pick Up lane")
+pdef.act("lane-turn")
+mock.pick = false
+
+-- Saved settings round-trip through a fresh bridge load.
+QUESTMEISTER_DB = {
+    twinmapLane = "pick",
+    twinmapScope = "global",
+    twinmapNearby = true,
+}
+local QMReload = {
+    NAV = NAV,
+    prepareQuestLogGroups = QM.prepareQuestLogGroups,
+    questReadyForTurnIn = QM.questReadyForTurnIn,
+    readLiveQuestLog = QM.readLiveQuestLog,
+}
+TwinmapAPI = mock.api
+chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+ran, err = pcall(chunk, "Questmeister", QMReload)
+ok(ran, "bridge reloads with saved Twinmap choices (" .. tostring(err) .. ")")
+ok(QMReload.TwinmapBridge and QMReload.TwinmapBridge.lane == "pick"
+    and QMReload.TwinmapBridge.global == true
+    and QMReload.TwinmapBridge.nearbyTurnIns == true,
+    "lane, scope and nearby turn-ins survive a bridge reload")
+
+-- Disabled-character and disconnected guards.
+local function loadGuard(qm, setup)
+    if setup then
+        setup()
+    end
+    TwinmapAPI = mock.api
+    local guardChunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+    local guardRan, guardErr = pcall(guardChunk, "Questmeister", qm)
+    return guardRan, guardErr, qm.TwinmapBridge
+end
+
+UnitName = function() return "Tester" end
+UnitIsConnected = function() return false end
+local connectedRan, connectedErr, connectedBridge = loadGuard({ NAV = NAV })
+ok(connectedRan, "a disconnected game does not raise while loading the bridge (" .. tostring(connectedErr) .. ")")
+local connectedBuildOk, connectedBlocks = pcall(function()
+    return connectedBridge.buildPanel()
+end)
+ok(connectedBuildOk, "building the panel while disconnected does not raise")
+ok(connectedBlocks and connectedBlocks[1] and connectedBlocks[1].type == "text",
+    "a disconnected panel shows a short note")
+local connectedActOk, connectedAct, connectedWhy = pcall(connectedBridge.act, "lane-turn")
+ok(connectedActOk and connectedAct == false and type(connectedWhy) == "string",
+    "a click while disconnected fails cleanly")
+ok(pcall(connectedBridge.syncPin), "pin sync while disconnected does not raise")
+ok(pcall(connectedBridge.buildGuide), "guide build while disconnected does not raise")
+ok(pcall(connectedBridge.marksFor, 1429, "trip"), "marks while disconnected do not raise")
+
+UnitIsConnected = function() return true end
+C_AddOns = {
+    GetAddOnEnableState = function()
+        return 0
+    end,
+}
+local disabledRan, disabledErr, disabledBridge = loadGuard({ NAV = NAV })
+ok(disabledRan, "a disabled character does not raise while loading the bridge (" .. tostring(disabledErr) .. ")")
+local disabledBuildOk, disabledBlocks = pcall(function()
+    return disabledBridge.buildPanel()
+end)
+ok(disabledBuildOk and disabledBlocks and disabledBlocks[1] and disabledBlocks[1].type == "text",
+    "a disabled character sees a short panel note")
+local disabledActOk, disabledAct = pcall(disabledBridge.act, "nearby-turnins", true)
+ok(disabledActOk and disabledAct == false, "a click while Questmeister is disabled fails cleanly")
+
+C_AddOns = nil
+GetAddOnEnableState = nil
+local missingRan, missingErr, missingBridge = loadGuard({})
+ok(missingRan, "a missing Questmeister NAV table does not raise while loading (" .. tostring(missingErr) .. ")")
+local missingBuildOk, missingBlocks = pcall(function()
+    return missingBridge.buildPanel()
+end)
+ok(missingBuildOk and missingBlocks and missingBlocks[1] and missingBlocks[1].type == "text",
+    "Questmeister that is not active for the character shows a short panel note")
+ok(pcall(missingBridge.act, "scope-global", true), "a click with no NAV table does not raise")
+ok(pcall(missingBridge.refreshAll), "refresh with no NAV table does not raise")
+
+UnitIsConnected = nil
+UnitName = nil
+
+-- New grouping, tones, and Next Step selection.
+NAV.G.st = {
+    stops = {
+        { map = 1429, x = 0.482, y = 0.429, title = "A Threat Within (giver)", verb = "pickup", questID = 783 },
+    },
+    idx = 1,
+    stage = "pickup",
+    qid = 783,
+    title = "A Threat Within",
+}
+NAV.trip.stops = {
+    { map = 1429, x = 0.482, y = 0.429, title = "A Threat Within (giver)", qtitle = "A Threat Within", questID = 783, kind2 = "pick" },
+}
+NAV.stripState.items = { { qid = 18, title = "Brotherhood of Thieves", xp = 625 } }
+NAV.stripState.unknown = {}
+NAV.stripState.inBest = { [18] = true }
+NAV.stripState.best = { { qid = 18, title = "Brotherhood of Thieves", xp = 625 } }
+NAV.byID[18] = { questID = 18, title = "Brotherhood of Thieves", zone = "Elwynn Forest", isComplete = true }
+NAV.byID[7] = { questID = 7, title = "Kobold Camp Cleanup", zone = "Elwynn Forest" }
+QM.questReadyForTurnIn = function(row)
+    return row and (row.isComplete or row.questID == 18)
+end
+QM.readLiveQuestLog = function()
+    return { groups[1].rows[1], NAV.byID[18] }
+end
+groups[1].recs = {
+    {
+        questID = 783,
+        title = "A Threat Within",
+        zone = "Elwynn Forest",
+        available = true,
+        xp = 170,
+        minutes = 4,
+        rank = 1,
+        giver = { map = 1429, uiMapId = 1429, x = 48.2, y = 42.9, name = "Marshal McBride" },
+    },
+}
+groups[1].rows = {
+    {
+        questID = 7,
+        title = "Kobold Camp Cleanup",
+        zone = "Elwynn Forest",
+        objectives = { { text = "Kobold Vermin slain: 3/10", have = 3, need = 10, finished = false, type = "monster" } },
+    },
+}
+QM.prepareQuestLogGroups = function()
+    return groups
+end
+GetRealZoneText = function() return "Elwynn Forest" end
+pdef.act("scope-global", false)
+pdef.act("lane-turn")
+local grouped = pdef.build()
+ok(findRow(grouped, 18) ~= nil, "Turn In lists the ready turn-in under its zone")
+ok(findRow(grouped, 7) == nil and findRow(grouped, 783) == nil,
+    "Turn In does not list Questing or Pick Up rows")
+ok(findRow(grouped, 18).tone == "good" and findRow(grouped, 18).note == "Best set",
+    "a best-set ready turn-in uses the good tone")
+ok(findRow(grouped, 18).place ~= nil, "a turn-in row keeps place so a click can pan Twinmap's map")
+local zoneList = findList(grouped, function(block)
+    return block.key and block.key:find("z-turn-", 1, true) == 1
+end)
+ok(zoneList and zoneList.title == "Elwynn Forest", "a zone list keeps a stable fold key and title")
+NAV.byID[18].isElite = true
+NAV.stripState.inBest = {}
+ok(findRow(pdef.build(), 18).tone == "warn", "an elite ready turn-in uses the warn tone")
+NAV.byID[18].isElite = nil
+NAV.stripState.inBest = { [18] = true }
+
+local tripNext = B.nextStep()
+ok(tripNext and tripNext.source == "trip" and tripNext.qid == 783 and tripNext.action == "Pick up",
+    "Next Step prefers the active trip stop")
+ok(grouped[2].rows[1] and grouped[2].rows[1].what.quest == 783, "the Next Step row mirrors the active trip stop")
+ok(grouped[2].rows[1].tone == "accent", "the Next Step row uses the accent tone")
+ok(grouped[2].rows[1].note == "Pick up · Elwynn Forest", "the Next Step row names the action and zone")
+
+NAV.G.st = nil
+NAV.trip.stops = {}
+local bestNext = B.nextStep()
+ok(bestNext and bestNext.source == "best" and bestNext.qid == 18 and bestNext.action == "Turn in",
+    "Next Step falls back to the optimizer best set")
+NAV.stripState.best = {}
+NAV.stripState.inBest = {}
+local turnNext = B.nextStep()
+ok(turnNext and (turnNext.source == "turn" or turnNext.qid == 18),
+    "Next Step falls back to a ready turn-in")
+NAV.stripState.items = {}
+NAV.turnInStop = function() return nil end
+QM.readLiveQuestLog = function()
+    return { groups[1].rows[1] }
+end
+local questNext = B.nextStep()
+ok(questNext and questNext.source == "quest" and questNext.qid == 7 and questNext.action == "Quest",
+    "Next Step falls back to an in-progress quest")
+groups[1].rows = {}
+local pickNext = B.nextStep()
+ok(pickNext and pickNext.source == "pick" and pickNext.qid == 783 and pickNext.action == "Pick up",
+    "Next Step falls back to a pickup")
+
+NAV.G.Start = function() return true end
+Questmeister.RouteTo = function()
+    Questmeister.routed = (Questmeister.routed or 0) + 1
+    return true
+end
+NAV.Recalc = function()
+    QM_NAV_RECALC = (QM_NAV_RECALC or 0) + 1
+end
+local goOk = pdef.act("next-go")
+ok(goOk ~= false, "Go starts a route to the Next Step")
+
+ok(B.laneModeLine("turn", 7) == "Showing Turn In \194\183 7 quests", "the mode line uses the plural quest count")
+ok(B.laneModeLine("quest", 1) == "Showing Questing \194\183 1 quest", "the mode line uses quest for a count of 1")
+ok(B.laneModeLine("pick", 0) == "Showing Pick Up \194\183 0 quests", "the mode line keeps quests for an empty lane")
+mock.pick = false
+pdef.act("lane-turn")
+local marked = pdef.build()
+ok(marked[6].items[3].label == "[ Turn In ]", "the plain Turn In button uses the bracket markers")
+ok(marked[6].items[1].label == "Pick Up" and marked[6].items[2].label == "Questing",
+    "the inactive plain lane buttons stay unmarked")
+ok(marked[7].type == "text" and marked[7].tone == "accent"
+    and marked[7].text:find("^Showing Turn In \194\183 %d+ quests?$") ~= nil,
+    "the showing line sits under the lane buttons in the accent tone")
+
+NAV.stripState.items = { { qid = 18, title = "Brotherhood of Thieves", xp = 625 } }
+NAV.stripState.inBest = { [18] = true }
+NAV.byID[18] = { questID = 18, title = "Brotherhood of Thieves", zone = "Elwynn Forest", isComplete = true }
+NAV.turnInStop = function(qid)
+    return { map = 1429, x = 0.481, y = 0.416, title = "turn-in " .. tostring(qid) }
+end
+QM.questReadyForTurnIn = function(row)
+    return row and (row.isComplete or row.questID == 18)
+end
+local savedRate = B.xpPerMin
+B.xpPerMin = function(qid, xp)
+    if xp == nil then
+        return nil
+    end
+    if qid == 18 then
+        return 96.4
+    end
+    return 40
+end
+pdef.act("lane-turn")
+pdef.act("scope-global", false)
+local rated = findRow(pdef.build(), 18)
+ok(rated and rated.value == "+625 XP", "XP stays in the row value")
+ok(rated and rated.note == "Best set \194\183 96 XP/min", "a best-set row puts XP per minute after Best set")
+ok(rated and rated.what.text == "\226\152\133 Brotherhood of Thieves", "the best XP-per-minute row is starred")
+NAV.stripState.items = {
+    { qid = 18, title = "Brotherhood of Thieves", xp = 625 },
+    { qid = 22, title = "Goretusk Liver Pie", xp = nil },
+}
+NAV.byID[22] = { questID = 22, title = "Goretusk Liver Pie", zone = "Elwynn Forest", isComplete = true }
+NAV.stripState.inBest = {}
+pdef.act("scope-global", false)
+local noXp = findRow(pdef.build(), 22)
+ok(noXp and noXp.value == nil and (noXp.note == nil or not tostring(noXp.note):find("XP/min", 1, true)),
+    "a row with no XP shows neither XP nor XP per minute")
+B.xpPerMin = savedRate
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then

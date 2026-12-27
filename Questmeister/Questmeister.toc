@@ -2,7 +2,7 @@
 ## Title: Questmeister
 ## Notes: Quest optimizer for WoW Forever. Ranks quests by XP per minute with travel, zone proximity, clustering and trip value, and shows them in Three Lanes (Pick Up, Questing, Turn In). Click a quest to see candidate routes on the world map and pick one. /questmeister
 ## Author: Ed Draper
-## Version: 0.3.5.0
+## Version: 0.3.5.1
 ## SavedVariables: QUESTMEISTER_DB
 ## OptionalDeps: TwinmapForever
 ## IconTexture: Interface\AddOns\Questmeister\qm-crest-64

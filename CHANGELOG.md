@@ -1,3 +1,26 @@
+## Questmeister 0.3.5.1
+
+The Twinmap panel now starts with the next step, keeps one lane at a time, and lets each zone fold. The second-screen map keeps one route line to the current step.
+
+A /reload is enough after updating. This release adds no new files or textures, so a full game restart is not needed.
+
+### What is new
+
+- **Next Step:** the Twinmap panel starts with the best next quest, what to do, the zone, the XP, and a Go button that starts the route.
+- **Foldable zones:** each zone is its own list, so you can fold the zones you are not using.
+- **Ready and elite colors:** ready turn-ins and the best set are green. Elite quests are amber.
+- **XP per minute:** quest rows can show XP per minute, and the best rate in the lane is marked.
+
+### Fixes
+
+- **Nearby turn-ins:** the Twinmap checkbox stays on after a /reload. If nothing ready is nearby, it stays on and the panel says Nothing ready nearby.
+- **One route line:** while Twinmap is guiding the trip, Questmeister no longer places the game map pin on the current step, so Twinmap can keep its blue guide line.
+- **Lane buttons:** the active lane is marked on the button row, and a line under it says which lane is showing and how many quests it has. On a Twinmap that supports joined buttons, the current lane is lit instead.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then type /reload in game.
+
 ## Questmeister 0.3.5.0
 
 **Twinmap Forever integration is here**—along with a built-in walking and road routing engine that draws blue route lines along real roads and walkable terrain on both your world map and minimap.
