@@ -7,7 +7,9 @@ Exit code 1 when any check fails.
 """
 import os
 import re
+import subprocess
 import sys
+from shutil import which
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDON = os.path.join(ROOT, "Questmeister")
@@ -151,6 +153,45 @@ lines = changelog.splitlines()
 divider_ok = all(i == 0 or lines[i - 1].strip() == "" for i, l in enumerate(lines) if re.fullmatch(r"-{3,}|={3,}", l.strip()))
 check(divider_ok, "CHANGELOG.md has no divider line directly under text")
 check(not (third.search(changelog) or internal.search(changelog) or ai_words.search(changelog)), "CHANGELOG.md has no third-party, internal or AI wording")
+
+# --- client global writes ----------------------------------------------------------------
+boot_path = os.path.join(ADDON, "Routing/SPF/Boot.lua")
+boot_src = read(boot_path)
+check('if type(CreateFrame) ~= "function" then' in boot_src, "Routing/SPF/Boot.lua gates headless stand-ins on CreateFrame")
+for banned in (
+    "C_SpellBook = C_SpellBook or",
+    "C_Spell = C_Spell or",
+    "C_MountJournal = C_MountJournal or",
+    "Enum = Enum or",
+    "Enum.CompressionMethod = Enum.CompressionMethod or",
+    "Enum.UIMapType = Enum.UIMapType or",
+):
+    check(banned not in boot_src, "Routing/SPF/Boot.lua does not use " + banned)
+
+BLIZZARD_SETGLOBAL = re.compile(
+    r"^(Enum|UNKNOWN|canaccessvalue|CreateVector2D|UIParent|CreateFrame|geterrorhandler|"
+    r"C_[A-Za-z0-9_]+|CompactUnitFrame.*|EditMode.*|Unit[A-Z].*|Get[A-Z].*)$"
+)
+luac_bin = which("luac5.1") or which("luac")
+blizzard_writes = []
+if luac_bin:
+    setglobal = re.compile(r"SETGLOBAL\s+.*?;\s+(\S+)")
+    for rel in listed:
+        if not rel.endswith(".lua"):
+            continue
+        path = os.path.join(ADDON, rel)
+        try:
+            listing = subprocess.check_output([luac_bin, "-l", "-l", "-p", path], stderr=subprocess.STDOUT, text=True)
+        except (OSError, subprocess.CalledProcessError) as err:
+            blizzard_writes.append(rel + " (luac failed: " + str(err)[:80] + ")")
+            continue
+        for name in setglobal.findall(listing):
+            if BLIZZARD_SETGLOBAL.match(name) and rel != "Routing/SPF/Boot.lua":
+                blizzard_writes.append(rel + " SETGLOBAL " + name)
+    check(not blizzard_writes, "toc Lua files other than Routing/SPF/Boot.lua write no Blizzard globals"
+          + (": " + ", ".join(blizzard_writes[:8]) if blizzard_writes else ""))
+else:
+    check(False, "luac5.1 is available to audit SETGLOBAL writes")
 
 print("precheck: %d passed, %d failed" % (passed, len(problems)))
 sys.exit(1 if problems else 0)

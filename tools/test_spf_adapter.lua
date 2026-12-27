@@ -15,6 +15,69 @@ local function ok(cond, name)
     end
 end
 
+local function readAll(path)
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+-- Headless Lua (no CreateFrame) still needs Boot.lua to install client stand-ins.
+do
+    local script = os.tmpname() .. ".lua"
+    local out = os.tmpname()
+    local f = assert(io.open(script, "wb"))
+    f:write(string.format([[
+local ROOT = %q
+local QM = {}
+local chunk, err = loadfile(ROOT .. "/Routing/SPF/Boot.lua")
+if not chunk then io.stderr:write(tostring(err) .. "\n"); os.exit(1) end
+local ran, loadErr = pcall(chunk, "Questmeister", QM)
+if not ran then io.stderr:write(tostring(loadErr) .. "\n"); os.exit(1) end
+local function need(cond, msg)
+    if not cond then io.stderr:write(msg .. "\n"); os.exit(1) end
+end
+need(type(CreateFrame) ~= "function", "headless run unexpectedly has CreateFrame")
+need(type(UNKNOWN) == "string", "headless Boot.lua did not set UNKNOWN")
+need(type(canaccessvalue) == "function", "headless Boot.lua did not set canaccessvalue")
+need(type(GetUnitSpeed) == "function", "headless Boot.lua did not set GetUnitSpeed")
+need(type(GetServerTime) == "function", "headless Boot.lua did not set GetServerTime")
+need(type(GetFramerate) == "function", "headless Boot.lua did not set GetFramerate")
+need(type(geterrorhandler) == "function", "headless Boot.lua did not set geterrorhandler")
+need(type(UnitFactionGroup) == "function", "headless Boot.lua did not set UnitFactionGroup")
+need(type(UnitClass) == "function", "headless Boot.lua did not set UnitClass")
+need(type(UnitRace) == "function", "headless Boot.lua did not set UnitRace")
+need(type(UnitLevel) == "function", "headless Boot.lua did not set UnitLevel")
+need(type(C_SpellBook) == "table" and type(C_SpellBook.IsSpellKnown) == "function", "headless Boot.lua did not set C_SpellBook")
+need(type(C_Spell) == "table" and type(C_Spell.IsSpellUsable) == "function", "headless Boot.lua did not set C_Spell")
+need(type(C_MountJournal) == "table" and type(C_MountJournal.GetMountIDs) == "function", "headless Boot.lua did not set C_MountJournal")
+need(type(Enum) == "table" and type(Enum.CompressionMethod) == "table" and Enum.CompressionMethod.Zlib == 1, "headless Boot.lua did not set Enum.CompressionMethod")
+need(type(Enum.UIMapType) == "table" and Enum.UIMapType.Zone == 3, "headless Boot.lua did not set Enum.UIMapType")
+need(type(CreateVector2D) == "function", "headless Boot.lua did not set CreateVector2D")
+io.write("HEADLESS_OK\n")
+]], ROOT))
+    f:close()
+    local cmd = string.format('lua5.1 "%s" >"%s" 2>&1', script, out)
+    local rc = os.execute(cmd)
+    local text = readAll(out) or ""
+    os.remove(script)
+    os.remove(out)
+    ok((rc == 0 or rc == true) and text:find("HEADLESS_OK", 1, true),
+       "headless Boot.lua installs client stand-ins (" .. text:gsub("%s+$", "") .. ")")
+end
+
+local bootSrc = readAll(ROOT .. "/Routing/SPF/Boot.lua") or ""
+ok(bootSrc:find('if type(CreateFrame) ~= "function" then', 1, true) ~= nil,
+   "Boot.lua gates client stand-ins on CreateFrame")
+ok(not bootSrc:find("C_SpellBook = C_SpellBook or", 1, true)
+   and not bootSrc:find("C_Spell = C_Spell or", 1, true)
+   and not bootSrc:find("C_MountJournal = C_MountJournal or", 1, true)
+   and not bootSrc:find("Enum = Enum or", 1, true),
+   "Boot.lua does not assign Blizzard tables with `or {}`")
+
 -- Base64 decode for packed walk-grid blocks.
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local b64 = {}
@@ -74,7 +137,6 @@ C_EncodingUtil = {
         return decompressZlib(data)
     end,
 }
-Enum = { CompressionMethod = { Zlib = 1 }, UIMapType = { Zone = 3 } }
 
 local combatOn = false
 function InCombatLockdown()
@@ -118,6 +180,121 @@ C_Timer = {
         timers[#timers + 1] = fn
     end,
 }
+
+-- Client stand-ins the embedded engine reads. Boot.lua must leave these tables alone
+-- when CreateFrame is a function.
+UNKNOWN = "Unknown"
+function canaccessvalue()
+    return true
+end
+function GetFramerate()
+    return 60
+end
+function geterrorhandler()
+    return function(err)
+        error(err, 0)
+    end
+end
+function CreateVector2D(x, y)
+    return {
+        x = x,
+        y = y,
+        GetXY = function(self)
+            return self.x, self.y
+        end,
+    }
+end
+
+local blizzardWrites = {}
+local function trapTable(label, real)
+    return setmetatable({}, {
+        __index = real,
+        __newindex = function(_, key)
+            blizzardWrites[#blizzardWrites + 1] = label .. "." .. tostring(key)
+        end,
+        __metatable = "trapped",
+    })
+end
+
+local realSpellBook = { IsSpellKnown = function() return false end }
+local realSpell = { IsSpellUsable = function() return false end }
+local realMountJournal = {
+    GetMountIDs = function() return {} end,
+    GetMountInfoByID = function() return nil end,
+}
+local realEnum = {
+    CompressionMethod = { Zlib = 1 },
+    UIMapType = { Zone = 3 },
+}
+C_SpellBook = trapTable("C_SpellBook", realSpellBook)
+C_Spell = trapTable("C_Spell", realSpell)
+C_MountJournal = trapTable("C_MountJournal", realMountJournal)
+Enum = trapTable("Enum", realEnum)
+realEnum.CompressionMethod = trapTable("Enum.CompressionMethod", realEnum.CompressionMethod)
+realEnum.UIMapType = trapTable("Enum.UIMapType", realEnum.UIMapType)
+
+local function isBlizzardGlobal(name)
+    if name == "Enum" or name == "UNKNOWN" or name == "canaccessvalue" or name == "CreateVector2D"
+        or name == "UIParent" or name == "geterrorhandler" or name == "CreateFrame" then
+        return true
+    end
+    if name:match("^C_") or name:match("^CompactUnitFrame") or name:match("^EditMode") then
+        return true
+    end
+    if name:match("^Unit[A-Z]") or name:match("^Get[A-Z]") then
+        return true
+    end
+    return false
+end
+
+-- Loading Boot.lua as the real client would: CreateFrame exists, Blizzard tables exist.
+do
+    local writes = {}
+    local env = {}
+    setmetatable(env, {
+        __index = function(_, key)
+            return rawget(_G, key)
+        end,
+        __newindex = function(_, key, value)
+            writes[#writes + 1] = key
+            rawset(_G, key, value)
+        end,
+    })
+    local gmeta = getmetatable(_G)
+    setmetatable(_G, {
+        __newindex = function(t, key, value)
+            writes[#writes + 1] = "_G." .. tostring(key)
+            rawset(t, key, value)
+        end,
+    })
+    local chunk, err = loadfile(ROOT .. "/Routing/SPF/Boot.lua")
+    ok(chunk ~= nil, "Boot.lua compiles for the client write trap (" .. tostring(err) .. ")")
+    if chunk then
+        setfenv(chunk, env)
+        local QM = {}
+        local ran, loadErr = pcall(chunk, "Questmeister", QM)
+        ok(ran, "Boot.lua loads with CreateFrame present (" .. tostring(loadErr) .. ")")
+    end
+    if gmeta then
+        setmetatable(_G, gmeta)
+    else
+        setmetatable(_G, nil)
+    end
+    local blizzard = {}
+    for _, name in ipairs(writes) do
+        local bare = name:match("^_G%.(.+)$") or name
+        if isBlizzardGlobal(bare) then
+            blizzard[#blizzard + 1] = name
+        end
+    end
+    for _, name in ipairs(blizzardWrites) do
+        blizzard[#blizzard + 1] = name
+    end
+    ok(#blizzard == 0, "client Boot.lua writes no Blizzard globals (" .. table.concat(blizzard, ", ") .. ")")
+    ok(getmetatable(Enum) == "trapped" and getmetatable(C_SpellBook) == "trapped"
+       and getmetatable(C_Spell) == "trapped" and getmetatable(C_MountJournal) == "trapped",
+       "client Boot.lua leaves trapped Blizzard tables in place")
+end
 
 local function fire(event)
     for _, f in ipairs(frames) do
@@ -169,6 +346,11 @@ ok(#toc > 70, "toc lists the embedded engine files (" .. #toc .. ")")
 local t0 = os.clock()
 loadList(toc)
 ok(os.clock() - t0 < 30, "embedded engine loads")
+ok(#blizzardWrites == 0, "embedded engine load writes no fields on trapped Blizzard tables ("
+   .. table.concat(blizzardWrites, ", ") .. ")")
+ok(getmetatable(Enum) == "trapped" and getmetatable(C_SpellBook) == "trapped"
+   and getmetatable(C_Spell) == "trapped" and getmetatable(C_MountJournal) == "trapped",
+   "embedded engine load leaves trapped Blizzard tables in place")
 
 ok(ShortestPathForever and ShortestPathForever.API and ShortestPathForever.API.marker == "keep",
    "mocked ShortestPathForever.API is unchanged")

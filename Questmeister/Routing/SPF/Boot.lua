@@ -137,105 +137,121 @@ function ns.ZoneMap(map, x, y)
     return best
 end
 
-if type(UNKNOWN) ~= "string" then
-    UNKNOWN = "Unknown"
-end
-
-if type(canaccessvalue) ~= "function" then
-    function canaccessvalue()
-        return true
+-- Headless Lua tests have no CreateFrame. The real client already owns these
+-- names; writing them from addon context taints Blizzard frames.
+if type(CreateFrame) ~= "function" then
+    if type(UNKNOWN) ~= "string" then
+        UNKNOWN = "Unknown"
     end
-end
 
-if type(GetUnitSpeed) ~= "function" then
-    function GetUnitSpeed()
-        return 0, 7
-    end
-end
-
-if type(GetServerTime) ~= "function" then
-    function GetServerTime()
-        return math.floor((GetTime and GetTime()) or 0)
-    end
-end
-
-if type(GetFramerate) ~= "function" then
-    function GetFramerate()
-        return 60
-    end
-end
-
-if type(geterrorhandler) ~= "function" then
-    function geterrorhandler()
-        return function(err)
-            error(err, 0)
+    if type(canaccessvalue) ~= "function" then
+        function canaccessvalue()
+            return true
         end
     end
-end
 
-if type(UnitFactionGroup) ~= "function" then
-    function UnitFactionGroup()
-        return "Alliance"
+    if type(GetUnitSpeed) ~= "function" then
+        function GetUnitSpeed()
+            return 0, 7
+        end
     end
-end
 
-if type(UnitClass) ~= "function" then
-    function UnitClass()
-        return "Warrior", "WARRIOR", 1
+    if type(GetServerTime) ~= "function" then
+        function GetServerTime()
+            return math.floor((GetTime and GetTime()) or 0)
+        end
     end
-end
 
-if type(UnitRace) ~= "function" then
-    function UnitRace()
-        return "Human", "Human", 1
+    if type(GetFramerate) ~= "function" then
+        function GetFramerate()
+            return 60
+        end
     end
-end
 
-if type(UnitLevel) ~= "function" then
-    function UnitLevel()
-        return 60
+    if type(geterrorhandler) ~= "function" then
+        function geterrorhandler()
+            return function(err)
+                error(err, 0)
+            end
+        end
     end
-end
 
-C_SpellBook = C_SpellBook or {}
-if type(C_SpellBook.IsSpellKnown) ~= "function" then
-    C_SpellBook.IsSpellKnown = function()
-        return false
+    if type(UnitFactionGroup) ~= "function" then
+        function UnitFactionGroup()
+            return "Alliance"
+        end
     end
-end
 
-C_Spell = C_Spell or {}
-if type(C_Spell.IsSpellUsable) ~= "function" then
-    C_Spell.IsSpellUsable = function()
-        return false
+    if type(UnitClass) ~= "function" then
+        function UnitClass()
+            return "Warrior", "WARRIOR", 1
+        end
     end
-end
 
-C_MountJournal = C_MountJournal or {}
-if type(C_MountJournal.GetMountIDs) ~= "function" then
-    C_MountJournal.GetMountIDs = function()
-        return {}
+    if type(UnitRace) ~= "function" then
+        function UnitRace()
+            return "Human", "Human", 1
+        end
     end
-end
-if type(C_MountJournal.GetMountInfoByID) ~= "function" then
-    C_MountJournal.GetMountInfoByID = function()
-        return nil
+
+    if type(UnitLevel) ~= "function" then
+        function UnitLevel()
+            return 60
+        end
     end
-end
 
-Enum = Enum or {}
-Enum.CompressionMethod = Enum.CompressionMethod or { Zlib = 1 }
-Enum.UIMapType = Enum.UIMapType or { Zone = 3 }
+    if type(C_SpellBook) ~= "table" then
+        C_SpellBook = {}
+    end
+    if type(C_SpellBook.IsSpellKnown) ~= "function" then
+        C_SpellBook.IsSpellKnown = function()
+            return false
+        end
+    end
 
-if type(CreateVector2D) ~= "function" then
-    function CreateVector2D(x, y)
-        return {
-            x = x,
-            y = y,
-            GetXY = function(self)
-                return self.x, self.y
-            end,
-        }
+    if type(C_Spell) ~= "table" then
+        C_Spell = {}
+    end
+    if type(C_Spell.IsSpellUsable) ~= "function" then
+        C_Spell.IsSpellUsable = function()
+            return false
+        end
+    end
+
+    if type(C_MountJournal) ~= "table" then
+        C_MountJournal = {}
+    end
+    if type(C_MountJournal.GetMountIDs) ~= "function" then
+        C_MountJournal.GetMountIDs = function()
+            return {}
+        end
+    end
+    if type(C_MountJournal.GetMountInfoByID) ~= "function" then
+        C_MountJournal.GetMountInfoByID = function()
+            return nil
+        end
+    end
+
+    if type(Enum) ~= "table" then
+        Enum = {}
+    end
+    if type(Enum.CompressionMethod) ~= "table" then
+        Enum.CompressionMethod = { Zlib = 1 }
+    end
+    if type(Enum.UIMapType) ~= "table" then
+        Enum.UIMapType = { Zone = 3 }
+    end
+
+    if type(CreateVector2D) ~= "function" then
+        function CreateVector2D(x, y)
+            return {
+                x = x,
+                y = y,
+                GetXY = function(self)
+                    return self.x, self.y
+                end,
+            }
+        end
     end
 end
 
