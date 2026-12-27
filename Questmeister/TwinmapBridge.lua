@@ -437,6 +437,8 @@ function Bridge.bindCharacter()
         NAV.sel = {}
         NAV.anchorQid = nil
         NAV.stripState = nil
+        Bridge.nearbySession = nil
+        Bridge.nearbySaved = nil
     end
     Bridge.dropLeftoverPins()
     Bridge.boundChar = key or Bridge.boundChar
@@ -680,6 +682,8 @@ function Bridge.charKey()
         if ok and type(key) == "string" and key ~= "" then
             return key
         end
+        -- A blank realm is not a character key. Wait until Name-Realm is ready.
+        return nil
     end
     local name, realm
     if type(UnitName) == "function" then
@@ -697,7 +701,7 @@ function Bridge.charKey()
     if name and realm then
         return name .. "-" .. realm
     end
-    return name
+    return nil
 end
 
 local function playerName()
@@ -3061,8 +3065,16 @@ if type(CreateFrame) == "function" then
         pcall(live.RegisterEvent, live, eventName)
     end
     live:SetScript("OnEvent", function(_, event)
-        if event == "PLAYER_LOGOUT" or event == "PLAYER_LEAVING_WORLD" then
+        if event == "PLAYER_LOGOUT" then
             Bridge.standDown()
+            return
+        end
+        if event == "PLAYER_LEAVING_WORLD" then
+            -- This also fires before a loading screen. Clear a pin we own,
+            -- and leave the panel and Trip Guide up until logout.
+            if Bridge.pinOwned then
+                Bridge.clearPin()
+            end
             return
         end
         if event == "PLAYER_ENTERING_WORLD" then

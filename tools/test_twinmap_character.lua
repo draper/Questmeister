@@ -190,9 +190,12 @@ groups[1].rows = {
 NAV.byID[33] = { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" }
 pinClears = 0
 removed = {}
+B.nearbySession = true
+B.nearbySaved = { sel = { [783] = { title = "A Threat Within" } }, anchorQid = 783 }
 B.bindCharacter()
 ok(NAV.trip.stops[1] == nil and NAV.G.st == nil, "a character change clears the previous trip and guide step")
 ok(NAV.sel[783] == nil and NAV.anchorQid == nil, "a character change clears the previous selection")
+ok(B.nearbySession == nil and B.nearbySaved == nil, "a character change clears the previous Nearby turn-ins session")
 local sawOldPin = false
 for _, uid in ipairs(removed) do
     if uid == "old-qm" then sawOldPin = true end
@@ -311,6 +314,85 @@ ok(mock.guides.trip.def.guide() == nil, "logout clears the Trip Guide")
 panel = mock.panels["three-lanes"].def.build()
 ok(panel[1] and panel[1].text == "Questmeister isn't running on Brenna",
     "logout replaces Next step with the not-running note")
+
+-- A blank realm at load must not become a different character once the realm appears.
+who = "Brenna"
+realm = ""
+local QM4 = {
+    NAV = {
+        trip = {
+            stops = {
+                { map = 1429, x = 0.4, y = 0.4, title = "Wolves Across the Border", qtitle = "Wolves Across the Border", questID = 33, kind2 = "obj" },
+            },
+        },
+        G = { refresh = function() end },
+        stripState = { best = {}, items = {} },
+        byID = { [33] = { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" } },
+        Recalc = function() end,
+        sel = { [33] = { title = "Wolves Across the Border" } },
+        anchorQid = 33,
+    },
+    characterKey = function()
+        if realm == "" then
+            return nil
+        end
+        return who .. "-" .. realm
+    end,
+    prepareQuestLogGroups = function()
+        return { { zone = "Elwynn Forest", current = true, rows = { { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" } }, recs = {} } }
+    end,
+    readLiveQuestLog = function()
+        return { { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" } }
+    end,
+}
+mock = newMock()
+TwinmapAPI = mock.api
+chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+ran, err = pcall(chunk, "Questmeister", QM4)
+ok(ran, "bridge loads while the realm name is still blank (" .. tostring(err) .. ")")
+B = QM4.TwinmapBridge
+ok(B.charKey() == nil, "a blank realm does not become a bare character key")
+ok(B.sessionReady() == true, "the panel stays ready while the realm name is blank")
+realm = "Forever"
+B.bindCharacter()
+ok(B.charKey() == "Brenna-Forever", "the character key includes the realm once it is known")
+ok(B.sessionReady() == true, "the same character stays ready after the realm name appears")
+ok(QM4.NAV.trip.stops[1] and QM4.NAV.trip.stops[1].questID == 33, "a late realm name does not wipe the current trip")
+ok(QM4.NAV.anchorQid == 33, "a late realm name does not clear the current selection")
+
+-- Zoning fires PLAYER_LEAVING_WORLD. That must not stand the bridge down.
+local eventFrames = {}
+function CreateFrame()
+    local f = { events = {}, scripts = {} }
+    function f:RegisterEvent(event) self.events[event] = true end
+    function f:SetScript(which, fn) self.scripts[which] = fn end
+    eventFrames[#eventFrames + 1] = f
+    return f
+end
+who = "Brenna"
+realm = "Forever"
+mock = newMock()
+TwinmapAPI = mock.api
+chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+ran, err = pcall(chunk, "Questmeister", QM4)
+ok(ran, "bridge loads with world events (" .. tostring(err) .. ")")
+B = QM4.TwinmapBridge
+for _, f in ipairs(eventFrames) do
+    if f.events.PLAYER_LEAVING_WORLD and f.scripts.OnEvent then
+        f.scripts.OnEvent(f, "PLAYER_LEAVING_WORLD")
+    end
+end
+ok(B.sessionReady() == true, "leaving the world for a loading screen keeps the session ready")
+panel = mock.panels["three-lanes"].def.build()
+ok(panel[1] and panel[1].text ~= "Questmeister isn't running on Brenna",
+    "a loading screen does not replace Next step with the not-running note")
+ok(mock.guides.trip.def.guide() ~= nil, "a loading screen keeps the Trip Guide")
+for _, f in ipairs(eventFrames) do
+    if f.events.PLAYER_LOGOUT and f.scripts.OnEvent then
+        f.scripts.OnEvent(f, "PLAYER_LOGOUT")
+    end
+end
+ok(B.sessionReady() == false, "logout stands the bridge down")
 
 print = realPrint
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
