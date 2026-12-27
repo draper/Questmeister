@@ -217,7 +217,7 @@ function Route.Build(from, stops, opts)
     if atPt < 1 then
         atPt = 1
     end
-    return {
+    local built = {
         id = opts.id or Route._seq,
         rev = 1,
         from = from,
@@ -234,6 +234,13 @@ function Route.Build(from, stops, opts)
         offPath = opts.offPath and true or false,
         completeLegs = opts.completeLegs ~= false,
     }
+    -- Walking geometry from the embedded planner, when a cached polyline is ready.
+    -- Pending, combat, and unreachable legs keep the points already stored above.
+    local WP = QM.WalkPolyline
+    if WP and WP.Apply then
+        pcall(WP.Apply, built, { trailReached = opts.trailReached })
+    end
+    return built
 end
 
 function Route.Left(route, here)
@@ -360,7 +367,24 @@ function Route.RemainingPoints(route, onTaxi)
     if not toMaster then
         for i = route.at.leg + 1, #route.legs do
             local nxt = route.legs[i]
-            if nxt and nxt.to then
+            if nxt and Route.Drawable(nxt, onTaxi) and type(nxt.pts) == "table" and #nxt.pts > 0 then
+                local start = 1
+                local last = out[#out]
+                local first = nxt.pts[1]
+                if last and first then
+                    if last == first then
+                        start = 2
+                    elseif type(last.wx) == "number" and type(first.wx) == "number" and last.wi == first.wi then
+                        local dx, dy = last.wx - first.wx, last.wy - first.wy
+                        if dx * dx + dy * dy <= 4 then
+                            start = 2
+                        end
+                    end
+                end
+                for k = start, #nxt.pts do
+                    out[#out + 1] = nxt.pts[k]
+                end
+            elseif nxt and nxt.to then
                 out[#out + 1] = nxt.to
             end
         end

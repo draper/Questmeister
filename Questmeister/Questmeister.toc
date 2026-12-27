@@ -132,6 +132,7 @@ Routing/SPF/Core/PlanContext.lua
 Routing/SPF/Journey/Hazards.lua
 Routing/SPFAdapter.lua
 Routing/TravelTime.lua
+Routing/WalkPolyline.lua
 Slash.lua
 Data/RoadsEK.lua
 Data/RoadsKal.lua
