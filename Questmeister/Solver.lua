@@ -491,8 +491,148 @@ local function mix(a, b, t)
     return a + (b - a) * t
 end
 
+-- Gerenzo Wrenchwhistle stands on the platform above Cragpool Lake. The climb
+-- starts at 66.4, 37.7. The objective stays at 63.9, 39.9.
+Solver.GERENZO_MAP = 1442
+Solver.GERENZO_X = 0.639
+Solver.GERENZO_Y = 0.399
+Solver.TRAIL_X = 0.664
+Solver.TRAIL_Y = 0.377
+Solver.TRAIL_REACH = 30
+Solver.TRAIL_CORRIDOR = 30
+Solver.GERENZO_ARRIVE = 12
+Solver.TRAIL_LABEL = "Trail start to Gerenzo"
+
+local function asFrac(v)
+    if type(v) ~= "number" then
+        return nil
+    end
+    if v > 1 then
+        return v / 100
+    end
+    return v
+end
+
+function Solver.isGerenzoGoal(goal)
+    if type(goal) ~= "table" then
+        return false
+    end
+    local map = goal.map or goal.uiMapID
+    local x, y = asFrac(goal.x or goal.mx), asFrac(goal.y or goal.my)
+    if map ~= Solver.GERENZO_MAP or not x or not y then
+        return false
+    end
+    return math.abs(x - Solver.GERENZO_X) < 0.003 and math.abs(y - Solver.GERENZO_Y) < 0.003
+end
+
+function Solver.trailPoint()
+    local p = {
+        map = Solver.GERENZO_MAP,
+        x = Solver.TRAIL_X,
+        y = Solver.TRAIL_Y,
+        title = Solver.TRAIL_LABEL,
+        label = Solver.TRAIL_LABEL,
+    }
+    local wx, wy, wi = worldOf(p.map, p.x, p.y)
+    if type(wx) == "number" then
+        p.wx, p.wy, p.wi = wx, wy, wi
+    end
+    return p
+end
+
+local function trailYards(from, trail)
+    if not (from and trail and type(from.wx) == "number" and type(trail.wx) == "number" and from.wi == trail.wi) then
+        return nil
+    end
+    return dist(from.wx, from.wy, trail.wx, trail.wy)
+end
+
+-- True when the walker is at the trail start, or already on the climb toward Gerenzo.
+function Solver.atGerenzoTrail(from)
+    from = normPoint(from)
+    local trail = Solver.trailPoint()
+    local goal = normPoint({ map = Solver.GERENZO_MAP, x = Solver.GERENZO_X, y = Solver.GERENZO_Y })
+    local toTrail = trailYards(from, trail)
+    if not (toTrail and goal) then
+        return false
+    end
+    if toTrail <= Solver.TRAIL_REACH then
+        return true
+    end
+    local vx, vy = goal.wx - trail.wx, goal.wy - trail.wy
+    local px, py = from.wx - trail.wx, from.wy - trail.wy
+    local len2 = vx * vx + vy * vy
+    if len2 <= 0 then
+        return false
+    end
+    local t = (px * vx + py * vy) / len2
+    if t <= 0 or t > 1 then
+        return false
+    end
+    local cx, cy = trail.wx + t * vx, trail.wy + t * vy
+    local off = dist(from.wx, from.wy, cx, cy)
+    return off <= Solver.TRAIL_CORRIDOR
+end
+
+-- Trail start to visit before Gerenzo, or nil when the walker has already reached it.
+function Solver.gerenzoVia(from, goal, opts)
+    opts = opts or {}
+    if opts.trailReached or not Solver.isGerenzoGoal(goal) then
+        return nil
+    end
+    from, goal = normPoint(from), normPoint(goal)
+    if not from or not goal or from.wi ~= goal.wi then
+        return nil
+    end
+    if Solver.atGerenzoTrail(from) then
+        return nil
+    end
+    return Solver.trailPoint()
+end
+
+local function stitchVia(first, second)
+    if not (first and second and type(first.pts) == "table" and type(second.pts) == "table") then
+        return nil
+    end
+    local pts = {}
+    for i = 1, #first.pts do
+        local p = first.pts[i]
+        local q = {
+            map = p.map, x = p.x, y = p.y, wx = p.wx, wy = p.wy, wi = p.wi,
+            label = p.label, title = p.title, verb = p.verb, arrive = p.arrive,
+        }
+        if i == #first.pts then
+            q.stop = nil
+            q.label = q.label or Solver.TRAIL_LABEL
+            q.title = q.title or q.label
+        elseif p.stop then
+            q.stop = p.stop
+        end
+        pts[#pts + 1] = q
+    end
+    local last = pts[#pts]
+    for i = 1, #second.pts do
+        local p = second.pts[i]
+        local dup = last and p and type(p.wx) == "number" and type(last.wx) == "number"
+            and dist(last.wx, last.wy, p.wx, p.wy) <= 2
+        if not (dup and i == 1) then
+            pts[#pts + 1] = p
+            last = p
+        end
+    end
+    local how = (first.how == "roads" or second.how == "roads") and "roads" or (second.how or first.how or "direct")
+    local yards = (first.yards or 0) + (second.yards or 0)
+    return {
+        pts = pts,
+        how = how,
+        yards = yards,
+        terrain = second.terrain or first.terrain,
+        cost = (first.cost or 0) + (second.cost or 0),
+    }
+end
+
 -- Search from `from` to `goal`. Both need world yards. Returns nil when no walk is allowed.
-function Solver.solve(from, goal)
+local function solveWalk(from, goal)
     from, goal = normPoint(from), normPoint(goal)
     if not from or not goal then
         return nil
@@ -711,4 +851,32 @@ function Solver.solve(from, goal)
         terrain = directState,
         cost = roadCost,
     }
+end
+
+function Solver.solve(from, goal, opts)
+    local via = Solver.gerenzoVia(from, goal, opts)
+    if via then
+        local first = solveWalk(from, via)
+        local second = solveWalk(via, goal)
+        if first and not second then
+            -- The climb from the trail start to the platform is not a road. Keep
+            -- Gerenzo as the end of the leg after the trail start.
+            local a, b = normPoint(via), normPoint(goal)
+            if a and b then
+                second = {
+                    pts = { {
+                        map = b.map, x = b.x, y = b.y, wx = b.wx, wy = b.wy, wi = b.wi,
+                        title = b.title, stop = true, verb = b.verb, arrive = b.arrive,
+                    } },
+                    how = "direct",
+                    yards = dist(a.wx, a.wy, b.wx, b.wy),
+                }
+            end
+        end
+        local joined = stitchVia(first, second)
+        if joined then
+            return joined
+        end
+    end
+    return solveWalk(from, goal)
 end

@@ -143,7 +143,7 @@ function Route.Build(from, stops, opts)
         if not (loaded(fromPt.map) or loaded(stop.map)) then
             return nil
         end
-        local ok, res = pcall(QM.Solver.solve, fromPt, stop)
+        local ok, res = pcall(QM.Solver.solve, fromPt, stop, { trailReached = opts.trailReached })
         if not ok or type(res) ~= "table" or type(res.pts) ~= "table" or #res.pts == 0 then
             return nil
         end
@@ -181,7 +181,7 @@ function Route.Build(from, stops, opts)
                 yard = yards(cursor, pts[#pts])
             end
         elseif type(plan) == "function" and cursor and stop then
-            local ok, path, plannedHow, plannedY = pcall(plan, cursor, stop)
+            local ok, path, plannedHow, plannedY = pcall(plan, cursor, stop, { trailReached = opts.trailReached })
             if ok and type(path) == "table" then
                 how = plannedHow
                 mode = legMode(how, stop)
