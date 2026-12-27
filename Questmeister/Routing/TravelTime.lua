@@ -1,6 +1,6 @@
 -- Cached walking and road travel times from the private routing adapter.
 -- Callers keep their existing straight-line estimate until a real walk is ready.
--- Map and minimap drawing still use the previous route geometry.
+-- WalkPolyline.lua draws the matching walk geometry on the world map and minimap.
 local _, QM = ...
 
 local Travel = {

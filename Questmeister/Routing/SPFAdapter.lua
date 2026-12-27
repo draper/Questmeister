@@ -1,5 +1,6 @@
 -- Questmeister-owned adapter over the embedded walking grid and planner.
--- TravelTime.lua reads walk costs from this API. Map line drawing is unchanged.
+-- TravelTime.lua reads walk costs from this API. WalkPolyline.lua reads walk
+-- geometry from this API for the world map and the minimap.
 local _, QM = ...
 
 local Adapter = {}
@@ -136,6 +137,80 @@ local function ready()
     -- Packed walk grids decode through the client encoding API. Without it a
     -- search cannot start, and callers keep the straight-line fallback.
     return C_EncodingUtil and C_EncodingUtil.DecodeBase64 and C_EncodingUtil.DecompressString
+end
+
+function Adapter.Ready()
+    return ready() and true or false
+end
+
+function Adapter.WorldPoint(p)
+    return worldPoint(p)
+end
+
+-- Convert a walk point into uiMapID fractions in 0..1, keeping world yards.
+function Adapter.ToMap(point, uiMapID)
+    if type(point) ~= "table" then
+        return nil
+    end
+    uiMapID = number(uiMapID)
+    local wx, wy, wi = number(point.wx), number(point.wy), number(point.wi or point.continent)
+    local world
+    if wx and wy and wi then
+        world = { map = wi, x = wx, y = wy, z = point.z }
+    else
+        world = worldPoint(point)
+    end
+    if not world then
+        return nil
+    end
+    local x, y, map = number(point.x), number(point.y), number(point.map)
+    if uiMapID and map == uiMapID and x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+        return {
+            map = uiMapID, x = x, y = y, z = world.z or point.z,
+            wx = world.x, wy = world.y, wi = world.map, continent = world.map,
+        }
+    end
+    if uiMapID and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+        local ok, _, position = pcall(C_Map.GetMapPosFromWorldPos, world.map, CreateVector2D(world.x, world.y), uiMapID)
+        if ok and position then
+            local mx, my
+            if type(position.GetXY) == "function" then
+                mx, my = position:GetXY()
+            else
+                mx, my = position.x, position.y
+            end
+            mx, my = number(mx), number(my)
+            if mx and my then
+                return {
+                    map = uiMapID, x = mx, y = my, z = world.z or point.z,
+                    wx = world.x, wy = world.y, wi = world.map, continent = world.map,
+                }
+            end
+        end
+    end
+    local ui = toUi(world)
+    if not ui then
+        return nil
+    end
+    return {
+        map = ui.map, x = ui.x, y = ui.y, z = ui.z,
+        wx = world.x, wy = world.y, wi = world.map, continent = world.map,
+    }
+end
+
+function Adapter.ToMapPoints(points, uiMapID)
+    if type(points) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for i = 1, #points do
+        local converted = Adapter.ToMap(points[i], uiMapID)
+        if not converted then
+            return nil
+        end
+        out[i] = converted
+    end
+    return out
 end
 
 -- callback(result, reason)
