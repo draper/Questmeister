@@ -33,9 +33,7 @@ local Bridge = {
 }
 QM.TwinmapBridge = Bridge
 
-local PANEL_TURN = "turn-in"
-local PANEL_QUEST = "questing"
-local PANEL_PICK = "pick-up"
+local PANEL_KEY = "three-lanes"
 local GUIDE_KEY = "trip"
 local MARKS_TRIP = "trip"
 local MARKS_PICKS = "picks"
@@ -549,15 +547,23 @@ local function xpValue(xp, estimated)
     return (estimated and "~+" or "+") .. comma(xp) .. " XP"
 end
 
+local ACTIVE_MARK = "\226\128\162 "
 local DOT = " \194\183 "
+local LANE_OK = { turn = true, quest = true, pick = true }
 local SCOPE_OK = { zone = true, global = true }
 
 function Bridge.loadChoices()
-    local global = false
+    local lane, global = "turn", false
     local db = QUESTMEISTER_DB
-    if type(db) == "table" and SCOPE_OK[db.twinmapScope] then
-        global = db.twinmapScope == "global"
+    if type(db) == "table" then
+        if LANE_OK[db.twinmapLane] then
+            lane = db.twinmapLane
+        end
+        if SCOPE_OK[db.twinmapScope] then
+            global = db.twinmapScope == "global"
+        end
     end
+    Bridge.lane = lane
     Bridge.global = global
     Bridge.scope = global and "global" or "zone"
     if Bridge.nearbyTurnIns == nil then
@@ -567,8 +573,16 @@ end
 
 local function saveChoices()
     if type(QUESTMEISTER_DB) == "table" then
+        QUESTMEISTER_DB.twinmapLane = Bridge.lane
         QUESTMEISTER_DB.twinmapScope = Bridge.global and "global" or "zone"
     end
+end
+
+local function buttonLabel(active, text)
+    if active then
+        return ACTIVE_MARK .. text
+    end
+    return text
 end
 
 Bridge.loadChoices()
@@ -700,19 +714,6 @@ local function headingText(name, suffix)
         return clip(name, room) .. extra
     end
     return clip(name, TITLE_MAX)
-end
-
-local function turnHeading(group)
-    local name = (group and group.name) or "Unknown zone"
-    if group and group.here then
-        return headingText(name, "here")
-    end
-    local minutes = group and tonumber(group.minutes)
-    if minutes then
-        local whole = math.max(1, math.floor(minutes + 0.5))
-        return headingText(name, "~" .. tostring(whole) .. " min")
-    end
-    return headingText(name)
 end
 
 local function tripStopIndex(qid)
@@ -1052,8 +1053,8 @@ function Bridge.panelTurnList()
                 local name = g.name or "Unknown zone"
                 sections[#sections + 1] = {
                     name = name,
-                    heading = turnHeading(g),
-                    key = uniqueKey("t-", g.key or name, used),
+                    heading = headingText(name),
+                    key = uniqueKey("z-turn-", g.key or name, used),
                     rows = zoneRows,
                 }
             end
@@ -1109,7 +1110,7 @@ function Bridge.panelQuestList(groups)
         if total >= MAX_ROWS then
             return
         end
-        local sec = sectionBucket(sections, index, used, "q-", name)
+        local sec = sectionBucket(sections, index, used, "z-quest-", name)
         if addQuestRow(sec.rows, seen, row) then
             total = total + 1
         end
@@ -1232,7 +1233,7 @@ function Bridge.panelPickList(groups)
             note = noteClip(note .. " · no location")
         end
         local estimated = rec.xpSource == "level estimate"
-        local sec = sectionBucket(sections, index, used, "p-", groupName)
+        local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
         sec.rows[#sec.rows + 1] = {
             key = rec.questID or rec.title,
             what = { quest = rec.questID, text = clip(rec.title or ("Quest " .. tostring(rec.questID)), NOTE_HARD) },
@@ -1364,7 +1365,7 @@ function Bridge.panelPickList(groups)
                             place = Bridge.place(stop.map, stop.x, stop.y, false)
                         end
                     end
-                    local sec = sectionBucket(sections, index, used, "p-", "Dungeons")
+                    local sec = sectionBucket(sections, index, used, "z-pick-", "Dungeons")
                     sec.rows[#sec.rows + 1] = {
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1769,6 +1770,15 @@ end
 
 function Bridge.act(key, on)
     Bridge.loadChoices()
+    local laneFor = { ["lane-turn"] = "turn", ["lane-quest"] = "quest", ["lane-pick"] = "pick" }
+    if laneFor[key] then
+        if Bridge.lane ~= laneFor[key] then
+            Bridge.lane = laneFor[key]
+            saveChoices()
+            Bridge.flushNow()
+        end
+        return true
+    end
     if key == "scope-global" then
         local nextGlobal = wantOn(Bridge.global, on)
         if Bridge.global ~= nextGlobal then
@@ -1801,7 +1811,7 @@ function Bridge.act(key, on)
         end
         return true
     end
-    return false, "Unknown checkbox"
+    return false, "Unknown button"
 end
 
 local function appendSections(blocks, sections, maxSections, emptyKey, emptyText)
@@ -1834,34 +1844,37 @@ local function appendSections(blocks, sections, maxSections, emptyKey, emptyText
     end
 end
 
-function Bridge.buildPanel(lane)
+function Bridge.buildPanel()
     Bridge.loadChoices()
-    lane = lane or "turn"
+    local lane = Bridge.lane or "turn"
     local groups = liveGroups()
     local blocks = {}
     for _, block in ipairs(Bridge.panelLevelBlocks()) do
         blocks[#blocks + 1] = block
     end
-    local items = {
-        { key = "scope-global", label = "All zones", check = true, on = Bridge.global and true or false },
+    blocks[#blocks + 1] = {
+        type = "actions",
+        items = {
+            { key = "lane-pick", label = buttonLabel(lane == "pick", "Pick Up") },
+            { key = "lane-quest", label = buttonLabel(lane == "quest", "Questing") },
+            { key = "lane-turn", label = buttonLabel(lane == "turn", "Turn In") },
+        },
     }
-    if lane == "turn" then
-        items[#items + 1] = {
-            key = "nearby-turnins",
-            label = "Nearby turn-ins",
-            check = true,
-            on = Bridge.nearbyTurnIns and true or false,
-        }
-    end
-    blocks[#blocks + 1] = { type = "actions", items = items }
+    blocks[#blocks + 1] = {
+        type = "actions",
+        items = {
+            { key = "scope-global", label = "All zones", check = true, on = Bridge.global and true or false },
+            { key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = Bridge.nearbyTurnIns and true or false },
+        },
+    }
     local emptyText = laneEmptyText(lane)
     if lane == "quest" then
-        appendSections(blocks, Bridge.panelQuestList(groups), MAX_ZONES, "quest", emptyText)
+        appendSections(blocks, Bridge.panelQuestList(groups), MAX_ZONES, "z-quest-empty", emptyText)
     elseif lane == "pick" then
         local sections, pickEmpty = Bridge.panelPickList(groups)
-        appendSections(blocks, sections, MAX_ZONES, "pick", pickEmpty or emptyText)
+        appendSections(blocks, sections, MAX_ZONES, "z-pick-empty", pickEmpty or emptyText)
     else
-        appendSections(blocks, Bridge.panelTurnList(), MAX_ZONES, "turn", emptyText)
+        appendSections(blocks, Bridge.panelTurnList(), MAX_ZONES, "z-turn-empty", emptyText)
     end
     return Bridge.enforceCaps(blocks)
 end
@@ -1878,7 +1891,7 @@ local function later(fn)
     end
 end
 
-local panels, guide, marksTrip, marksPicks = {}, nil, nil, nil
+local panel, guide, marksTrip, marksPicks
 
 local function refreshStrip()
     if NAV and type(NAV.StripCompute) == "function" then
@@ -1894,10 +1907,8 @@ local function flushPanel()
         return
     end
     refreshStrip()
-    for _, handle in pairs(panels) do
-        if handle and handle.Changed then
-            handle:Changed()
-        end
+    if panel and panel.Changed then
+        panel:Changed()
     end
 end
 
@@ -2018,44 +2029,20 @@ if me.Marks then
 end
 
 if me.Panel then
-    local defs = {
-        {
-            key = PANEL_TURN,
-            lane = "turn",
-            title = "Turn In",
-            about = "Ready turn-ins, grouped by zone, with the level-up strip.",
-        },
-        {
-            key = PANEL_QUEST,
-            lane = "quest",
-            title = "Questing",
-            about = "Active quests, grouped by zone, with the level-up strip.",
-        },
-        {
-            key = PANEL_PICK,
-            lane = "pick",
-            title = "Pick Up",
-            about = "Available pickups, grouped by zone, with the level-up strip.",
-        },
-    }
-    for _, def in ipairs(defs) do
-        local lane = def.lane
-        panels[def.key] = me:Panel(def.key, {
-            title = def.title,
-            about = def.about,
-            empty = "Questmeister has no quests to show yet.",
-            build = function()
-                return Bridge.buildPanel(lane)
-            end,
-            act = function(key, on)
-                return Bridge.act(key, on)
-            end,
-        })
-    end
+    panel = me:Panel(PANEL_KEY, {
+        title = "Questmeister",
+        about = "Questmeister's Three Lanes: Pick Up, Questing and Turn In, by zone or globally.",
+        empty = "Questmeister has no quests to show yet.",
+        build = function()
+            return Bridge.buildPanel()
+        end,
+        act = function(key, on)
+            return Bridge.act(key, on)
+        end,
+    })
 end
 
-Bridge.panels = panels
-Bridge.panel = panels[PANEL_TURN]
+Bridge.panel = panel
 Bridge.guide = guide
 Bridge.marksTrip = marksTrip
 Bridge.marksPicks = marksPicks
@@ -2112,17 +2099,7 @@ if Questmeister and type(Questmeister.RefreshQuestLog) == "function" then
 end
 
 local function panelShown()
-    for _, handle in pairs(panels) do
-        if handle then
-            if type(handle.IsShown) ~= "function" then
-                return true
-            end
-            if handle:IsShown() then
-                return true
-            end
-        end
-    end
-    return false
+    return panel and type(panel.IsShown) == "function" and panel:IsShown()
 end
 
 local function marksShown()
