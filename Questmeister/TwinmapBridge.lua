@@ -1376,18 +1376,41 @@ function Bridge.enforceCaps(blocks)
     return out
 end
 
+local function liveReadyById()
+    if not QM.readLiveQuestLog then
+        return nil
+    end
+    local ok, rows = pcall(QM.readLiveQuestLog)
+    if not (ok and type(rows) == "table") then
+        return nil
+    end
+    local readyFn = QM.questReadyForTurnIn
+    local ready = {}
+    for _, row in ipairs(rows) do
+        local qid = row and num(row.questID)
+        if qid and readyFn and readyFn(row) then
+            ready[qid] = row
+        end
+    end
+    return ready
+end
+
 local function readyTurnEntries()
     local entries = {}
     local seen = {}
     local st = NAV and NAV.stripState or {}
     local byID = NAV and NAV.byID or {}
+    local liveReady = liveReadyById()
     local function add(qid, title, row)
         qid = num(qid)
         if not qid or seen[qid] then
             return
         end
+        if liveReady and not liveReady[qid] then
+            return
+        end
         seen[qid] = true
-        row = row or byID[qid] or { questID = qid, title = title }
+        row = (liveReady and liveReady[qid]) or row or byID[qid] or { questID = qid, title = title }
         entries[#entries + 1] = {
             qid = qid,
             title = title or row.title,
@@ -1400,7 +1423,11 @@ local function readyTurnEntries()
     for _, it in ipairs(st.unknown or {}) do
         add(it.qid, it.title, it.row)
     end
-    if #entries == 0 and QM.readLiveQuestLog then
+    if #entries == 0 and liveReady then
+        for qid, row in pairs(liveReady) do
+            add(qid, row.title, row)
+        end
+    elseif #entries == 0 and QM.readLiveQuestLog and not liveReady then
         local ok, allRows = pcall(QM.readLiveQuestLog)
         if ok and type(allRows) == "table" then
             local readyFn = QM.questReadyForTurnIn
@@ -1425,16 +1452,7 @@ local function turnInStopOf(qid, title)
     return nil
 end
 
-local function travelCost(here, stop)
-    if not (here and stop) then
-        return math.huge
-    end
-    if NAV and type(NAV.yards) == "function" then
-        local ok, yards = pcall(NAV.yards, here, stop)
-        if ok and type(yards) == "number" then
-            return yards
-        end
-    end
+local function mapFractionCost(here, stop)
     local hereMap, stopMap = num(here.map), num(stop.map)
     local hx, hy = Bridge.frac(here.x, false), Bridge.frac(here.y, false)
     local sx, sy = Bridge.frac(stop.x, false), Bridge.frac(stop.y, false)
@@ -1442,13 +1460,32 @@ local function travelCost(here, stop)
         local dx, dy = hx - sx, hy - sy
         return math.sqrt(dx * dx + dy * dy)
     end
+    return nil
+end
+
+-- One unit for every candidate. Minutes when Questmeister can compute them,
+-- otherwise yards, otherwise map distance. A failed lookup stays on that same
+-- scale so a fraction cannot beat a real yard distance.
+local function travelCost(here, stop)
+    if not (here and stop) then
+        return math.huge
+    end
     if NAV and type(NAV.minutes) == "function" then
         local ok, minutes = pcall(NAV.minutes, here, stop, { budget = 0 })
         if ok and type(minutes) == "number" then
             return minutes
         end
+        return 1e9
     end
-    return 1e9
+    if NAV and type(NAV.yards) == "function" then
+        local ok, yards = pcall(NAV.yards, here, stop)
+        if ok and type(yards) == "number" then
+            return yards
+        end
+        local fraction = mapFractionCost(here, stop)
+        return 1e9 + (fraction or 1)
+    end
+    return mapFractionCost(here, stop) or 1e9
 end
 
 local function inCurrentZone(row)
@@ -1458,6 +1495,31 @@ local function inCurrentZone(row)
     end
     local zone = zoneOf(row)
     return zone and string.lower(zone) == string.lower(name)
+end
+
+-- Match the Turn In list: a turn-in is local when its spot is on the player's
+-- map or its turn-in zone is the current zone. The quest-log header is only a
+-- fallback when the turn-in spot has no map.
+local function turnInHere(row, stop, here)
+    if here and stop and num(here.map) and num(stop.map) then
+        return num(here.map) == num(stop.map)
+    end
+    local zone
+    if QM.TurnGroups and type(QM.TurnGroups.zoneOfPoint) == "function" and stop then
+        local ok, name = pcall(QM.TurnGroups.zoneOfPoint, stop)
+        if ok and type(name) == "string" and name ~= "" then
+            zone = name
+        end
+    end
+    if zone then
+        local keys = hereKeys()
+        if keys[string.lower(zone)] then
+            return true
+        end
+        local current = currentZoneName()
+        return current and string.lower(current) == string.lower(zone) or false
+    end
+    return inCurrentZone(row)
 end
 
 function Bridge.nearestTurnIn()
@@ -1472,7 +1534,7 @@ function Bridge.nearestTurnIn()
                 row = entry.row,
                 stop = stop,
                 cost = travelCost(here, stop),
-                here = inCurrentZone(entry.row),
+                here = turnInHere(entry.row, stop, here),
             }
             local function better(current)
                 if not current then
@@ -1534,8 +1596,16 @@ local function selectTurnInQuest(pick)
 end
 
 function Bridge.routeNearestTurnIn()
+    if NAV and type(NAV.StripCompute) == "function" then
+        local here = NAV.playerPos and NAV.playerPos() or nil
+        pcall(NAV.StripCompute, nil, here)
+    end
     local pick = Bridge.nearestTurnIn()
     if not pick then
+        return false, "No nearby turn-in ready"
+    end
+    local liveReady = liveReadyById()
+    if liveReady and not liveReady[pick.qid] then
         return false, "No nearby turn-in ready"
     end
     if not selectTurnInQuest(pick) then

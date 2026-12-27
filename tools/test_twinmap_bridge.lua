@@ -537,16 +537,31 @@ local savedTripStops = NAV.trip.stops
 local savedGuideState = NAV.G.st
 local savedBy21 = NAV.byID[21]
 local savedBy22 = NAV.byID[22]
+local savedBy23 = NAV.byID[23]
+local savedReadNearest = QM.readLiveQuestLog
+local savedYards = NAV.yards
+local savedMinutes = NAV.minutes
 NAV.sel = {}
 NAV.seq = 0
 NAV.stripState.items = {
     { qid = 18, title = "Brotherhood of Thieves", xp = 625 },
     { qid = 21, title = "Far Elwynn Turn In", xp = 100 },
     { qid = 22, title = "Westfall Turn In", xp = 80 },
+    { qid = 23, title = "Logged in Westfall", xp = 90 },
 }
 NAV.stripState.unknown = {}
+NAV.byID[18] = { questID = 18, title = "Brotherhood of Thieves", zone = "Elwynn Forest", isComplete = true }
 NAV.byID[21] = { questID = 21, title = "Far Elwynn Turn In", zone = "Elwynn Forest", isComplete = true }
 NAV.byID[22] = { questID = 22, title = "Westfall Turn In", zone = "Westfall", isComplete = true }
+NAV.byID[23] = { questID = 23, title = "Logged in Westfall", zone = "Westfall", isComplete = true }
+QM.readLiveQuestLog = function()
+    return {
+        NAV.byID[18],
+        NAV.byID[21],
+        NAV.byID[22],
+        NAV.byID[23],
+    }
+end
 NAV.playerPos = function()
     return { map = 1429, x = 0.42, y = 0.65 }
 end
@@ -558,7 +573,10 @@ NAV.turnInStop = function(qid)
         return { map = 1429, x = 0.90, y = 0.10, title = "far elwynn" }
     end
     if qid == 22 then
-        return { map = 1429, x = 0.421, y = 0.651, title = "westfall" }
+        return { map = 1436, x = 0.421, y = 0.651, title = "westfall" }
+    end
+    if qid == 23 then
+        return { map = 1429, x = 0.43, y = 0.64, title = "westfall log, elwynn turn-in" }
     end
     return nil
 end
@@ -587,13 +605,13 @@ NAV.Recalc = function(reason)
     end
 end
 local nearest = B.nearestTurnIn()
-ok(nearest and nearest.qid == 18, "Nearest Turn-In prefers the current zone, then the shortest trip")
+ok(nearest and nearest.qid == 23, "Nearest Turn-In prefers a turn-in on the current map over the quest-log zone")
 mock.changed = {}
 local pinBeforeNearest = #pinCalls
 local routed, routeWhy = pdef.act("route_nearest_turnin")
 ok(routed ~= false and routeWhy == nil, "clicking Nearest Turn-In returns cleanly")
-ok(NAV.sel[18] and NAV.anchorQid == 18, "Nearest Turn-In makes the closest current-zone turn-in the active route")
-ok(NAV.G.st and NAV.G.st.qid == 18, "Nearest Turn-In updates Questmeister's guide state")
+ok(NAV.sel[23] and NAV.anchorQid == 23, "Nearest Turn-In makes the closest current-zone turn-in the active route")
+ok(NAV.G.st and NAV.G.st.qid == 23, "Nearest Turn-In updates Questmeister's guide state")
 local panelAfterRoute, marksAfterRoute, guideAfterRoute = false, false, false
 for _, c in ipairs(mock.changed) do
     if c.kind == "panels" then
@@ -609,17 +627,56 @@ ok(marksAfterRoute, "Nearest Turn-In refreshes Twinmap marks")
 ok(guideAfterRoute, "Nearest Turn-In updates me:Guide immediately")
 ok(mock.guides.trip ~= nil and B.guide ~= nil, "me:Guide stays registered when Nearest Turn-In is clicked")
 local routedGuide = mock.guides.trip.def.guide()
-ok(routedGuide and routedGuide.steps[1] and routedGuide.steps[1].lines[1].quest == 18,
+ok(routedGuide and routedGuide.steps[1] and routedGuide.steps[1].lines[1].quest == 23,
     "Nearest Turn-In rebuilds the Twinmap guide for the chosen turn-in")
 ok(routedGuide.steps[1].lines[1].kind == "turnin", "the routed turn-in uses the turnin guide sign")
 local pinAfterRoute = false
 for i = pinBeforeNearest + 1, #pinCalls do
     local call = pinCalls[i]
-    if call.op == "set" and call.point and math.abs(call.point.x - 0.50) < 0.0001 and math.abs(call.point.y - 0.60) < 0.0001 then
+    if call.op == "set" and call.point and math.abs(call.point.x - 0.43) < 0.0001 and math.abs(call.point.y - 0.64) < 0.0001 then
         pinAfterRoute = true
     end
 end
 ok(pinAfterRoute, "Nearest Turn-In mirrors the chosen turn-in to the native map pin")
+
+NAV.yards = function(_, stop)
+    if stop and math.abs((stop.x or 0) - 0.90) < 0.001 then
+        return 40
+    end
+    return nil
+end
+NAV.minutes = function(here, stop)
+    local yards = NAV.yards(here, stop)
+    if yards then
+        return yards / 100
+    end
+    return 50
+end
+NAV.sel = {}
+local unitPick = B.nearestTurnIn()
+ok(unitPick and unitPick.qid == 21, "Nearest Turn-In compares travel cost in one unit")
+NAV.yards = savedYards
+NAV.minutes = savedMinutes
+
+QM.readLiveQuestLog = function()
+    return {
+        { questID = 7, title = "Kobold Camp Cleanup", zone = "Elwynn Forest" },
+    }
+end
+NAV.sel = {}
+NAV.anchorQid = nil
+local staleOk, staleWhy = pdef.act("route_nearest_turnin")
+ok(staleOk == false and staleWhy == "No nearby turn-in ready",
+    "a stale ready strip does not route a quest that is no longer ready")
+ok(NAV.sel[18] == nil and NAV.sel[23] == nil, "a stale ready strip leaves the trip unchanged")
+QM.readLiveQuestLog = function()
+    return {
+        NAV.byID[18],
+        NAV.byID[21],
+        NAV.byID[22],
+        NAV.byID[23],
+    }
+end
 
 NAV.turnInStop = function()
     return nil, "no turn-in location"
@@ -630,14 +687,12 @@ ok(noLocOk == false and noLocWhy == "No nearby turn-in ready",
 
 NAV.stripState.items = {}
 NAV.stripState.unknown = {}
-local savedRead = QM.readLiveQuestLog
 QM.readLiveQuestLog = function()
     return {}
 end
 local emptyOk, emptyWhy = pdef.act("route_nearest_turnin")
 ok(emptyOk == false and emptyWhy == "No nearby turn-in ready",
     "no ready turn-in returns a clear failure")
-QM.readLiveQuestLog = savedRead
 
 NAV.stripState.items = savedStripItems
 NAV.stripState.unknown = savedStripUnknown
@@ -648,6 +703,10 @@ NAV.trip.stops = savedTripStops
 NAV.G.st = savedGuideState
 NAV.byID[21] = savedBy21
 NAV.byID[22] = savedBy22
+NAV.byID[23] = savedBy23
+NAV.yards = savedYards
+NAV.minutes = savedMinutes
+QM.readLiveQuestLog = savedReadNearest
 NAV.sel = {}
 NAV.anchorQid = nil
 
