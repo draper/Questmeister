@@ -165,11 +165,78 @@ def path_yards(samples):
     return total
 
 
+BASE_SPEED = 7.0
+BUFF_RATIO = 1.20
+MOUNT_RATIO = 1.55
+
+
 def majority_mounted(samples):
     votes = [s.get("mounted") for s in samples or [] if s.get("mounted") is not None]
     if not votes:
         return None
     return sum(1 for v in votes if v) * 2 >= len(votes)
+
+
+def median(values):
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2.0
+
+
+def sample_speed(sample):
+    return num(sample.get("runSpeed")) or num(sample.get("speed"))
+
+
+def sample_has_aura_data(sample):
+    return "aura" in sample
+
+
+def sample_move_class(sample, use_aura):
+    if sample.get("taxi") or sample.get("flying"):
+        return "taxi"
+    if sample.get("mounted"):
+        return "mounted"
+    if use_aura:
+        aura = sample.get("aura")
+        if isinstance(aura, str) and aura != "":
+            return "buffed"
+        return "base"
+    speed = sample_speed(sample)
+    if speed is None:
+        return "base"
+    ratio = speed / BASE_SPEED
+    if ratio >= MOUNT_RATIO:
+        return "mounted"
+    if ratio >= BUFF_RATIO:
+        return "buffed"
+    return "base"
+
+
+def classify_leg(leg, samples):
+    if (leg.get("legType") or leg.get("how")) == "flight" or leg.get("verb") == "fly":
+        return "taxi/flight"
+    use_aura = bool(leg.get("auraScan")) or any(sample_has_aura_data(s) for s in samples or [])
+    classes = [sample_move_class(s, use_aura) for s in samples or []]
+    if not classes:
+        if majority_mounted(samples):
+            return "mounted"
+        return "on-foot base"
+    taxi_n = sum(1 for c in classes if c == "taxi")
+    if taxi_n * 2 >= len(classes):
+        return "taxi/flight"
+    kinds = set(c for c in classes if c != "taxi")
+    if len(kinds) > 1:
+        return "mixed"
+    only = next(iter(kinds)) if kinds else "base"
+    if only == "mounted":
+        return "mounted"
+    if only == "buffed":
+        return "on-foot buffed"
+    return "on-foot base"
 
 
 def error_pct(pred, actual):
@@ -205,8 +272,8 @@ def report(path):
     print("legs: %d" % len(legs))
     print()
     print(
-        "%-4s %-8s %-16s %-8s %8s %8s %8s %8s %8s %8s %8s"
-        % ("id", "outcome", "zone", "mount", "pred_yd", "path_yd", "line_yd", "pred_s", "elapsed", "yd_err%", "s_err%")
+        "%-4s %-8s %-16s %-16s %8s %8s %8s %8s %8s %8s %8s"
+        % ("id", "outcome", "zone", "class", "pred_yd", "path_yd", "line_yd", "pred_s", "elapsed", "yd_err%", "s_err%")
     )
     rows = []
     for leg in legs:
@@ -225,12 +292,15 @@ def report(path):
         pred_yd = num(leg.get("predYards"))
         pred_s = num(leg.get("predSeconds"))
         mounted = majority_mounted(samples)
+        observed = [sample_speed(s) for s in samples]
+        move_class = classify_leg(leg, samples)
         row = {
             "id": leg.get("id"),
             "outcome": leg.get("outcome") or "unknown",
             "legType": leg.get("legType") or leg.get("how") or "unknown",
             "zone": leg.get("zone") or (samples[0].get("zone") if samples else None) or "unknown",
             "mounted": "mounted" if mounted else ("foot" if mounted is False else "unknown"),
+            "moveClass": move_class,
             "predYards": pred_yd,
             "pathYards": path,
             "straightYards": straight,
@@ -240,6 +310,10 @@ def report(path):
             "sErr": error_pct(pred_s, elapsed),
             "pathOverLine": (path / straight) if path and straight else None,
             "speed": (path / elapsed) if path and elapsed else None,
+            "medianSpeed": num(leg.get("medianSpeed")) or median(observed),
+            "buffFrac": num(leg.get("buffFrac")),
+            "mountFrac": num(leg.get("mountFrac")),
+            "predSpeed": num(leg.get("predSpeed")),
         }
         rows.append(row)
         print(
@@ -248,7 +322,7 @@ def report(path):
                 row["id"],
                 row["outcome"],
                 (row["zone"] or "")[:16],
-                row["mounted"],
+                row["moveClass"],
                 fmt(pred_yd, 0),
                 fmt(path, 0),
                 fmt(straight, 0),
@@ -289,6 +363,7 @@ def report(path):
     dump("by leg type", "legType")
     dump("by zone", "zone")
     dump("by mount state", "mounted")
+    dump("by movement class", "moveClass")
 
     print()
     print("suggested calibration")
@@ -297,21 +372,39 @@ def report(path):
         ratio = mean([g["pathOverLine"] for g in zones[name]])
         if ratio:
             print("  zone %s: multiply straight-line yards by %.3f" % (name, ratio))
-    for label, group in (("on foot", [r for r in (arrived or rows) if r["mounted"] == "foot"]),
-                         ("mounted", [r for r in (arrived or rows) if r["mounted"] == "mounted"])):
+    class_groups = summarize(arrived or rows, "moveClass")
+    for name in ("on-foot base", "on-foot buffed", "mounted", "mixed", "taxi/flight"):
+        group = class_groups.get(name) or []
+        if not group:
+            continue
         speed = mean([g["speed"] for g in group])
+        print(
+            "  %s: n=%d  path/line %s  effective speed %s yd/s  yd_err %s%%  s_err %s%%"
+            % (
+                name,
+                len(group),
+                fmt(mean([g["pathOverLine"] for g in group]), 3),
+                fmt(speed, 2),
+                fmt(mean([g["ydErr"] for g in group]), 1),
+                fmt(mean([g["sErr"] for g in group]), 1),
+            )
+        )
+    base = class_groups.get("on-foot base") or []
+    if base:
+        speed = mean([g["speed"] for g in base])
         if speed:
-            print("  %s effective speed: %.2f yd/s (%.0f yd/min)" % (label, speed, speed * 60))
-    time_ratio = mean(
-        [(r["elapsed"] / r["predSeconds"]) for r in (arrived or rows) if r["elapsed"] and r["predSeconds"]]
-    )
-    if time_ratio:
-        print("  time scale (elapsed / predicted): %.3f" % time_ratio)
-    yard_ratio = mean(
-        [(r["pathYards"] / r["predYards"]) for r in (arrived or rows) if r["pathYards"] and r["predYards"]]
-    )
-    if yard_ratio:
-        print("  distance scale (actual path / predicted yards): %.3f" % yard_ratio)
+            print("  base on-foot calibration speed: %.2f yd/s (%.0f yd/min)" % (speed, speed * 60))
+        time_ratio = mean([(r["elapsed"] / r["predSeconds"]) for r in base if r["elapsed"] and r["predSeconds"]])
+        yard_ratio = mean([(r["pathYards"] / r["predYards"]) for r in base if r["pathYards"] and r["predYards"]])
+        if time_ratio:
+            print("  base on-foot time scale (elapsed / predicted): %.3f" % time_ratio)
+        if yard_ratio:
+            print("  base on-foot distance scale (actual path / predicted yards): %.3f" % yard_ratio)
+    buffed = class_groups.get("on-foot buffed") or []
+    if buffed:
+        speed = mean([g["speed"] for g in buffed])
+        if speed:
+            print("  buffed on-foot speed (kept separate): %.2f yd/s (%.0f yd/min)" % (speed, speed * 60))
     return 0
 
 

@@ -25,8 +25,17 @@ end
 function GetServerTime()
     return time()
 end
+local unitSpeed = 7
 function GetUnitSpeed()
-    return 7, 7, 0, 0
+    return unitSpeed, unitSpeed, 0, 0
+end
+local buffs = {}
+function UnitBuff(_, index)
+    local buff = buffs[index]
+    if not buff then
+        return nil
+    end
+    return buff.name, nil, nil, nil, nil, nil, nil, nil, nil, buff.spellId
 end
 function IsMounted()
     return false
@@ -143,6 +152,7 @@ ok(Rec.Active().samples[2].wx == -9400, "the sample stores converted world yards
 ok(Rec.Active().samples[2].zone == "Elwynn Forest", "the sample stores the zone")
 ok(Rec.Active().samples[2].mounted == false, "the sample stores mount state")
 ok(Rec.Active().samples[2].speed == 7, "the sample stores GetUnitSpeed")
+ok(Rec.Active().samples[2].aura == "", "an unbuffed sample stores an empty aura code")
 
 QM.NAV.G.st.reached = true
 now = 220
@@ -154,6 +164,11 @@ ok(#legs == 1, "the arrived leg is saved")
 ok(legs[1].outcome == "arrive", "arrival is recorded as arrive")
 ok(legs[1].predYards == 1497 and legs[1].predSeconds == 214, "saved predictions stay with the leg")
 ok(legs[1].elapsed and legs[1].elapsed > 100, "elapsed seconds cover the walk")
+ok(legs[1].auraScan == true, "the arrived leg records that auras were scanned")
+ok(legs[1].buffFrac == 0, "an unbuffed walk stores a zero buff fraction")
+ok(legs[1].mountFrac == 0, "an unbuffed walk stores a zero mount fraction")
+ok(legs[1].medianSpeed == 7, "the arrived leg stores the median observed speed")
+ok(legs[1].predSpeed == 7, "the arrived leg stores the predicted speed basis")
 
 -- A new route while a leg is open counts as a skip.
 QM.NAV.G.st = {
@@ -191,6 +206,39 @@ ok(#Rec.Active().samples <= Rec.MAX_SAMPLES, "samples on one leg stay under the 
 Rec.Command("off")
 ok(Rec.On() == false, "travelrec off turns recording off")
 ok(tickers[1].cancelled == true, "turning recording off cancels the ticker")
+
+-- Aspect of the Cheetah is stored by spell ID, with a name fallback.
+Rec.ResetMemory()
+QUESTMEISTER_DB.travelRecord.legs = {}
+QUESTMEISTER_DB.travelRecord.nextId = 1
+QUESTMEISTER_DB.travelRecord.on = true
+buffs = { { name = "Aspect of the Cheetah", spellId = 5118 } }
+unitSpeed = 9.1
+QM.NAV.G.st = {
+    gen = 4, idx = 1, how = "roads",
+    stops = { stop },
+    legYards = 1497,
+}
+now = 400
+Rec.Tick()
+ok(Rec.Active() and Rec.Active().samples[1].aura == "cheetah", "Cheetah is stored from spell ID 5118")
+buffs = { { name = "Aspect of the Pack" } }
+now = 401
+Rec.Tick()
+ok(Rec.Active().samples[2].aura == "pack", "Pack is stored from the aura name when the ID is missing")
+buffs = { { name = "Speed", spellId = 2379 } }
+now = 402
+Rec.Tick()
+ok(Rec.Active().samples[3].aura == "potion", "the Speed buff from a Swiftness Potion is stored")
+QM.NAV.G.st.reached = true
+now = 403
+Rec.Tick()
+local cheetah = QUESTMEISTER_DB.travelRecord.legs[1]
+ok(cheetah and cheetah.buffFrac == 1, "a fully buffed leg stores buff fraction 1")
+ok(cheetah.medianSpeed == 9.1, "a Cheetah leg stores the median buffed speed")
+
+local slash = assert(io.open(ROOT .. "/Slash.lua", "rb")):read("*a")
+ok(slash:match("travelrec %[on|off|clear%]"), "the unknown-command help line lists travelrec")
 
 local src = assert(io.open(ROOT .. "/TravelRecord.lua", "rb")):read("*a")
 ok(not src:match("OnUpdate"), "the recorder has no OnUpdate")

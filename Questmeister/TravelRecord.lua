@@ -9,7 +9,33 @@ local Rec = {
     MAX_LEGS = 40,
     MAX_SAMPLES = 90,
     MAX_TOTAL = 2400,
-    VER = 1,
+    VER = 2,
+}
+
+-- Speed-affecting player auras. Spell IDs first; names cover clients that omit the ID.
+-- Codes stay short so SavedVariables stay small.
+local AURA_BY_ID = {
+    [5118] = "cheetah",
+    [13159] = "pack",
+    [2645] = "wolf",
+    [2983] = "sprint",
+    [8696] = "sprint",
+    [11305] = "sprint",
+    [783] = "travel",
+    [40120] = "cheetahform",
+    [2379] = "potion",
+}
+local AURA_BY_NAME = {
+    ["aspect of the cheetah"] = "cheetah",
+    ["aspect of the pack"] = "pack",
+    ["ghost wolf"] = "wolf",
+    ["sprint"] = "sprint",
+    ["travel form"] = "travel",
+    ["cheetah form"] = "cheetahform",
+    ["swiftness potion"] = "potion",
+    ["swiftness"] = "potion",
+    ["potion of speed"] = "potion",
+    ["speed"] = "potion",
 }
 QM.TravelRecord = Rec
 
@@ -189,6 +215,116 @@ local function motion()
     }
 end
 
+local function auraCode(name, spellId)
+    spellId = number(spellId)
+    if spellId and AURA_BY_ID[spellId] then
+        return AURA_BY_ID[spellId]
+    end
+    if type(name) == "string" and name ~= "" then
+        return AURA_BY_NAME[string.lower(name)]
+    end
+    return nil
+end
+
+local function addAura(found, name, spellId)
+    local code = auraCode(name, spellId)
+    if code then
+        found[code] = true
+    end
+end
+
+local function scanAurasCUnit()
+    local api = C_UnitAuras
+    if type(api) ~= "table" or type(api.GetAuraDataByIndex) ~= "function" then
+        return nil
+    end
+    local found = {}
+    for i = 1, 40 do
+        local ok, aura = pcall(api.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or type(aura) ~= "table" then
+            break
+        end
+        addAura(found, public(aura.name), public(aura.spellId))
+    end
+    return found
+end
+
+local function scanAurasUtil()
+    if type(AuraUtil) ~= "table" or type(AuraUtil.ForEachAura) ~= "function" then
+        return nil
+    end
+    local found = {}
+    local ok = pcall(AuraUtil.ForEachAura, "player", "HELPFUL", 40, function(aura)
+        if type(aura) == "table" then
+            addAura(found, public(aura.name), public(aura.spellId))
+        end
+        return false
+    end)
+    if not ok then
+        return nil
+    end
+    return found
+end
+
+local function scanAurasUnitBuff()
+    if type(UnitBuff) ~= "function" then
+        return nil
+    end
+    local found = {}
+    for i = 1, 40 do
+        local ok, name, _, _, _, _, _, _, _, _, spellId = pcall(UnitBuff, "player", i)
+        if not ok or name == nil then
+            break
+        end
+        addAura(found, public(name), public(spellId))
+    end
+    return found
+end
+
+local function speedAuras()
+    local found = scanAurasCUnit() or scanAurasUtil() or scanAurasUnitBuff()
+    if not found then
+        return "", false
+    end
+    local codes = {}
+    for code in pairs(found) do
+        codes[#codes + 1] = code
+    end
+    table.sort(codes)
+    return table.concat(codes, "+"), true
+end
+
+local function median(values)
+    if #values == 0 then
+        return nil
+    end
+    table.sort(values)
+    local mid = math.floor((#values + 1) / 2)
+    if #values % 2 == 1 then
+        return values[mid]
+    end
+    return (values[mid] + values[mid + 1]) / 2
+end
+
+local function predictedSpeed()
+    local engine = QuestmeisterSPF
+    if engine and engine.PlanContext and engine.PlanContext.RunSpeed then
+        local ok, speed = pcall(engine.PlanContext.RunSpeed)
+        if ok and number(speed) and speed > 0 then
+            return speed, "planner"
+        end
+    end
+    local TT = QM.TravelTime
+    if TT then
+        -- TravelTime uses the planner speed when it can, else live run speed, else 7.
+        local _, run = call(GetUnitSpeed, "player")
+        if number(run) and run > 0 then
+            return run, "live"
+        end
+    end
+    return 7, "base"
+end
+
 local function pointCopy(p)
     if type(p) ~= "table" then
         return nil
@@ -348,6 +484,7 @@ local function captureSample()
     local here = playerHere()
     local zone, sub = zoneText()
     local move = motion()
+    local aura, scanned = speedAuras()
     local row = {
         t = now(),
         clock = clock(),
@@ -367,8 +504,40 @@ local function captureSample()
         flying = move.flying,
         swimming = move.swimming,
         taxi = move.taxi,
+        aura = scanned and aura or nil,
     }
     return row, here
+end
+
+local function summarizeLeg(leg)
+    local samples = leg.samples or {}
+    local n, buffed, mounted, scanned = 0, 0, 0, false
+    local speeds = {}
+    for i = 1, #samples do
+        local s = samples[i]
+        n = n + 1
+        if s.aura ~= nil then
+            scanned = true
+            if s.aura ~= "" then
+                buffed = buffed + 1
+            end
+        end
+        if s.mounted then
+            mounted = mounted + 1
+        end
+        local spd = number(s.runSpeed) or number(s.speed)
+        if spd and spd > 0 then
+            speeds[#speeds + 1] = spd
+        end
+    end
+    if n > 0 then
+        if scanned then
+            leg.buffFrac = buffed / n
+            leg.auraScan = true
+        end
+        leg.mountFrac = mounted / n
+    end
+    leg.medianSpeed = median(speeds)
 end
 
 local function closeActive(outcome)
@@ -387,6 +556,7 @@ local function closeActive(outcome)
         active.elapsed = math.max(0, active.ended - active.started)
     end
     active.samples = thin(active.samples)
+    summarizeLeg(active)
     r.legs[#r.legs + 1] = active
     trimStore(r)
     active = nil
@@ -400,6 +570,7 @@ local function startLeg(st, here)
     local target = pointCopy(stop)
     local pred = predictions(here, stop, st)
     local sample = captureSample()
+    local predSpeed, predSpeedHow = predictedSpeed()
     active = {
         id = r.nextId,
         seq = seq,
@@ -426,6 +597,8 @@ local function startLeg(st, here)
         navMinutes = pred.navMinutes,
         estimateMinutes = pred.estimateMinutes,
         estimateHow = pred.estimateHow,
+        predSpeed = predSpeed,
+        predSpeedHow = predSpeedHow,
         samples = { sample },
     }
     r.nextId = r.nextId + 1
