@@ -1469,19 +1469,19 @@ local function flushGuide()
         Bridge.combatWait = true
         return
     end
-    if not guide then
-        return
+    if guide then
+        local gsig = Bridge.guideSig()
+        local lsig = Bridge.liveSig()
+        if gsig ~= Bridge.lastGuideSig then
+            Bridge.lastGuideSig = gsig
+            Bridge.lastLiveSig = lsig
+            guide:Changed("guide")
+        elseif lsig ~= Bridge.lastLiveSig then
+            Bridge.lastLiveSig = lsig
+            guide:Changed()
+        end
     end
-    local gsig = Bridge.guideSig()
-    local lsig = Bridge.liveSig()
-    if gsig ~= Bridge.lastGuideSig then
-        Bridge.lastGuideSig = gsig
-        Bridge.lastLiveSig = lsig
-        guide:Changed("guide")
-    elseif lsig ~= Bridge.lastLiveSig then
-        Bridge.lastLiveSig = lsig
-        guide:Changed()
-    end
+    -- The Journey line follows the native pin, so the pin still moves when no guide is registered.
     Bridge.syncPin()
 end
 
@@ -1547,7 +1547,10 @@ function Bridge.flushNow()
     flushPanel()
 end
 
-if me.Guide then
+-- Off by default. A registered guide draws a straight line under Twinmap's
+-- road-following Journey line, which already follows the native map pin.
+Bridge.registerGuide = false
+if Bridge.registerGuide and me.Guide then
     guide = me:Guide(GUIDE_KEY, {
         title = "Questmeister trip",
         about = "Questmeister trip stops and the active guided step.",
