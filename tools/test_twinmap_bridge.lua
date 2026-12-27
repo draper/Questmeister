@@ -318,48 +318,46 @@ ok(B.signFor("obj", "monster") == "kill", "obj monster maps to kill")
 ok(B.signFor("obj", "item") == "collect", "obj item maps to collect")
 ok(B.signFor("questing", "object") == "use", "questing object maps to use")
 
-ok(B.registerGuide == false, "guide registration stays off by default")
-ok(mock.guides.trip == nil and B.guide == nil, "me:Guide is not registered by default")
-ok(mock.panels["three-lanes"] ~= nil, "panel stays registered when the guide is off")
-ok(mock.marks.trip ~= nil and mock.marks.picks ~= nil, "trip and pickup marks stay registered when the guide is off")
-local guide = B.buildGuide()
-ok(guide and guide.steps and #guide.steps == 2, "guide projection still builds the active G.st stops")
+local gdef = mock.guides.trip and mock.guides.trip.def
+ok(gdef and type(gdef.guide) == "function", "guide surface is registered")
+ok(B.guide ~= nil, "me:Guide stays registered for the Twinmap HUD")
+local guide = gdef.guide()
+ok(guide and guide.steps and #guide.steps == 2, "guide projects the active G.st stops")
 ok(guide.steps[1].lines[1].kind == "accept", "first guide step uses the pickup sign")
-local live = B.buildLive()
+local live = gdef.live()
 ok(live and live.current == 1, "live current step follows G.st.idx")
 ok(live.states[1] == "current" and live.states[2] == "next", "live states mark current and next")
 ok(live.target and math.abs(live.target.x - 0.482) < 0.0001, "live target uses 0-1 trip coordinates")
 
--- Step moves still mirror the pin. They do not register or notify a Twinmap guide.
+-- Step move notifies live; stop-list change notifies the whole guide.
 mock.changed = {}
-local pinBeforeMove = #pinCalls
 NAV.G.st.idx = 2
 NAV.G.st.stage = "questing"
-NAV.G.st.stops[2].x = 0.476
 NAV.G.refresh()
-local sawGuideNotice = false
+ok(#mock.changed > 0, "step move notifies Twinmap")
+local sawLive = false
 for _, c in ipairs(mock.changed) do
-    if c.kind == "guides" then
-        sawGuideNotice = true
+    if c.kind == "guides" and c.what == nil then
+        sawLive = true
     end
 end
-ok(not sawGuideNotice, "step move does not notify a Twinmap guide")
-local pinMoved = false
-for i = pinBeforeMove + 1, #pinCalls do
-    if pinCalls[i].op == "set" then
-        pinMoved = true
-    end
-end
-ok(pinMoved, "step move still mirrors the active stop to the native map pin")
+ok(sawLive, "step move calls guide:Changed()")
 
+mock.changed = {}
 NAV.G.st = nil
 NAV.trip.stops = {
     { map = 1429, x = 0.50, y = 0.40, title = "New stop", qtitle = "New stop", questID = 99, kind2 = "pick" },
 }
 NAV.Recalc("select")
-ok(mock.guides.trip == nil, "a stop list change still does not register a guide")
-guide = B.buildGuide()
-ok(guide and #guide.steps == 1 and guide.steps[1].lines[1].kind == "accept", "guide projection falls back to NAV.trip.stops")
+local sawGuide = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "guides" and c.what == "guide" then
+        sawGuide = true
+    end
+end
+ok(sawGuide, "stop list change calls guide:Changed(\"guide\")")
+guide = gdef.guide()
+ok(guide and #guide.steps == 1 and guide.steps[1].lines[1].kind == "accept", "guide falls back to NAV.trip.stops")
 
 -- Pin mirroring: set once, no spam, clear when the trip ends.
 local setsBefore = 0
@@ -596,16 +594,24 @@ local routed, routeWhy = pdef.act("route_nearest_turnin")
 ok(routed ~= false and routeWhy == nil, "clicking Nearest Turn-In returns cleanly")
 ok(NAV.sel[18] and NAV.anchorQid == 18, "Nearest Turn-In makes the closest current-zone turn-in the active route")
 ok(NAV.G.st and NAV.G.st.qid == 18, "Nearest Turn-In updates Questmeister's guide state")
-local panelAfterRoute, marksAfterRoute = false, false
+local panelAfterRoute, marksAfterRoute, guideAfterRoute = false, false, false
 for _, c in ipairs(mock.changed) do
     if c.kind == "panels" then
         panelAfterRoute = true
     elseif c.kind == "marks" then
         marksAfterRoute = true
+    elseif c.kind == "guides" then
+        guideAfterRoute = true
     end
 end
 ok(panelAfterRoute, "Nearest Turn-In refreshes the Twinmap panel")
 ok(marksAfterRoute, "Nearest Turn-In refreshes Twinmap marks")
+ok(guideAfterRoute, "Nearest Turn-In updates me:Guide immediately")
+ok(mock.guides.trip ~= nil and B.guide ~= nil, "me:Guide stays registered when Nearest Turn-In is clicked")
+local routedGuide = mock.guides.trip.def.guide()
+ok(routedGuide and routedGuide.steps[1] and routedGuide.steps[1].lines[1].quest == 18,
+    "Nearest Turn-In rebuilds the Twinmap guide for the chosen turn-in")
+ok(routedGuide.steps[1].lines[1].kind == "turnin", "the routed turn-in uses the turnin guide sign")
 local pinAfterRoute = false
 for i = pinBeforeNearest + 1, #pinCalls do
     local call = pinCalls[i]
@@ -712,7 +718,7 @@ NAV.G.st = {
 NAV.G.objective = function()
     return { n = 1, cls = "monster", have = 3, need = 10 }
 end
-local objGuide = B.buildGuide()
+local objGuide = gdef.guide()
 ok(objGuide and objGuide.steps[1].lines[1].kind == "kill", "a guided objective keeps the kill sign")
 
 -- A later objective stop is signed go until it becomes current. Advancing must
@@ -729,22 +735,38 @@ NAV.G.st = {
     objCls = nil,
 }
 B.flushNow()
-local laterGuide = B.buildGuide()
+local laterGuide = gdef.guide()
 ok(laterGuide and laterGuide.steps[2].lines[1].kind == "go", "a later objective stop stays signed go until it is current")
+mock.changed = {}
 NAV.G.st.idx = 2
 NAV.G.st.stage = "questing"
 NAV.G.st.qid = 7
 NAV.G.st.objCls = "monster"
 NAV.G.refresh()
-ok(mock.guides.trip == nil, "advancing onto an objective still does not register a guide")
-local advancedGuide = B.buildGuide()
+local rebuiltGuide = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "guides" and c.what == "guide" then
+        rebuiltGuide = true
+    end
+end
+ok(rebuiltGuide, "advancing onto an objective rebuilds the guide")
+local advancedGuide = gdef.guide()
 ok(advancedGuide and advancedGuide.steps[2].lines[1].kind == "kill", "the current objective step uses the kill sign")
 
+mock.changed = {}
+B.flushNow()
+mock.changed = {}
 NAV.G.objective = function()
     return { n = 1, cls = "monster", have = 4, need = 10 }
 end
 NAV.G.refresh()
-ok(B.guide == nil, "objective progress does not register a guide")
+local liveProgress = false
+for _, c in ipairs(mock.changed) do
+    if c.kind == "guides" and c.what == nil then
+        liveProgress = true
+    end
+end
+ok(liveProgress, "objective progress notifies the live guide")
 
 mock.changed = {}
 groups[1].recs[1].questID = 784
