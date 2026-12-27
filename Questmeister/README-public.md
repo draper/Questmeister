@@ -34,6 +34,10 @@ Questmeister ships its own built-in quest database, road network and flight path
 3. Fully exit the game and start it again. A plain `/reload` is not enough the first time, because a new key-assignment file has to be picked up.
 4. Open the quest lists with the Q button next to Lodestar, or `/questmeister quests`.
 
+## Using Questmeister with Twinmap
+
+Twinmap does not add the Questmeister panel by itself. In the Twinmap app, open Edit layout, then Add panel, then From your addons, then Questmeister. Add Guide and Next stop as well. Guide shows the Trip Guide. Next stop is Twinmap's own route panel.
+
 ## Commands
 
 - `/questmeister quests` or `/qm quests`: open Three Lanes

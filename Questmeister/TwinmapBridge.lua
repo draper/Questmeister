@@ -441,15 +441,18 @@ function Bridge.bindCharacter()
         Bridge.nearbySaved = nil
     end
     Bridge.dropLeftoverPins()
-    if key and not Bridge.boundChar then
-        -- The realm name arrived after load. Let Nearby turn-ins read this
-        -- character's saved choice instead of a provisional session.
-        Bridge.nearbySession = nil
-        Bridge.nearbySaved = nil
-    end
     Bridge.boundChar = key or Bridge.boundChar
     Bridge.halted = false
-    Bridge.loadChoices()
+    if key and Bridge.choicesPending then
+        -- A click made while the realm name was blank stays. Saving it now
+        -- keeps that choice instead of loading the older saved one over it.
+        Bridge.choicesPending = nil
+        if Bridge.persistChoices then
+            Bridge.persistChoices()
+        end
+    else
+        Bridge.loadChoices()
+    end
 end
 
 function Bridge.syncPin()
@@ -677,6 +680,10 @@ function Bridge.loadChoices()
 end
 
 local function saveChoices()
+    if realmPending() then
+        Bridge.choicesPending = true
+        return
+    end
     local db = choiceStore()
     if type(db) ~= "table" then
         return
@@ -691,6 +698,10 @@ local function saveChoices()
         db.twinmapScope = Bridge.global and "global" or "zone"
         db.twinmapNearby = Bridge.nearbyTurnIns and true or false
     end
+end
+
+function Bridge.persistChoices()
+    saveChoices()
 end
 
 local function pickSupported()
@@ -2971,7 +2982,7 @@ end
 if me.Panel then
     panel = me:Panel(PANEL_KEY, {
         title = "Questmeister",
-        about = "Questmeister's Three Lanes: Pick Up, Questing and Turn In, by zone or globally.",
+        about = "Questmeister's Three Lanes. It pairs with Twinmap Guide and Next stop.",
         empty = "Questmeister has no quests to show yet.",
         build = function()
             return Bridge.buildPanel()
@@ -3110,9 +3121,66 @@ if type(CreateFrame) == "function" then
             local ready, why = Bridge.sessionReady()
             Bridge.setSurfaces(ready, why)
             Bridge.flushNow()
+            Bridge.checkSetup()
             return
         end
         Bridge.queuePanelIfShown()
+    end)
+end
+
+local SETUP_CHAT = "Add Questmeister in Twinmap: Edit layout > Add panel > From your addons > Questmeister. Add Guide and Next stop too."
+-- Twinmap notices stop at 100 characters. The chat line keeps the full sentence.
+local SETUP_NOTICE = "Edit layout > Add panel > From your addons > Questmeister. Add Guide and Next stop too."
+
+local function panelShownSaved()
+    local db = QUESTMEISTER_DB
+    return type(db) == "table" and db.twinmapPanelShown == true
+end
+
+local function savePanelShown()
+    if type(QUESTMEISTER_DB) ~= "table" then
+        QUESTMEISTER_DB = {}
+    end
+    -- The Twinmap layout is kept by the app, not by one character, so this is account-wide.
+    QUESTMEISTER_DB.twinmapPanelShown = true
+end
+
+function Bridge.checkSetup()
+    if not Bridge.sessionReady() then
+        return
+    end
+    if not panel or type(panel.IsShown) ~= "function" then
+        return
+    end
+    local ok, shown = pcall(panel.IsShown, panel)
+    if ok and shown then
+        savePanelShown()
+        if me.Notice then
+            pcall(me.Notice, me, "setup")
+        end
+        return
+    end
+    if panelShownSaved() or Bridge.setupNudged then
+        return
+    end
+    -- IsShown is also false while the app is not listening. Wait until it is.
+    if type(api.IsConnected) ~= "function" then
+        return
+    end
+    local linkedOk, linked = pcall(api.IsConnected)
+    if not linkedOk or not linked then
+        return
+    end
+    Bridge.setupNudged = true
+    if me.Notice then
+        pcall(me.Notice, me, "setup", { text = SETUP_NOTICE, tone = "warn" })
+    end
+    print("|cff88ccffQuestmeister|r " .. SETUP_CHAT)
+end
+
+if type(api.On) == "function" then
+    pcall(api.On, "link", function()
+        Bridge.checkSetup()
     end)
 end
 
@@ -3123,3 +3191,4 @@ do
 end
 Bridge.refreshAll()
 Bridge.flushNow()
+Bridge.checkSetup()
