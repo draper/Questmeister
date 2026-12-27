@@ -1,5 +1,5 @@
 -- Questmeister-owned adapter over the embedded walking grid and planner.
--- Existing road-graph routing is unchanged; later work will call this API.
+-- TravelTime.lua reads walk costs from this API. Map line drawing is unchanged.
 local _, QM = ...
 
 local Adapter = {}
@@ -130,7 +130,12 @@ end
 
 local function ready()
     local engine = ns()
-    return engine and engine.Path and engine.Path.Find and QuestmeisterWalkGrid
+    if not (engine and engine.Path and engine.Path.Find and QuestmeisterWalkGrid) then
+        return false
+    end
+    -- Packed walk grids decode through the client encoding API. Without it a
+    -- search cannot start, and callers keep the straight-line fallback.
+    return C_EncodingUtil and C_EncodingUtil.DecodeBase64 and C_EncodingUtil.DecompressString
 end
 
 -- callback(result, reason)

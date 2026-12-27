@@ -180,9 +180,10 @@ function Estimate.SeaLeg(a, b, ctx)
     return best
 end
 
--- Minutes from a to b and how they were found: "world" (straight line, padded), "map" (same map,
--- no world position), "other" (another continent) or "guess". The zone's calibrated travel
--- factor multiplies the leg. Only a fallback leg (other, guess) marks a pick as a guess.
+-- Minutes from a to b and how they were found: "walk" (cached walk or road time), "world"
+-- (straight line, padded), "map" (same map, no world position), "other" (another continent)
+-- or "guess". The zone's calibrated travel factor multiplies the leg. Only a fallback leg
+-- (other, guess) marks a pick as a guess.
 function Estimate.Leg(a, b, ctx)
     if not (a and b) then return Estimate.UNKNOWN_LEG, "guess" end
     -- Legs between the same two places are worked out once per plan.
@@ -192,7 +193,13 @@ function Estimate.Leg(a, b, ctx)
     if hit then return hit[1], hit[2] end
     local minutes, how
     local yards = Estimate.Yards(a, b)
-    if yards then
+    -- Real walk or road time when the routing cache already has it. A pending,
+    -- combat, or unreachable search leaves this nil and the straight line stands.
+    local walked, walkHow
+    if Estimate.WalkMinutes then walked, walkHow = Estimate.WalkMinutes(a, b, ctx) end
+    if type(walked) == "number" then
+        minutes, how = walked, walkHow or "walk"
+    elseif yards then
         minutes, how = 0.2 + yards / Estimate.RUN_YARDS_PER_MIN * Estimate.ROUTE_PAD, "world"
     elseif a.world and b.world then
         local sea = Estimate.SeaLeg(a, b, ctx)
