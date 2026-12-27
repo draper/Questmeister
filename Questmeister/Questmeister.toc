@@ -5,7 +5,7 @@
 ## Version: 0.3.4.0
 ## SavedVariables: QUESTMEISTER_DB
 ## OptionalDeps: TwinmapForever
-## IconTexture: Interface\AddOns\Questmeister\qm-icon-64
+## IconTexture: Interface\AddOns\Questmeister\qm-crest-64
 
 Core.lua
 Chrome.lua
