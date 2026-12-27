@@ -432,6 +432,50 @@ ok(QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].lane == "pick"
 ok(B.nearbySaved and B.nearbySaved.anchorQid == 33,
     "a late realm bind keeps the Nearby turn-ins trip snapshot")
 
+-- A scope click before the realm name arrives is kept. Lane and Nearby stay as saved.
+who = "Brenna"
+realm = ""
+mock = newMock()
+TwinmapAPI = mock.api
+chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+ran, err = pcall(chunk, "Questmeister", QM4)
+ok(ran, "bridge loads for a scope click while the realm name is blank (" .. tostring(err) .. ")")
+B = QM4.TwinmapBridge
+QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"] = { lane = "pick", scope = "zone", nearby = true }
+mock.panels["three-lanes"].def.act("scope-global", true)
+ok(B.global == true, "a scope click while the realm is blank stays on the panel")
+realm = "Forever"
+B.bindCharacter()
+ok(B.global == true and B.scope == "global", "a scope click made before the realm name arrives is kept")
+ok(B.lane == "pick" and B.nearbyTurnIns == true,
+    "a late scope click leaves the saved lane and Nearby turn-ins choice in place")
+ok(QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].lane == "pick"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].scope == "global"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].nearby == true,
+    "that scope click is saved for this character once the realm name is known")
+
+-- A Nearby click before the realm name arrives is kept. Lane and scope stay as saved.
+who = "Brenna"
+realm = ""
+mock = newMock()
+TwinmapAPI = mock.api
+chunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+ran, err = pcall(chunk, "Questmeister", QM4)
+ok(ran, "bridge loads for a Nearby click while the realm name is blank (" .. tostring(err) .. ")")
+B = QM4.TwinmapBridge
+QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"] = { lane = "pick", scope = "global", nearby = false }
+mock.panels["three-lanes"].def.act("nearby-turnins", true)
+ok(B.nearbyTurnIns == true, "a Nearby click while the realm is blank stays on the panel")
+realm = "Forever"
+B.bindCharacter()
+ok(B.nearbyTurnIns == true, "a Nearby click made before the realm name arrives is kept")
+ok(B.lane == "pick" and B.global == true and B.scope == "global",
+    "a late Nearby click leaves the saved lane and scope in place")
+ok(QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].lane == "pick"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].scope == "global"
+    and QUESTMEISTER_DB.twinmapByChar["Brenna-Forever"].nearby == true,
+    "that Nearby click is saved for this character once the realm name is known")
+
 print = realPrint
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then

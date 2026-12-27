@@ -159,6 +159,36 @@ mock.linked = true
 B.checkSetup()
 ok(mock.noticeCount == 1, "the notice waits until the Twinmap app is listening")
 
+-- Twinmap absent: the bridge file returns at once. No error, no nudge, no chat.
+QUESTMEISTER_DB = {}
+printed = {}
+TwinmapAPI = nil
+local QMAbsent = {
+    NAV = {
+        trip = { stops = {} },
+        G = { refresh = function() end },
+        stripState = { best = {}, items = {} },
+        byID = {},
+        Recalc = function() end,
+    },
+    characterKey = function() return "Aldric-Forever" end,
+    prepareQuestLogGroups = function() return {} end,
+    readLiveQuestLog = function() return {} end,
+}
+local absentChunk = assert(loadfile(REPO .. "/Questmeister/TwinmapBridge.lua"))
+local absentRan, absentErr = pcall(absentChunk, "Questmeister", QMAbsent)
+ok(absentRan, "bridge loads when Twinmap is absent (" .. tostring(absentErr) .. ")")
+ok(QMAbsent.TwinmapBridge == nil, "an absent Twinmap leaves no bridge table")
+ok(QUESTMEISTER_DB.twinmapPanelShown == nil, "an absent Twinmap does not save the setup flag")
+ok(#printed == 0, "an absent Twinmap prints nothing")
+local setupHits = 0
+for _, line in ipairs(printed) do
+    if line:find("Add Questmeister in Twinmap", 1, true) or line:find("Edit layout", 1, true) then
+        setupHits = setupHits + 1
+    end
+end
+ok(setupHits == 0, "an absent Twinmap does not print the setup line")
+
 print = realPrint
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then
