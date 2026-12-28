@@ -763,6 +763,7 @@ local handlers = {
         loginEntry(isLogin == true, isReload == true)
         zoneCheck()
         if G.started then pcall(G.RefreshTaxi) end
+        if G.started then pcall(G.RefreshFaction) end
     end,
     PLAYER_LOGOUT = function() if G.started then record(event("logout")) end end,
     ADDON_ACTION_BLOCKED = function(addon, func) actionBlocked("ADDON_ACTION_BLOCKED", addon, func) end,
@@ -824,7 +825,23 @@ local handlers = {
 handlers.PLAYER_UNGHOST = handlers.PLAYER_ALIVE
 G.handlers = handlers
 
+function G.RefreshFaction()
+    local fac = str(safe(UnitFactionGroup, "player"))
+    local side = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    local Own = QM.Data and QM.Data.Own
+    if Own and side == Own.playerSide then
+        return
+    end
+    if Own then
+        Own.playerSide = side
+    end
+    if QM.Data and QM.Data.Own and QM.Data.Own.Reset then
+        QM.Data.Own.Reset()
+    end
+end
+
 function G.Start()
+    G.RefreshFaction()
     if G.frame or type(CreateFrame) ~= "function" then return end
     local frame = safe(CreateFrame, "Frame")
     if not frame then return end

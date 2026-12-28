@@ -922,8 +922,23 @@ def build_records(caps, overrides, refs=None, xp_map=None):
             "A": ["Human", "Dwarf", "NightElf", "Gnome"],
             "H": ["Orc", "Scourge", "Tauren", "Troll"],
         }
+        # A one-sided race list wins over the capital. A row with no faction
+        # and no race or capital stays open to both sides.
+        if not r["faction"] and r["races"]:
+            sides = set()
+            for rn in r["races"]:
+                if rn in side_races["A"]:
+                    sides.add("A")
+                elif rn in side_races["H"]:
+                    sides.add("H")
+            if sides == {"A"}:
+                r["faction"] = "A"
+            elif sides == {"H"}:
+                r["faction"] = "H"
         if not r["faction"] and r.get("giverZone") in capital:
             r["faction"] = capital[r["giverZone"]]
+        if not r["faction"]:
+            r["faction"] = "AH"
         if r["faction"] in side_races and not r["races"]:
             r["races"] = list(side_races[r["faction"]])
         if r["levelBand"] is None:

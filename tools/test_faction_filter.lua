@@ -42,7 +42,7 @@ local Eligible = QM.Logic.Eligible
 local ZF = QM.ZF
 local facts = Own.Facts(78147)
 ok(facts and facts.name == "Crimes Against Anatomy", "Crimes Against Anatomy is in the compiled quest tables")
-ok(facts and facts.faction == "H", "Crimes Against Anatomy carries the Horde faction mask")
+ok(facts and facts.faction == "AH", "Crimes Against Anatomy is open to both factions")
 ok(facts and facts.races and facts.races[1] ~= nil, "Crimes Against Anatomy carries a race mask")
 
 local alliance = { level = 20, faction = "A", race = "Human", class = "MAGE" }
@@ -55,7 +55,7 @@ local quest = {
     classes = facts and facts.classes,
     available = facts and facts.available,
 }
-ok(Eligible.Check(quest, alliance, { inLog = false }) == false, "an Alliance player cannot take Crimes Against Anatomy")
+ok(Eligible.Check(quest, alliance, { inLog = false }) == true, "an Alliance player can take Crimes Against Anatomy")
 ok(Eligible.Check(quest, horde, { inLog = false }) == true, "a Horde player can take Crimes Against Anatomy")
 
 local function ctx(faction, race)
@@ -65,8 +65,7 @@ local function ctx(faction, race)
     }
 end
 local entry = { id = 78147, req = facts.requiredLevel, lvl = facts.level, available = facts.available }
-local allianceOk, allianceWhy = ZF.zoneFeedEligible(entry, ctx("A", "Human"))
-ok(allianceOk == false and allianceWhy == "faction", "Pick Up hides Crimes Against Anatomy from an Alliance player")
+ok(ZF.zoneFeedEligible(entry, ctx("A", "Human")) == true, "Pick Up shows Crimes Against Anatomy to an Alliance player")
 ok(ZF.zoneFeedEligible(entry, ctx("H", "Scourge")) == true, "Pick Up shows Crimes Against Anatomy to a Horde player")
 
 -- An Alliance player loses every Horde quest the missing masks had left open,
