@@ -805,7 +805,8 @@ do
     G.Start = orig
     ok(started == false, "restart: the real restart is refused")
 end
-ok(qm.GuideMe.guiding == false and qm.NAV.owner == "auto", "restart: with Guide me off the drawn route is owned by auto (owner " .. tostring(qm.NAV.owner) .. ", guiding " .. tostring(qm.GuideMe.guiding) .. ")")
+-- Review 8: an intact restart failure rolls back, so Guide me stays on with its route.
+ok(qm.GuideMe.guiding == true and qm.NAV.owner == "guide", "restart: Guide me stays on with its intact route (owner " .. tostring(qm.NAV.owner) .. ", guiding " .. tostring(qm.GuideMe.guiding) .. ")")
 
 -- R7-3. The player's trip route is drawn again after Guide me draws its own route and fails.
 fresh(nil)
@@ -828,10 +829,92 @@ do
     ok(started == false, "trip route: the real Guide me start fails after drawing its route")
 end
 advance(1, 3)
-qm.NAV.Recalc("log")
-advance(1, 3)
 ok(dest() == "MacKreel Moonshine (giver)" and qm.NAV.owner == "auto", "trip route: the player's trip route is drawn again (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
 ok(selSeqs() == "647:1", "trip route: the player's rows are restored (sel " .. selSeqs() .. ")")
+
+-- Review 8 findings.
+local function guideSel()
+    local n = 0
+    for _, e in pairs(qm.NAV.sel or {}) do
+        if e.guideMe then n = n + 1 end
+    end
+    return n
+end
+
+-- R8-1a. A refused restart while Guide me guides and its route is intact leaves Guide me on.
+fresh(nil)
+guideOn()
+advance(1, 3)
+do
+    local G = qm.NAV.G
+    local orig = G.Start
+    G.Start = function() return false, "refused by test" end
+    local started = qm.GuideMe.start()
+    G.Start = orig
+    ok(started == false, "restart intact: the real restart is refused")
+end
+ok(qm.GuideMe.guiding == true and qm.NAV.owner == "guide" and qm.NAV.guideMe == true, "restart intact: Guide me stays on with its route (guiding " .. tostring(qm.GuideMe.guiding) .. ", owner " .. tostring(qm.NAV.owner) .. ", guideMe " .. tostring(qm.NAV.guideMe) .. ")")
+ok(guideSel() > 0 and dest() == "MacKreel Moonshine", "restart intact: Guide me's picks and route stay (guide picks " .. guideSel() .. ", dest " .. tostring(dest()) .. ")")
+
+-- R8-1b. A restart that fails after changing the route stops Guide me cleanly.
+fresh(nil)
+guideOn()
+advance(1, 3)
+do
+    -- A pick added while Guide me guides is applied by the toggle itself; set up
+    -- a different pick list without applying it, so the restart draws a new route.
+    qm.GuideMe.picks[33] = { qid = 33, title = "Wolves Across the Border" }
+    qm.GuideMe.order[#qm.GuideMe.order + 1] = 33
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    local before = qm.NAV.RouteShape()
+    PK.hookMap = function()
+        if qm.NAV.G.st and qm.NAV.RouteShape() ~= before then
+            error("forced after draw", 0)
+        end
+    end
+    local started = qm.GuideMe.start()
+    PK.hookMap = oh
+    ok(started == false, "restart changed: the real restart fails after drawing a different route")
+end
+ok(qm.GuideMe.guiding == false and guideSel() == 0 and qm.NAV.guideMe == nil, "restart changed: Guide me is off and its picks are gone (guiding " .. tostring(qm.GuideMe.guiding) .. ", guide picks " .. guideSel() .. ", guideMe " .. tostring(qm.NAV.guideMe) .. ")")
+ok(qm.NAV.owner ~= "guide", "restart changed: the owner is not guide (owner " .. tostring(qm.NAV.owner) .. ")")
+qm.NAV.Recalc("log")
+advance(1, 3)
+ok(guideSel() == 0 and qm.NAV.owner ~= "guide", "restart changed: a later recalc does not route Guide me picks (guide picks " .. guideSel() .. ", owner " .. tostring(qm.NAV.owner) .. ", dest " .. tostring(dest()) .. ")")
+
+-- R8-2. Guide me draws its route and fails, then the restored trip is refused: nothing stays drawn.
+fresh(nil)
+qm.NAV.sel = { [647] = { seq = 1, title = "MacKreel Moonshine" } }
+qm.NAV.seq = 1
+qm.NAV.Recalc("select")
+advance(1, 3)
+qm.GuideMe.toggle(33, "Wolves Across the Border")
+do
+    local G = qm.NAV.G
+    local oS = G.Start
+    local n = 0
+    G.Start = function(...)
+        n = n + 1
+        if n == 1 then
+            return oS(...)
+        end
+        return false, "refused by test"
+    end
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    PK.hookMap = function()
+        if n == 1 and qm.NAV.G.st and dest() ~= "MacKreel Moonshine (giver)" then
+            error("forced after draw", 0)
+        end
+    end
+    local started = qm.GuideMe.start()
+    PK.hookMap = oh
+    G.Start = oS
+    ok(started == false and n == 2, "refused trip: Guide me fails after drawing, then the trip re-route is refused (starts " .. n .. ")")
+end
+ok(qm.NAV.G.st == nil and qm.NAV.owner == nil, "refused trip: the failed Guide me route is not left drawn (drawn " .. tostring(qm.NAV.G.st ~= nil) .. ", dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+ok(selSeqs() == "647:1", "refused trip: the trip display shows the player's rows (sel " .. selSeqs() .. ")")
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")
