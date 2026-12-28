@@ -3194,6 +3194,124 @@ function Bridge.queueMarks()
     later(flushMarks)
 end
 
+local ROUTE_BLOCKED = "Clear Twinmap's route, then start Guide me again."
+
+local function routeReady()
+    return api.Has and api.Has("route") and me and type(me.Route) == "function"
+end
+
+local function routeStops()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding and type(GM.orderedStops) == "function") then
+        return nil
+    end
+    local stops = {}
+    for _, stop in ipairs(GM.orderedStops()) do
+        local map = tonumber(stop.map or stop.uiMapId)
+        local x, y = tonumber(stop.x), tonumber(stop.y)
+        local title = stop.qtitle or stop.title
+        if map and x and y and type(title) == "string" and title ~= "" then
+            if x > 1 then x = x / 100 end
+            if y > 1 then y = y / 100 end
+            if #title > 60 then
+                title = title:sub(1, 60)
+            end
+            stops[#stops + 1] = { map = map, x = x, y = y, title = title }
+            if #stops >= 30 then
+                break
+            end
+        end
+    end
+    if #stops == 0 then
+        return nil
+    end
+    return stops
+end
+
+local function sayRoute(msg)
+    if type(print) == "function" then
+        print("|cff88ccffQuestmeister|r " .. msg)
+    end
+end
+
+function Bridge.flushRoute()
+    Bridge.routeQueued = false
+    if not routeReady() then
+        return
+    end
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    local want = Bridge.routeWant
+    Bridge.routeWant = nil
+    if want == "clear" then
+        if type(me.ClearRoute) == "function" then
+            pcall(me.ClearRoute, me)
+        else
+            pcall(me.Route, me)
+        end
+        Bridge.routeOwned = false
+        return
+    end
+    if want ~= "set" then
+        return
+    end
+    local stops = routeStops()
+    if not stops then
+        return
+    end
+    local ok = me:Route({ stops = stops, next = 1 })
+    if ok == false then
+        if not Bridge.routeBlockedSaid then
+            Bridge.routeBlockedSaid = true
+            sayRoute(ROUTE_BLOCKED)
+        end
+        return
+    end
+    -- Twinmap leaves a route the player built in place and still returns true.
+    -- When the addon can see who owns the route, say so once.
+    if type(me.RouteOwner) == "function" then
+        local owner = me:RouteOwner()
+        if owner and owner ~= "" and owner ~= "Questmeister" then
+            if not Bridge.routeBlockedSaid then
+                Bridge.routeBlockedSaid = true
+                sayRoute(ROUTE_BLOCKED)
+            end
+            return
+        end
+    end
+    Bridge.routeOwned = true
+    Bridge.routeBlockedSaid = false
+end
+
+function Bridge.publishGuideRoute()
+    if not routeReady() then
+        return
+    end
+    Bridge.routeWant = "set"
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    Bridge.flushRoute()
+end
+
+function Bridge.clearGuideRoute()
+    if not routeReady() then
+        return
+    end
+    Bridge.routeWant = "clear"
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    Bridge.flushRoute()
+end
+
 function Bridge.refreshAll()
     Bridge.queueGuide()
     Bridge.queueMarks()
@@ -3347,6 +3465,9 @@ if type(CreateFrame) == "function" then
         if Bridge.combatWait then
             Bridge.combatWait = false
             Bridge.refreshAll()
+            if Bridge.routeQueued then
+                Bridge.flushRoute()
+            end
         end
     end)
 
@@ -3383,6 +3504,10 @@ if type(CreateFrame) == "function" then
         end
         if event == "PLAYER_ENTERING_WORLD" then
             Bridge.bindCharacter()
+            local GM = QM.GuideMe
+            if GM and GM.guiding then
+                Bridge.publishGuideRoute()
+            end
             local ready, why = Bridge.sessionReady()
             Bridge.setSurfaces(ready, why)
             Bridge.flushNow()

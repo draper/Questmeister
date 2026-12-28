@@ -231,6 +231,10 @@ function GM.bind()
             end
         end
         GM.wasGuiding = false
+        local bridge = QM.TwinmapBridge
+        if bridge and type(bridge.clearGuideRoute) == "function" then
+            pcall(bridge.clearGuideRoute)
+        end
     end
     if key then
         GM.boundChar = key
@@ -364,6 +368,10 @@ function GM.clear()
         end
     end
     GM.paint()
+    local bridge = QM.TwinmapBridge
+    if bridge and type(bridge.clearGuideRoute) == "function" then
+        pcall(bridge.clearGuideRoute)
+    end
     return true
 end
 
@@ -711,6 +719,10 @@ function GM.applyTrip(route)
     end
     GM.persist()
     GM.paint()
+    local bridge = QM.TwinmapBridge
+    if route and bridge and type(bridge.publishGuideRoute) == "function" then
+        pcall(bridge.publishGuideRoute)
+    end
     return true
 end
 
@@ -801,6 +813,10 @@ function GM.advance(qid)
             GM.guideTotal = 0
             GM.guideDone = 0
             GM.persist()
+            local bridge = QM.TwinmapBridge
+            if bridge and type(bridge.clearGuideRoute) == "function" then
+                pcall(bridge.clearGuideRoute)
+            end
             if NAV then
                 NAV.sel = {}
                 NAV.guideMe = nil
@@ -835,6 +851,10 @@ function GM.syncTrip()
     if GM.count() == 0 then
         GM.guiding = false
         GM.persist()
+        local bridge = QM.TwinmapBridge
+        if bridge and type(bridge.clearGuideRoute) == "function" then
+            pcall(bridge.clearGuideRoute)
+        end
         GM.paint()
         return
     end
