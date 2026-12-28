@@ -208,10 +208,21 @@ function GM.load()
     end
 end
 
+-- Guide me stopped guiding. A route it owned is no longer Guide me's: it is
+-- "auto" while still drawn, or nil when nothing is drawn. A player route stays.
+function NAV.GuideStopped()
+    if NAV and NAV.owner == "guide" then
+        NAV.SetOwner((NAV.G and NAV.G.st) and "auto" or nil)
+    end
+end
+
 function GM.clearLive()
     GM.picks = {}
     GM.order = {}
     GM.guiding = false
+    if NAV and NAV.GuideStopped then
+        NAV.GuideStopped()
+    end
     GM.guideTotal = 0
     GM.guideDone = 0
 end
@@ -234,9 +245,23 @@ local function syncExplicit()
     NAV.explicitNav = (NAV.owner == "player") or nil
 end
 
+-- Shape of the drawn route: stop index, stop count, and each stop's place.
+-- dropFlights removes stops without changing idx, so the count and places matter.
+function NAV.RouteShape()
+    local st = NAV.G and NAV.G.st
+    if not st then
+        return nil
+    end
+    local parts = { tostring(st.idx), tostring(#(st.stops or {})) }
+    for _, stop in ipairs(st.stops or {}) do
+        parts[#parts + 1] = tostring(stop.map) .. ":" .. tostring(stop.x) .. ":" .. tostring(stop.y) .. ":" .. tostring(stop.verb)
+    end
+    return table.concat(parts, "|")
+end
+
 function NAV.SetOwner(owner)
     NAV.owner = owner
-    NAV.routeIndex = NAV.G and NAV.G.st and NAV.G.st.idx or nil
+    NAV.routeIndex = NAV.RouteShape()
     syncExplicit()
 end
 
@@ -267,6 +292,10 @@ local function ownerFor(from)
     elseif from == "guide" then
         return "guide"
     elseif from == "auto" then
+        -- While Guide me guides, a trip route the merged trip sends is Guide me's route.
+        if GM.guiding then
+            return "guide"
+        end
         return "auto"
     end
     return "player"
@@ -316,14 +345,6 @@ function NAV.ReleasePlayerRoute(why)
     end
 end
 
--- A trip route replaced the player's route (select, reroute, accept).
-function NAV.TripTookRoute()
-    if NAV.owner == "player" then
-        NAV.SetOwner("auto")
-    end
-    NAV.PushTwinmapRoute()
-end
-
 function GM.bind()
     local key = GM.charKey()
     if GM.boundChar and key and GM.boundChar ~= key then
@@ -350,6 +371,11 @@ function GM.bind()
     GM.load()
     if GM.guiding then
         GM.applyTrip(false)
+        -- After a reload or login the owner is not saved. Guide me owns its trip
+        -- again unless a player route owns the drawn route.
+        if NAV and NAV.owner ~= "player" then
+            NAV.SetOwner("guide")
+        end
     elseif NAV and GM.boundChar then
         -- Leave a trip the player built by clicking rows. Only a Guide me
         -- trip is restored from the saved picks.
@@ -468,9 +494,10 @@ end
 
 function GM.clear()
     local wasGuiding = GM.guiding
+    local playerRoute = NAV and NAV.owner == "player" and NAV.G and NAV.G.st ~= nil
     GM.clearLive()
     GM.persist()
-    if wasGuiding and NAV then
+    if wasGuiding and NAV and not playerRoute then
         NAV.sel = {}
         if type(NAV.Recalc) == "function" then
             pcall(NAV.Recalc, "clear")
@@ -480,12 +507,10 @@ function GM.clear()
         end
     end
     GM.paint()
-    -- Guide me clear stops the drawn route. If that route was the player's,
-    -- the player no longer owns anything; do not resume Guide me over the clear.
-    if NAV and NAV.owner == "player" and not (NAV.G and NAV.G.st) then
-        NAV.SetOwner(nil)
+    -- A player route stays drawn; Twinmap keeps showing it.
+    if NAV then
+        NAV.PushTwinmapRoute()
     end
-    NAV.PushTwinmapRoute()
     return true
 end
 
@@ -843,10 +868,6 @@ function GM.applyTrip(route)
     end
     GM.persist()
     GM.paint()
-    local bridge = QM.TwinmapBridge
-    if route then
-        NAV.PushTwinmapRoute()
-    end
     return true
 end
 
@@ -877,6 +898,7 @@ function GM.start()
     local ok, why = GM.applyTrip(true)
     if not ok then
         GM.guiding = false
+        NAV.GuideStopped()
         GM.persist()
         return false, why
     end
@@ -938,6 +960,7 @@ function GM.advance(qid)
     if GM.guiding then
         if GM.count() == 0 then
             GM.guiding = false
+            NAV.GuideStopped()
             GM.guideTotal = 0
             GM.guideDone = 0
             GM.persist()
@@ -978,6 +1001,7 @@ function GM.syncTrip()
     GM.dropFinished()
     if GM.count() == 0 then
         GM.guiding = false
+        NAV.GuideStopped()
         GM.persist()
         local bridge = QM.TwinmapBridge
         if bridge and type(bridge.clearGuideRoute) == "function" then
@@ -1252,10 +1276,11 @@ if NAV and NAV.G and type(NAV.G.Start) == "function" then
         local origRefresh = G.refresh
         G.refresh = function(...)
             local r = origRefresh(...)
-            local idx = G.st and G.st.idx or nil
-            if idx ~= NAV.routeIndex then
-                NAV.routeIndex = idx
-                if NAV.owner == "player" then
+            local sig = NAV.RouteShape and NAV.RouteShape() or nil
+            if sig ~= NAV.routeIndex then
+                NAV.routeIndex = sig
+                -- While an entry point is starting a route, its commit sends once.
+                if NAV.owner == "player" and NAV.routeFrom == nil then
                     NAV.PushTwinmapRoute()
                 end
             end

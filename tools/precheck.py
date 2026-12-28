@@ -203,6 +203,7 @@ LUA_GATES = [
     "tools/test_faction_resolution.lua",
     "tools/test_nav_smoke.lua",
     "tools/test_review_regressions.lua",
+    "tools/test_harness_self.lua",
 ]
 if not lua_bin:
     check(False, "lua5.1 is available to run the nav and faction checks")

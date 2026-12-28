@@ -328,7 +328,7 @@ log = {}
 qm.NAV.OnRowClick({ questRow = { questID = 33, title = "Wolves Across the Border" } }, "LeftButton")
 advance(2, 5)
 ok(qm.NAV.owner == "auto", "select update: the selected trip owns the route (owner " .. tostring(qm.NAV.owner) .. ")")
-ok(sentAll() == "clear", "select update: Guide me off, Twinmap clears exactly the old player route (sent " .. sentAll() .. ")")
+ok(sentAll() == "set:Wolves Across the Border (objective 1)@1", "select update: Guide me off, Twinmap is sent exactly the selected trip route (sent " .. sentAll() .. ")")
 
 -- New 3. Guide me emptying its picks does not clear Twinmap while the player route is live.
 fresh(twinLog)
@@ -410,6 +410,101 @@ qm.GuideMe.applyTrip = origApply
 ok(qm.NAV.owner ~= "player", "failed resume: the player no longer owns the route (owner " .. tostring(qm.NAV.owner) .. ")")
 ok(sentAll() == "clear", "failed resume: Twinmap is sent exactly a clear (sent " .. sentAll() .. ")")
 
+
+-- Review 3 findings.
+local log3 = {}
+local function surf3()
+    return { SetAvailable = function() end, IsShown = function() return false end, Update = function() return true end, Set = function() return true end, Changed = function() end }
+end
+local twin3 = { v1 = {
+    version = 2, Has = function() return true end, IsConnected = function() return true end,
+    Register = function() return {
+        Panel = function() return surf3() end, Guide = function() return surf3() end, Marks = function() return surf3() end, Feed = function() return surf3() end,
+        Route = function(_, spec)
+            if spec == nil then log3[#log3 + 1] = "clear" else
+                local t = {}
+                for _, st in ipairs(spec.stops or {}) do t[#t + 1] = tostring(st.title) end
+                log3[#log3 + 1] = "set:" .. table.concat(t, "|") .. "@" .. tostring(spec.next)
+            end
+            return true
+        end,
+        ClearRoute = function() log3[#log3 + 1] = "clear" return true end,
+    } end,
+    On = function() end,
+} }
+local function sent3() return table.concat(log3, " ;; ") end
+local GUIDE3 = "set:The Princess Trapped|MacKreel Moonshine@1"
+local SPOT3 = "set:Map spot 21.0, 81.0 (Elwynn Forest)@1"
+
+-- R3-1. A trip recalc while Guide me guides keeps Guide me's route on Twinmap.
+fresh(twin3)
+guideOn()
+log3 = {}
+fire("QUEST_LOG_UPDATE")
+advance(2, 5)
+ok(qm.NAV.owner == "guide", "recalc: Guide me still owns the route after QUEST_LOG_UPDATE (owner " .. tostring(qm.NAV.owner) .. ")")
+ok(sent3() == GUIDE3, "recalc: QUEST_LOG_UPDATE sends exactly the Guide me trip (sent " .. sent3() .. ")")
+log3 = {}
+qm.NAV.Recalc("select")
+advance(1, 3)
+ok(qm.NAV.owner == "guide", "recalc: Guide me still owns the route after Recalc select (owner " .. tostring(qm.NAV.owner) .. ")")
+ok(sent3() == "", "recalc: Recalc select does not clear or replace the Guide me trip (sent " .. sent3() .. ")")
+
+-- R3-2. Reload with Guide me on sends the Guide me route to Twinmap.
+do
+    local saved = savedPicks()
+    saved.twinmapByChar["Knore-"].guideMe = true
+    TwinmapAPI = twin3
+    log3 = {}
+    login(saved)
+    fire("PLAYER_ENTERING_WORLD", true, true)
+    advance(2, 5)
+    ok(qm.GuideMe.guiding, "reload: Guide me is guiding after reload")
+    ok(qm.NAV.owner == "guide", "reload: Guide me owns the route after reload (owner " .. tostring(qm.NAV.owner) .. ")")
+    ok(sent3() == "set:The Princess Trapped@1 ;; set:The Princess Trapped@1", "reload: Twinmap is sent exactly the Guide me route (sent " .. sent3() .. ")")
+end
+
+-- R3-3. Stop list changes and skipped stops keep Twinmap's next on the right stop.
+fresh(twin3)
+guideOn()
+Questmeister.RouteTo({ { map = 1443, x = 0.21, y = 0.81, title = "A" }, { map = 1443, x = 0.3, y = 0.3, title = "B" }, { map = 1443, x = 0.4, y = 0.4, title = "C" } })
+advance(1, 3)
+local st = qm.NAV.G.st
+ok(st ~= nil and qm.NAV.owner == "player", "stop list: player owns the multi-stop route")
+st.stops[1].x, st.stops[1].y = nil, nil
+st.idx = 2
+log3 = {}
+qm.NAV.PushTwinmapRoute()
+ok(sent3() == "set:B|C@1", "stop list: a skipped earlier stop moves next to the current stop in the sent list (sent " .. sent3() .. ")")
+st.stops[1].x, st.stops[1].y = 0.21, 0.81
+st.idx = 1
+log3 = {}
+table.remove(st.stops, 2)
+qm.NAV.G.refresh()
+ok(sent3() == "set:A|C@1", "stop list: removing a stop without changing the index re-sends the route (sent " .. sent3() .. ")")
+
+-- R3-4. When Guide me stops guiding, its owner does not stay "guide".
+fresh(twin3)
+guideOn()
+qm.GuideMe.advance(642)
+qm.GuideMe.advance(647)
+advance(1, 3)
+ok(not qm.GuideMe.guiding, "guide end: Guide me stopped guiding")
+ok(qm.NAV.owner ~= "guide", "guide end: owner is no longer guide (owner " .. tostring(qm.NAV.owner) .. ")")
+
+-- R3-5. Guide me clear leaves a player route drawn.
+fresh(twin3)
+guideOn()
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+log3 = {}
+qm.GuideMe.clear()
+advance(1, 3)
+ok(isSpot() and qm.NAV.owner == "player", "guide clear: the player route stays drawn (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+ok(sent3() == SPOT3, "guide clear: Twinmap is sent exactly the player route (sent " .. sent3() .. ")")
+
+-- R3-6. Loading the shared harness does not run its self-test assertions.
+ok(type(harnessSelfTest) == "function", "harness: the self-test is a function that is not run on load")
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")

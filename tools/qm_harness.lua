@@ -500,6 +500,7 @@ function chatHas(s)
 end
 
 -- ---------------------------------------------------------------- FR-1: map click
+function harnessSelfTest()
 ok(type(host._scripts.hookOnMouseDown) == "function" and type(host._scripts.hookOnMouseUp) == "function",
     "map click: post-hooks on the canvas container (HookScript), nothing replaced")
 ok(host._scripts.OnMouseUp == nil and host._scripts.OnMouseDown == nil, "map click: the container's own scripts are not set by Questmeister")
@@ -689,5 +690,4 @@ do
     ok(seen.navrec == "on", "slash: 'navrec on' reaches G.RecordCommand as 'on' (got " .. tostring(seen.navrec) .. ")")
     Gx.Command, Gx.NpcCommand, Gx.RecordCommand, qm.ZF.zoneFeedExplain = keep[1], keep[2], keep[3], keep[4]
 end
-
-
+end

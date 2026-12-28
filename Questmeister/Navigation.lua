@@ -857,11 +857,6 @@ function NAV.sendRoute(stops, sig, reason)
     if NAV.RouteCommit then
         NAV.RouteCommit("auto", accepted == true)
     end
-    if accepted and (reason == "select" or reason == "reroute" or reason == "accept") and NAV.TripTookRoute then
-        NAV.TripTookRoute()
-    elseif accepted then
-        NAV.PushTwinmapRoute()
-    end
     if accepted then
         local firstChanged = NAV.routedFirst ~= stops[1].title
         NAV.routedSig = sig

@@ -3306,9 +3306,17 @@ function Bridge.flushRoute()
     local nav = QM.NAV
     local GM = QM.GuideMe
     if nav and nav.owner == "player" and nav.G and nav.G.st then
-        local stops = explicitStops()
+        local stops, nextIdx = explicitStops()
         if stops then
-            sendOwned(stops, tonumber(nav.G.st.idx) or 1)
+            sendOwned(stops, nextIdx)
+        end
+        return
+    end
+    if nav and nav.owner == "auto" and nav.G and nav.G.st and not (GM and GM.guiding) then
+        -- A route left drawn after Guide me stopped still shows in Twinmap.
+        local stops, nextIdx = explicitStops()
+        if stops then
+            sendOwned(stops, nextIdx)
         end
         return
     end
@@ -3328,7 +3336,9 @@ local function explicitStopsBody()
         return nil
     end
     local stops = {}
-    for _, stop in ipairs(nav.G.st.stops or {}) do
+    local idx = tonumber(nav.G.st.idx) or 1
+    local nextIdx = nil
+    for i, stop in ipairs(nav.G.st.stops or {}) do
         local map = tonumber(stop.map)
         local x, y = tonumber(stop.x), tonumber(stop.y)
         local title = stop.title
@@ -3342,6 +3352,10 @@ local function explicitStopsBody()
                 title = title:sub(1, 60)
             end
             stops[#stops + 1] = { map = map, x = x, y = y, title = title }
+            -- The current stop, or the next sent stop after it, is Twinmap's next.
+            if nextIdx == nil and i >= idx then
+                nextIdx = #stops
+            end
             if #stops >= 30 then
                 break
             end
@@ -3350,7 +3364,10 @@ local function explicitStopsBody()
     if #stops == 0 then
         return nil
     end
-    return stops
+    if nextIdx == nil then
+        nextIdx = #stops
+    end
+    return stops, nextIdx
 end
 
 explicitStops = explicitStopsBody
