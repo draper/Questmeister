@@ -147,10 +147,32 @@ end
 
 Questmeister = Questmeister or {}
 
+local function stopWhy(a)
+    if type(a) ~= "table" then
+        return "no map or coordinates for that stop"
+    end
+    local questID = a.questID or a.questId or a.quest
+    if questID ~= nil and a.map == nil and a.x == nil and a[1] == nil then
+        return "no giver location for quest " .. tostring(questID)
+    end
+    local list = a[1] ~= nil and a or { a }
+    for _, item in ipairs(list) do
+        if type(item) == "table" then
+            local map = item.map or item.uiMapID or item.mapID
+            if map == nil or item.x == nil or item.y == nil then
+                return "no map or coordinates for " .. tostring(item.title or item.name or "that stop")
+            end
+        elseif type(item) == "number" then
+            return "no giver location for quest " .. tostring(item)
+        end
+    end
+    return "no map or coordinates for that stop"
+end
+
 function Questmeister.RouteTo(a, b, c, d)
     local stops = resolveStops(a, b, c, d)
     if not stops or #stops == 0 then
-        return nil, "no stop to route"
+        return nil, stopWhy(a)
     end
     local nav = QM.NAV
     if nav and nav.G and type(nav.G.Start) == "function" then
@@ -173,12 +195,15 @@ function Questmeister.RouteTo(a, b, c, d)
             end
             return true
         end
-        return false, tostring(why or "native guide could not start that route")
+        return false, tostring(why or "the guide could not start that route")
     end
     if nav and nav.PK and type(nav.PK.RouteToSpot) == "function" and #stops == 1 then
         local s = stops[1]
         local ok = nav.PK.RouteToSpot(s.map, s.x, s.y, s.title)
-        return ok and true or false, ok and nil or "could not route to spot"
+        if ok then
+            return true
+        end
+        return false, "could not route to that spot"
     end
     return nil, "native navigation is not ready"
 end

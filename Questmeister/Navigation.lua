@@ -798,7 +798,10 @@ function NAV.Recalc(reason)
         parts[#parts + 1] = string.format("%s@%s:%.3f,%.3f", table.concat(s.quests or {}, "+"), tostring(s.map), s.x or 0, s.y or 0)
     end
     local sig = table.concat(parts, ">")
-    if #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
+    if NAV.guideMeHoldRoute then
+        -- Guide me rebuilds the trip here and starts the route itself, so the
+        -- guide is replaced once and Next step is printed once.
+    elseif #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
     elseif #stops == 0 then
         if NAV.routedSig and NAV.G and NAV.G.Stop then

@@ -619,15 +619,22 @@ function GM.applyTrip(route)
     end
     local routed = false
     if type(NAV.Recalc) == "function" then
-        -- "log" rebuilds the trip. "select" would start the guide here, and the
-        -- route call below would start it again and print Next step twice.
+        -- Rebuild the trip without starting the guide. Guide me starts it once
+        -- below, even when an earlier route is still live.
+        NAV.guideMeHoldRoute = true
         local rok, rerr = pcall(NAV.Recalc, "log")
+        NAV.guideMeHoldRoute = nil
         if not rok then
             say("Guide me could not rebuild the trip: " .. tostring(rerr))
         end
     end
-    local guideLive = NAV.G and type(NAV.G.Active) == "function" and NAV.G.Active()
-    if route and stops[1] and not (guideLive and NAV.routedSig) and Questmeister and type(Questmeister.RouteTo) == "function" then
+    if route and not stops[1] then
+        return false, "Guide me has no first stop to route."
+    end
+    if route and (not Questmeister or type(Questmeister.RouteTo) ~= "function") then
+        return false, "the route function is not ready"
+    end
+    if route and stops[1] and Questmeister and type(Questmeister.RouteTo) == "function" then
         local pts = {}
         for _, stop in ipairs(stops) do
             local verb = stop.verb
@@ -649,8 +656,12 @@ function GM.applyTrip(route)
             return false, "Guide me route failed: " .. tostring(accepted)
         end
         if not accepted then
-            say(tostring(why or "Guide me could not draw the route."))
-            return false, tostring(why or "Guide me could not draw the route.")
+            local reason = why
+            if reason == nil or reason == "" then
+                reason = "the guide refused the route and gave no reason"
+            end
+            say(tostring(reason))
+            return false, tostring(reason)
         end
         routed = true
         local PK = NAV.PK
@@ -660,7 +671,7 @@ function GM.applyTrip(route)
         end
     end
     if route and not routed then
-        return false, "Guide me could not draw the route."
+        return false, "Guide me did not start the route."
     end
     if not (NAV.trip and NAV.trip.stops and NAV.trip.stops[1]) then
         return false, "Guide me found no stop for the picked quests."

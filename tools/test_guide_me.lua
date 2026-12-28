@@ -488,6 +488,40 @@ GM.clear()
 local noPick, noPickWhy = GM.start()
 ok(noPick == false and noPickWhy == "Pick quests first.", "Guide me with nothing picked says to pick quests first")
 
+-- A guide already running must be replaced by the new picked order.
+GM.clear()
+NAV.sel = {}
+NAV.trip = { stops = {} }
+logRows[33] = { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" }
+NAV.byID = { [33] = logRows[33] }
+stops[33] = { map = 1429, x = 0.42, y = 0.58, title = "Wolves Across the Border" }
+stops[901] = { map = 1417, x = 0.90, y = 0.90, title = "Northfold Manor" }
+here.map, here.x, here.y = 1429, 0.40, 0.60
+NAV.routedSig = "earlier-route"
+NAV.G.Active = function() return true end
+GM.toggle(901, "Northfold Manor")
+GM.toggle(33, "Wolves Across the Border")
+recalcN, routeN = 0, 0
+local liveStarted, liveWhy = GM.start()
+ok(liveStarted == true, "Guide me retargets while a guide is already live (" .. tostring(liveWhy) .. ")")
+ok(routeN >= 1, "Guide me replaces the live route")
+ok(NAV.trip.stops[1] and NAV.trip.stops[1].questID == 33, "Next step is the nearest pick")
+ok(Questmeister.lastRoute and Questmeister.lastRoute[1] and Questmeister.lastRoute[1].quest == 33,
+    "the replaced route starts at the nearest pick")
+
+local realRoute = Questmeister.RouteTo
+Questmeister.RouteTo = function()
+    return false, "the guide refused that route"
+end
+GM.guiding = false
+local refused, refusedWhy = GM.start()
+ok(refused == false and refusedWhy == "the guide refused that route",
+    "a refused route returns the specific reason")
+ok(refusedWhy ~= "Guide me could not draw the route.", "a refused route does not use the generic line")
+Questmeister.RouteTo = realRoute
+NAV.G.Active = nil
+NAV.routedSig = nil
+
 local lanes = io.open(REPO .. "/Questmeister/Lanes.lua", "rb")
 local lanesSrc = lanes:read("*a")
 lanes:close()
