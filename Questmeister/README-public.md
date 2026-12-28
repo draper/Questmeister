@@ -38,6 +38,8 @@ Questmeister ships its own built-in quest database, road network and flight path
 
 Twinmap does not add the Questmeister panel by itself. In the Twinmap app, open Edit layout, then Add panel, then From your addons, then Questmeister. Add Guide and Next stop as well. Guide shows the Trip Guide. Next stop is Twinmap's own route panel.
 
+The Questmeister panel follows the game. Next step is the same lead step as the in-game tracker. Turn In and Questing list the same quests as the game lanes. The Zones and Global tabs set Pick Up, and the All zones box follows that tab. An active trip shows in the Trip figure. Twinmap's own Next stop plate stays Twinmap's route, and Questmeister does not fill it.
+
 ## Commands
 
 - `/questmeister quests` or `/qm quests`: open Three Lanes
