@@ -229,13 +229,26 @@ ok(Rec.Active().samples[2].aura == "pack", "Pack is stored from the aura name wh
 buffs = { { name = "Speed", spellId = 2379 } }
 now = 402
 Rec.Tick()
-ok(Rec.Active().samples[3].aura == "potion", "the Speed buff from a Swiftness Potion is stored")
+ok(Rec.Active().samples[3].aura == "potion", "spell ID 2379 stores the Swiftness Potion buff")
+buffs = { { name = "Speed" } }
+now = 402.5
+Rec.Tick()
+ok(Rec.Active().samples[4].aura == "", "the bare name Speed is not treated as a potion")
+buffs = { { name = "Swiftness" } }
+now = 402.7
+Rec.Tick()
+ok(Rec.Active().samples[5].aura == "", "the bare name Swiftness is not treated as a potion")
+buffs = { { name = "Swiftness Potion" } }
+now = 402.9
+Rec.Tick()
+ok(Rec.Active().samples[6].aura == "potion", "the name Swiftness Potion is stored")
 QM.NAV.G.st.reached = true
 now = 403
 Rec.Tick()
 local cheetah = QUESTMEISTER_DB.travelRecord.legs[1]
-ok(cheetah and cheetah.buffFrac == 1, "a fully buffed leg stores buff fraction 1")
+ok(cheetah and cheetah.buffFrac and cheetah.buffFrac > 0 and cheetah.buffFrac < 1, "a mixed buffed leg stores a partial buff fraction")
 ok(cheetah.medianSpeed == 9.1, "a Cheetah leg stores the median buffed speed")
+ok(cheetah.samples[4].aura == "" and cheetah.samples[5].aura == "", "bare Speed and Swiftness names stay untagged on the saved leg")
 
 local slash = assert(io.open(ROOT .. "/Slash.lua", "rb")):read("*a")
 ok(slash:match("travelrec %[on|off|clear%]"), "the unknown-command help line lists travelrec")

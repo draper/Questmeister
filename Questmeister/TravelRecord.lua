@@ -33,9 +33,7 @@ local AURA_BY_NAME = {
     ["travel form"] = "travel",
     ["cheetah form"] = "cheetahform",
     ["swiftness potion"] = "potion",
-    ["swiftness"] = "potion",
     ["potion of speed"] = "potion",
-    ["speed"] = "potion",
 }
 QM.TravelRecord = Rec
 
