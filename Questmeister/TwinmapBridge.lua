@@ -153,7 +153,16 @@ local function stopBelongsHere(stop, st)
     return true
 end
 
+local guideMeNext
+
 function Bridge.activeStop()
+    local GM = QM.GuideMe
+    if GM and GM.guiding and guideMeNext then
+        local step = guideMeNext()
+        if step and step.stop then
+            return step.stop, nil
+        end
+    end
     local st = guideState()
     if st and type(st.stops) == "table" then
         local stop = st.stops[st.idx or 1]
@@ -185,13 +194,42 @@ local function stopTitle(stop, index)
     return clip(stop.qtitle or stop.title or ("Stop " .. tostring(index or 1)), GUIDE_TITLE_MAX)
 end
 
+local function guideMeStops()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding and type(GM.order) == "table") then
+        return nil
+    end
+    if type(GM.dropFinished) == "function" then
+        GM.dropFinished()
+    end
+    local stops = {}
+    for _, qid in ipairs(GM.order) do
+        local rec = GM.picks and GM.picks[qid]
+        if rec then
+            local stop = type(GM.stopFor) == "function" and GM.stopFor(qid, rec.title) or nil
+            if stop then
+                stop.qtitle = rec.title or stop.qtitle
+                stops[#stops + 1] = stop
+            end
+        end
+    end
+    if #stops == 0 then
+        return nil
+    end
+    return stops
+end
+
 local function guideSteps()
     local st = guideState()
-    local stops
-    if st and type(st.stops) == "table" and #st.stops > 0 then
-        stops = st.stops
+    local stops = guideMeStops()
+    if not stops then
+        if st and type(st.stops) == "table" and #st.stops > 0 then
+            stops = st.stops
+        else
+            stops = tripStops()
+        end
     else
-        stops = tripStops()
+        st = nil
     end
     local currentStop = stops[st and (st.idx or 1) or 1]
     if currentStop and not stopBelongsHere(currentStop, st) then
@@ -2577,9 +2615,44 @@ function Bridge.lodestarLead()
     }
 end
 
+function guideMeNext()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding) then
+        return nil
+    end
+    if type(GM.dropFinished) == "function" then
+        GM.dropFinished()
+    end
+    local qid = GM.order and GM.order[1]
+    local rec = qid and GM.picks and GM.picks[qid]
+    if not (qid and rec) then
+        return nil
+    end
+    local stop = type(GM.stopFor) == "function" and GM.stopFor(qid, rec.title) or nil
+    local row = NAV and NAV.byID and NAV.byID[qid] or nil
+    local kind = stop and (stop.kind2 or stop.verb) or (row and "obj" or "pick")
+    return {
+        qid = qid,
+        title = rec.title or (stop and (stop.qtitle or stop.title)) or ("Quest " .. tostring(qid)),
+        action = actionWord(kind),
+        zone = stopZone(stop, row),
+        xp = xpForQuest(qid),
+        place = stop and Bridge.place(stop.map, stop.x, stop.y, false) or nil,
+        stop = stop,
+        row = row,
+        source = "guide-me",
+    }
+end
+
 function Bridge.nextStep()
     if not Bridge.sessionReady() then
         return nil
+    end
+    -- While Guide me is on, the first remaining pick is Next step. A completed
+    -- step, the Lodestar lead, and the optimizer do not override it.
+    local guided = guideMeNext()
+    if guided then
+        return guided
     end
     -- Next step comes from this character's live trip, guide, turn-ins, log,
     -- and pickups. A leftover map pin or waypoint-addon pin is never a source.

@@ -414,6 +414,15 @@ for _, block in ipairs(guidedBlocks) do
 end
 ok(type(nextNote) == "string" and nextNote:find("Picked 1 of 2", 1, true), "Next step says Picked 1 of 2 while guiding")
 ok(tripValue == "Stop 1 of 2", "Trip says Stop 1 of 2 while guiding")
+local nextTitle
+for _, block in ipairs(guidedBlocks) do
+    if block.type == "list" and block.key == "next-step" and block.rows and block.rows[1] and block.rows[1].what then
+        nextTitle = block.rows[1].what.text
+    end
+end
+local firstPick = NAV.trip.stops[1] and (NAV.trip.stops[1].qtitle or NAV.trip.stops[1].title)
+ok(type(nextTitle) == "string" and firstPick and nextTitle:find(firstPick, 1, true),
+    "Next step names the first Guide me pick")
 
 local manyQuestGroups = {}
 for i = 1, 21 do
@@ -521,6 +530,53 @@ ok(refusedWhy ~= "Guide me could not draw the route.", "a refused route does not
 Questmeister.RouteTo = realRoute
 NAV.G.Active = nil
 NAV.routedSig = nil
+
+-- A completed step must not stay on Next step after Guide me starts.
+GM.clear()
+NAV.sel = {}
+NAV.trip = {
+    stops = {
+        { map = 1429, x = 0.10, y = 0.10, title = "Completed Bike", qtitle = "Completed Bike", questID = 18, kind2 = "turn" },
+    },
+}
+NAV.G.st = {
+    idx = 1,
+    qid = 18,
+    stage = "turnin",
+    stops = {
+        { map = 1429, x = 0.10, y = 0.10, title = "Completed Bike", qtitle = "Completed Bike", questID = 18, verb = "turnin" },
+    },
+}
+completed[18] = true
+logRows[18] = nil
+logRows[33] = { questID = 33, title = "Wolves Across the Border", zone = "Elwynn Forest" }
+NAV.byID = { [33] = logRows[33] }
+stops[33] = { map = 1429, x = 0.42, y = 0.58, title = "Wolves Across the Border" }
+stops[901] = { map = 1417, x = 0.90, y = 0.90, title = "Northfold Manor" }
+here.map, here.x, here.y = 1429, 0.40, 0.60
+GM.toggle(901, "Northfold Manor")
+GM.toggle(33, "Wolves Across the Border")
+local staleStarted, staleWhy = GM.start()
+ok(staleStarted == true, "Guide me starts over a completed step (" .. tostring(staleWhy) .. ")")
+local staleStep = B.nextStep()
+ok(staleStep and staleStep.qid == 33, "Next step drops the completed step and uses the first Guide me pick")
+ok(staleStep and staleStep.title ~= "Completed Bike", "Next step no longer names the completed step")
+local staleBlocks = pdef.build()
+local staleTitle
+for _, block in ipairs(staleBlocks) do
+    if block.type == "list" and block.key == "next-step" and block.rows and block.rows[1] and block.rows[1].what then
+        staleTitle = block.rows[1].what.text
+    end
+end
+ok(type(staleTitle) == "string" and staleTitle:find("Wolves Across the Border", 1, true),
+    "the Twinmap panel Next step shows the first Guide me pick")
+ok(type(staleTitle) == "string" and not staleTitle:find("Completed Bike", 1, true),
+    "the Twinmap panel Next step does not keep the completed step")
+local staleGuide = mock.guides.trip and mock.guides.trip.def and mock.guides.trip.def.guide and mock.guides.trip.def.guide()
+ok(staleGuide and staleGuide.steps and staleGuide.steps[1] and tostring(staleGuide.steps[1].title):find("Wolves", 1, true),
+    "the Twinmap Guide starts at the first Guide me pick")
+NAV.G.st = nil
+completed[18] = nil
 
 local lanes = io.open(REPO .. "/Questmeister/Lanes.lua", "rb")
 local lanesSrc = lanes:read("*a")

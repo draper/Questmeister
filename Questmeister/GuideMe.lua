@@ -664,6 +664,9 @@ function GM.applyTrip(route)
             return false, tostring(reason)
         end
         routed = true
+        if NAV.LS then
+            NAV.LS.chosen = stops[1].questID
+        end
         local PK = NAV.PK
         if PK and type(PK.setSelection) == "function" then
             local stage = pts[1].verb == "pickup" and "pickup" or (pts[1].verb == "turnin" and "turnin" or "questing")
