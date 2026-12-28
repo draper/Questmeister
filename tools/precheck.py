@@ -193,5 +193,37 @@ if luac_bin:
 else:
     check(False, "luac5.1 is available to audit SETGLOBAL writes")
 
+
+# Lua checks that must pass before a build: an explicit player route stays
+# while Guide me is guiding, faction resolution keeps Horde picks at 0 for an
+# Alliance character, and /qm nav 21 81 in Desolace draws a route.
+lua_bin = which("lua5.1") or which("lua")
+LUA_GATES = [
+    "tools/test_explicit_nav.lua",
+    "tools/test_faction_resolution.lua",
+    "tools/test_nav_smoke.lua",
+]
+if not lua_bin:
+    check(False, "lua5.1 is available to run the nav and faction checks")
+else:
+    for rel in LUA_GATES:
+        path = os.path.join(ROOT, rel)
+        if not os.path.isfile(path):
+            check(False, rel + " exists")
+            continue
+        try:
+            run = subprocess.run([lua_bin, path, ROOT], cwd=ROOT, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, timeout=600)
+            out = run.stdout or ""
+            good = run.returncode == 0 and "failed=0" in out
+        except (OSError, subprocess.TimeoutExpired) as err:
+            out = str(err)
+            good = False
+        check(good, rel + " passes")
+        if not good:
+            for line in out.splitlines():
+                if line.startswith("FAIL") or line.startswith("RESULT") or "error" in line.lower():
+                    print("  " + line)
+
 print("precheck: %d passed, %d failed" % (passed, len(problems)))
 sys.exit(1 if problems else 0)

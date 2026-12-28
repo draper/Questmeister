@@ -1180,7 +1180,7 @@ end
 
 -- Route to a map spot, the same way a pick starts a route. Another zone or another continent
 -- works like a cross-zone pick (head to the zone, flight legs when on, the far-continent note).
-function PK.RouteToSpot(map, x, y)
+local function routeToSpotInner(map, x, y, title)
     map, x, y = asNumber(map), tonumber(x), tonumber(y)
     if not (map and x and y) or x < 0 or x > 1 or y < 0 or y > 1 then
         NAV.P("map click: no map spot under the cursor, no route built.")
@@ -1201,6 +1201,18 @@ function PK.RouteToSpot(map, x, y)
     PK.lastSpot = { map = zm, x = zx, y = zy, from = map }
     PK.Pick(1)
     return PK.chosen == 1
+end
+
+function PK.RouteToSpot(...)
+    local own = not (NAV.guideRouteCall or NAV.tripRouteCall)
+    if own and NAV.ExplicitNavBegin then
+        NAV.ExplicitNavBegin()
+    end
+    local ok = routeToSpotInner(...)
+    if own and NAV.ExplicitNavEnd then
+        NAV.ExplicitNavEnd(ok and true or false)
+    end
+    return ok
 end
 
 -- What the click hooks have seen, for /questmeister nav mapclick (0.2.7.5).

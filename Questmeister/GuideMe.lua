@@ -216,6 +216,44 @@ function GM.clearLive()
     GM.guideDone = 0
 end
 
+-- An explicit player route (/qm nav x y, RouteTo, a map pin or a picked route)
+-- wins over Guide me until the player clears it or arrives. Rebuilds such as
+-- PLAYER_ENTERING_WORLD, quest log changes and pick roll-off must not replace it.
+function NAV.ExplicitNavBegin()
+    if not NAV then return end
+    NAV.explicitNavDepth = (NAV.explicitNavDepth or 0) + 1
+end
+
+function NAV.ExplicitNavEnd(started)
+    if not NAV then return end
+    NAV.explicitNavDepth = math.max(0, (NAV.explicitNavDepth or 0) - 1)
+    if started then
+        NAV.explicitNav = true
+    end
+end
+
+function NAV.ExplicitNavHeld()
+    return NAV ~= nil and NAV.explicitNav == true
+end
+
+-- The explicit route is gone (cleared or arrived): Guide me takes over again.
+function NAV.ExplicitNavRelease()
+    if not NAV or not NAV.explicitNav then
+        return
+    end
+    if (NAV.explicitNavDepth or 0) > 0 or NAV.explicitNavResuming then
+        return
+    end
+    NAV.explicitNav = nil
+    if GM.guiding and GM.count() > 0 then
+        NAV.explicitNavResuming = true
+        NAV.guideUserRoute = true
+        pcall(GM.applyTrip, true)
+        NAV.guideUserRoute = nil
+        NAV.explicitNavResuming = nil
+    end
+end
+
 function GM.bind()
     local key = GM.charKey()
     if GM.boundChar and key and GM.boundChar ~= key then
@@ -348,6 +386,10 @@ function GM.toggle(qid, title)
     end
     GM.persist()
     if GM.guiding then
+        -- A pick change by the player is a Guide me request.
+        if NAV then
+            NAV.explicitNav = nil
+        end
         GM.applyTrip(true)
     end
     GM.paint()
@@ -672,6 +714,10 @@ function GM.applyTrip(route)
     if route and (not Questmeister or type(Questmeister.RouteTo) ~= "function") then
         return false, "the route function is not ready"
     end
+    if route and NAV.explicitNav and not NAV.guideUserRoute then
+        -- An explicit player route is active; Guide me waits until it ends.
+        route = false
+    end
     if route and stops[1] and Questmeister and type(Questmeister.RouteTo) == "function" then
         local pts = {}
         for _, stop in ipairs(stops) do
@@ -688,7 +734,9 @@ function GM.applyTrip(route)
                 quest = stop.questID, verb = verb,
             }
         end
+        NAV.guideRouteCall = true
         local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
+        NAV.guideRouteCall = nil
         if not tok then
             say("Guide me route failed: " .. tostring(accepted))
             return false, "Guide me route failed: " .. tostring(accepted)
@@ -741,6 +789,10 @@ end
 function GM.start()
     if GM.count() == 0 then
         return false, "Pick quests first."
+    end
+    -- The player asked for Guide me, so it replaces an explicit route.
+    if NAV then
+        NAV.explicitNav = nil
     end
     GM.guiding = true
     GM.wasGuiding = true
@@ -1093,3 +1145,44 @@ if type(CreateFrame) == "function" then
 end
 
 GM.bind()
+
+-- When the player stops an explicit route, Guide me resumes if it is guiding.
+-- explicit player route is active.
+if NAV and NAV.G and type(NAV.G.Start) == "function" then
+    local G = NAV.G
+    local origStop = G.Stop
+    G.Stop = function(quiet, ...)
+        local had = G.st ~= nil
+        local r = origStop(quiet, ...)
+        -- "/qm nav stop" stops the guide out loud; a step change or a
+        -- replacement stops it quietly.
+        if had and quiet == false and NAV.explicitNav and (NAV.explicitNavDepth or 0) == 0 then
+            NAV.ExplicitNavRelease()
+        end
+        return r
+    end
+    if type(G.Finish) == "function" then
+        local origFinish = G.Finish
+        G.Finish = function(...)
+            local was = NAV.explicitNav
+            local a, b, c = origFinish(...)
+            if was then
+                NAV.ExplicitNavRelease()
+            end
+            return a, b, c
+        end
+    end
+end
+
+if NAV and NAV.PK and type(NAV.PK.Clear) == "function" then
+    local PK = NAV.PK
+    local origClear = PK.Clear
+    PK.Clear = function(...)
+        local was = NAV.explicitNav
+        local a, b, c = origClear(...)
+        if was then
+            NAV.ExplicitNavRelease()
+        end
+        return a, b, c
+    end
+end

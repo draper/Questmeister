@@ -169,7 +169,7 @@ local function stopWhy(a)
     return "no map or coordinates for that stop"
 end
 
-function Questmeister.RouteTo(a, b, c, d)
+local function routeToInner(a, b, c, d)
     local stops = resolveStops(a, b, c, d)
     if not stops or #stops == 0 then
         return nil, stopWhy(a)
@@ -216,3 +216,20 @@ QM.asNumber = asNumber
 QM.firstId = firstId
 QM.normalizePoint = normalizePoint
 QM.questGiverStop = questGiverStop
+
+function Questmeister.RouteTo(a, b, c, d)
+    local nav = QM.NAV
+    local gm = QM.GuideMe
+    local fromGuide = nav and (nav.guideRouteCall or nav.tripRouteCall or (nav.explicitNavDepth or 0) > 0)
+    if nav and not fromGuide and nav.ExplicitNavBegin then
+        nav.ExplicitNavBegin()
+    end
+    if nav and nav.explicitNav and nav.guideRouteCall and not nav.guideUserRoute then
+        return false, "an explicit route is active"
+    end
+    local ok, why = routeToInner(a, b, c, d)
+    if nav and not fromGuide and nav.ExplicitNavEnd then
+        nav.ExplicitNavEnd(ok == true)
+    end
+    return ok, why
+end
