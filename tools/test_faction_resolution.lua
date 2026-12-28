@@ -1,9 +1,5 @@
 -- Faction resolution: Alliance known, unknown then Alliance, and a faction change, with 0 Horde picks.
 -- Usage: lua5.1 tools/test_faction_resolution.lua <repo>
--- Stubbed Lua 5.1 test for 0.2.7.4: FR-1 (shift + left click on the open world map routes to that spot)
--- and FR-2 (shift + left click on a quest row shows its full text, lookup order log, Outside, ForeverDB).
--- Same stubs and real map regions as the other stubbed tests.
--- Usage: lua5.1 tools/test_mapclick_text.lua <repo>   (repo holds Questmeister/)
 
 local REPO = arg[1] or "."
 local now = 1000
@@ -754,9 +750,12 @@ local function checkAlliance(label)
     ok(hordeGuideStops() == 0, label .. ": 0 Horde Guide me stops (got " .. hordeGuideStops() .. ")")
     local ziz = qm.Data.Own.Facts(1483)
     local E = qm.Logic and qm.Logic.Eligible
-    if E and ziz then
+    ok(E ~= nil and type(E.Check) == "function" and ziz ~= nil, label .. ": the eligibility check is available")
+    if E and type(E.Check) == "function" and ziz then
         local allowed = E.Check({ id = 1483, faction = ziz.faction, races = ziz.races, classes = ziz.classes }, { level = 30, faction = side, race = race, class = "SHAMAN" }, { inLog = false })
         ok(allowed == false, label .. ": Horde quest 1483 is not eligible")
+    else
+        ok(false, label .. ": Horde quest 1483 is not eligible")
     end
 end
 
@@ -769,19 +768,22 @@ checkAlliance("known Alliance")
 -- 2. Faction unknown at login, then Alliance arrives.
 faction, race = nil, nil
 login(nil)
-advance(1, 10)
+advance(1, 20)
 local _, nU, hordeU = hordeInFeed()
+ok(nU > 0, "unknown faction: the feed lists quests (" .. tostring(nU) .. ")")
 ok(hordeU == 0, "unknown faction: 0 Horde quests in the feed (got " .. tostring(hordeU) .. " of " .. tostring(nU) .. ")")
 local zizU = qm.Data.Own.Facts(1483)
 local EU = qm.Logic and qm.Logic.Eligible
-if EU and zizU then
+ok(EU ~= nil and type(EU.Check) == "function" and zizU ~= nil, "unknown faction: the eligibility check is available")
+if EU and type(EU.Check) == "function" and zizU then
     ok(EU.Check({ id = 1483, faction = zizU.faction, races = zizU.races, classes = zizU.classes }, { level = 30, faction = qm.ZF.zoneFeedPlayerIdentity(), race = nil, class = "SHAMAN" }, { inLog = false }) == false, "unknown faction: Horde quest 1483 is not eligible")
+else
+    ok(false, "unknown faction: Horde quest 1483 is not eligible")
 end
 faction, race = "Alliance", "Dwarf"
 fire("PLAYER_ENTERING_WORLD", false, false)
+fire("QUEST_LOG_UPDATE")
 advance(1, 20)
-if qm.Data.Game and qm.Data.Game.RefreshFaction then pcall(qm.Data.Game.RefreshFaction) end
-advance(1, 5)
 checkAlliance("unknown then Alliance")
 
 -- 3. Faction change: Horde character, then Alliance in the same session.
@@ -791,9 +793,10 @@ advance(1, 20)
 local _, _, hordeH = hordeInFeed()
 ok(qm.ZF.zoneFeedPlayerIdentity() == "H", "faction change: starts as Horde")
 faction, race = "Alliance", "Dwarf"
-if qm.Data.Game and qm.Data.Game.RefreshFaction then pcall(qm.Data.Game.RefreshFaction) end
-if qm.GuideMe and qm.GuideMe.bind then pcall(qm.GuideMe.bind) end
+-- Only game events: the addon must notice the faction change by itself.
 fire("PLAYER_ENTERING_WORLD", false, false)
+fire("QUEST_LOG_UPDATE")
+fire("ZONE_CHANGED_NEW_AREA")
 advance(1, 20)
 checkAlliance("Horde then Alliance")
 

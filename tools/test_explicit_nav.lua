@@ -1,9 +1,5 @@
 -- Explicit player nav wins over Guide me rebuilds until cleared or arrived.
 -- Usage: lua5.1 tools/test_explicit_nav.lua <repo>
--- Stubbed Lua 5.1 test for 0.2.7.4: FR-1 (shift + left click on the open world map routes to that spot)
--- and FR-2 (shift + left click on a quest row shows its full text, lookup order log, Outside, ForeverDB).
--- Same stubs and real map regions as the other stubbed tests.
--- Usage: lua5.1 tools/test_mapclick_text.lua <repo>   (repo holds Questmeister/)
 
 local REPO = arg[1] or "."
 local now = 1000

@@ -3210,6 +3210,8 @@ function Bridge.queueMarks()
     later(flushMarks)
 end
 
+local explicitStops
+
 local ROUTE_BLOCKED = "Clear Twinmap's route, then start Guide me again."
 
 local function routeReady()
@@ -3271,6 +3273,16 @@ function Bridge.flushRoute()
         Bridge.routeOwned = false
         return
     end
+    if want == "explicit" or (want == "set" and QM.NAV and QM.NAV.explicitNav) then
+        local estops = explicitStops()
+        if estops then
+            local eok = me:Route({ stops = estops, next = 1 })
+            if eok ~= false then
+                Bridge.routeOwned = true
+            end
+        end
+        return
+    end
     if want ~= "set" then
         return
     end
@@ -3300,6 +3312,54 @@ function Bridge.flushRoute()
     end
     Bridge.routeOwned = true
     Bridge.routeBlockedSaid = false
+end
+
+-- While an explicit player route is active, Twinmap shows that route, the same
+-- one the game is guiding, instead of the Guide me trip.
+local function explicitStopsBody()
+    local nav = QM.NAV
+    if not (nav and nav.explicitNav and nav.G and nav.G.st) then
+        return nil
+    end
+    local stops = {}
+    for _, stop in ipairs(nav.G.st.stops or {}) do
+        local map = tonumber(stop.map)
+        local x, y = tonumber(stop.x), tonumber(stop.y)
+        local title = stop.title
+        if map and x and y then
+            if x > 1 then x = x / 100 end
+            if y > 1 then y = y / 100 end
+            if type(title) ~= "string" or title == "" then
+                title = "Route"
+            end
+            if #title > 60 then
+                title = title:sub(1, 60)
+            end
+            stops[#stops + 1] = { map = map, x = x, y = y, title = title }
+            if #stops >= 30 then
+                break
+            end
+        end
+    end
+    if #stops == 0 then
+        return nil
+    end
+    return stops
+end
+
+explicitStops = explicitStopsBody
+
+function Bridge.publishExplicitRoute()
+    if not routeReady() then
+        return
+    end
+    Bridge.routeWant = "explicit"
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    Bridge.flushRoute()
 end
 
 function Bridge.publishGuideRoute()
@@ -3521,7 +3581,10 @@ if type(CreateFrame) == "function" then
         if event == "PLAYER_ENTERING_WORLD" then
             Bridge.bindCharacter()
             local GM = QM.GuideMe
-            if GM and GM.guiding then
+            if QM.NAV and QM.NAV.explicitNav then
+                -- Keep Twinmap on the explicit route the game is guiding.
+                Bridge.publishExplicitRoute()
+            elseif GM and GM.guiding then
                 Bridge.publishGuideRoute()
             end
             local ready, why = Bridge.sessionReady()

@@ -208,7 +208,6 @@ local function routeToInner(a, b, c, d)
     return nil, "native navigation is not ready"
 end
 
-Questmeister.RouteToQuestGiver = Questmeister.RouteTo
 
 
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
@@ -219,17 +218,22 @@ QM.questGiverStop = questGiverStop
 
 function Questmeister.RouteTo(a, b, c, d)
     local nav = QM.NAV
-    local gm = QM.GuideMe
-    local fromGuide = nav and (nav.guideRouteCall or nav.tripRouteCall or (nav.explicitNavDepth or 0) > 0)
-    if nav and not fromGuide and nav.ExplicitNavBegin then
+    local own = nav ~= nil and not (nav.guideRouteCall or nav.tripRouteCall or (nav.explicitNavDepth or 0) > 0)
+    local depth = nav and (nav.explicitNavDepth or 0) or 0
+    if own and nav.ExplicitNavBegin then
         nav.ExplicitNavBegin()
     end
-    if nav and nav.explicitNav and nav.guideRouteCall and not nav.guideUserRoute then
-        return false, "an explicit route is active"
+    local ok, started, why = pcall(routeToInner, a, b, c, d)
+    if nav and nav.ExplicitNavRestore then
+        nav.ExplicitNavRestore(depth)
     end
-    local ok, why = routeToInner(a, b, c, d)
-    if nav and not fromGuide and nav.ExplicitNavEnd then
-        nav.ExplicitNavEnd(ok == true)
+    if own and nav.ExplicitNavEnd then
+        nav.ExplicitNavEnd(ok and started == true)
     end
-    return ok, why
+    if not ok then
+        error(started, 0)
+    end
+    return started, why
 end
+
+Questmeister.RouteToQuestGiver = Questmeister.RouteTo

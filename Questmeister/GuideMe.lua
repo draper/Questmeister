@@ -219,16 +219,36 @@ end
 -- An explicit player route (/qm nav x y, RouteTo, a map pin or a picked route)
 -- wins over Guide me until the player clears it or arrives. Rebuilds such as
 -- PLAYER_ENTERING_WORLD, quest log changes and pick roll-off must not replace it.
+-- Depth of explicit route calls in progress. Each caller restores the depth it
+-- found, even when the route call raises, so a swallowed error cannot leave it set.
 function NAV.ExplicitNavBegin()
     if not NAV then return end
     NAV.explicitNavDepth = (NAV.explicitNavDepth or 0) + 1
 end
 
+function NAV.ExplicitNavRestore(depth)
+    if not NAV then return end
+    NAV.explicitNavDepth = depth or 0
+end
+
+local function explicitRouteDrawn()
+    local G = NAV and NAV.G
+    return G ~= nil and G.st ~= nil
+end
+
+-- Called after an explicit route call ends. started is true only when the new
+-- route actually started. A failed attempt that already cleared the old route
+-- leaves nothing drawn, so the explicit hold ends and the trip comes back.
 function NAV.ExplicitNavEnd(started)
     if not NAV then return end
-    NAV.explicitNavDepth = math.max(0, (NAV.explicitNavDepth or 0) - 1)
     if started then
         NAV.explicitNav = true
+        local bridge = QM.TwinmapBridge
+        if bridge and type(bridge.publishExplicitRoute) == "function" then
+            pcall(bridge.publishExplicitRoute)
+        end
+    elseif NAV.explicitNav and not explicitRouteDrawn() then
+        NAV.ExplicitNavRelease()
     end
 end
 
@@ -245,12 +265,30 @@ function NAV.ExplicitNavRelease()
         return
     end
     NAV.explicitNav = nil
+    local bridge = QM.TwinmapBridge
     if GM.guiding and GM.count() > 0 then
         NAV.explicitNavResuming = true
         NAV.guideUserRoute = true
         pcall(GM.applyTrip, true)
         NAV.guideUserRoute = nil
         NAV.explicitNavResuming = nil
+    else
+        -- Guide me is off: let the merged trip send its route again.
+        NAV.routedSig = nil
+        if type(NAV.Recalc) == "function" then
+            pcall(NAV.Recalc, "reroute")
+        end
+        if bridge and type(bridge.clearGuideRoute) == "function" then
+            pcall(bridge.clearGuideRoute)
+        end
+    end
+end
+
+-- A trip route the player asked for (select, reroute, accept) replaced the
+-- explicit route. Drop the hold without resuming anything over the new route.
+function NAV.ExplicitNavDrop()
+    if NAV then
+        NAV.explicitNav = nil
     end
 end
 
@@ -1147,7 +1185,6 @@ end
 GM.bind()
 
 -- When the player stops an explicit route, Guide me resumes if it is guiding.
--- explicit player route is active.
 if NAV and NAV.G and type(NAV.G.Start) == "function" then
     local G = NAV.G
     local origStop = G.Stop

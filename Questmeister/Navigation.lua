@@ -848,8 +848,14 @@ function NAV.sendRoute(stops, sig, reason)
         }
     end
     NAV.tripRouteCall = true
-    local accepted, why = Questmeister.RouteTo(pts)
+    local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
     NAV.tripRouteCall = nil
+    if not tok then
+        accepted, why = false, tostring(accepted)
+    end
+    if accepted and NAV.explicitNav and (reason == "select" or reason == "reroute" or reason == "accept") and NAV.ExplicitNavDrop then
+        NAV.ExplicitNavDrop()
+    end
     if accepted then
         local firstChanged = NAV.routedFirst ~= stops[1].title
         NAV.routedSig = sig

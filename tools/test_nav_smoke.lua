@@ -1,11 +1,7 @@
 -- Nav smoke: /qm nav 21 81 in Desolace 1443, Guide me on and off,
 -- Twinmap absent, present without the route API, and present with the route API.
 -- Also checks that an explicit route survives Guide me rebuilds.
--- Usage: lua5.1 tools/test_explicit_nav.lua <repo>
--- Stubbed Lua 5.1 test for 0.2.7.4: FR-1 (shift + left click on the open world map routes to that spot)
--- and FR-2 (shift + left click on a quest row shows its full text, lookup order log, Outside, ForeverDB).
--- Same stubs and real map regions as the other stubbed tests.
--- Usage: lua5.1 tools/test_mapclick_text.lua <repo>   (repo holds Questmeister/)
+-- Usage: lua5.1 tools/test_nav_smoke.lua <repo>
 
 local REPO = arg[1] or "."
 local now = 1000

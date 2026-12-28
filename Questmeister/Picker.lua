@@ -1204,15 +1204,22 @@ local function routeToSpotInner(map, x, y, title)
 end
 
 function PK.RouteToSpot(...)
-    local own = not (NAV.guideRouteCall or NAV.tripRouteCall)
+    local own = not (NAV.guideRouteCall or NAV.tripRouteCall or (NAV.explicitNavDepth or 0) > 0)
+    local depth = NAV.explicitNavDepth or 0
     if own and NAV.ExplicitNavBegin then
         NAV.ExplicitNavBegin()
     end
-    local ok = routeToSpotInner(...)
-    if own and NAV.ExplicitNavEnd then
-        NAV.ExplicitNavEnd(ok and true or false)
+    local ok, started = pcall(routeToSpotInner, ...)
+    if NAV.ExplicitNavRestore then
+        NAV.ExplicitNavRestore(depth)
     end
-    return ok
+    if own and NAV.ExplicitNavEnd then
+        NAV.ExplicitNavEnd(ok and started == true)
+    end
+    if not ok then
+        error(started, 0)
+    end
+    return started
 end
 
 -- What the click hooks have seen, for /questmeister nav mapclick (0.2.7.5).
@@ -2614,12 +2621,26 @@ end
 -- PK.chosen is set only after the native guide starts the route, and a Lua error is
 -- caught and printed instead of failing silently (script errors are hidden by default).
 function PK.Pick(i)
+    -- A route the player picks in the picker is an explicit route too.
+    local own = NAV.ExplicitNavBegin ~= nil and not (NAV.guideRouteCall or NAV.tripRouteCall or (NAV.explicitNavDepth or 0) > 0)
+    local depth = NAV.explicitNavDepth or 0
+    local before = PK.chosen
+    if own then
+        NAV.ExplicitNavBegin()
+    end
     local ok, err = xpcall(function()
         PK.pickBody(i)
     end, function(e)
         local trace = type(debugstack) == "function" and debugstack(2, 3, 0) or ""
         return tostring(e) .. (trace ~= "" and ("\n" .. trace) or "")
     end)
+    if own then
+        if NAV.ExplicitNavRestore then
+            NAV.ExplicitNavRestore(depth)
+        end
+        local started = PK.chosen ~= nil and PK.chosen ~= before and NAV.G ~= nil and NAV.G.st ~= nil
+        NAV.ExplicitNavEnd(started and true or false)
+    end
     if not ok then
         NAV.P("pick failed with a Lua error, nothing sent: " .. tostring(err))
     end
