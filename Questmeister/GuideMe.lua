@@ -896,20 +896,25 @@ function GM.start()
     local prevGuiding = GM.guiding
     -- Drop finished picks first, so the snapshot below never holds a pick that
     -- is already done.
+    local picksBefore = GM.count()
     GM.dropFinished()
     if GM.count() == 0 then
         if prevGuiding then
             -- Every pick is finished: stop Guide me the way a normal stop does.
+            -- A player route stays drawn, as it does in GM.clear.
+            local playerRoute = NAV and NAV.owner == "player" and NAV.G and NAV.G.st ~= nil
             GM.clearLive()
             if NAV then
                 NAV.sel = {}
                 NAV.guideMe = nil
                 NAV.seq = 0
                 NAV.routedSig, NAV.routedFirst = nil, nil
-                if NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
-                    pcall(NAV.G.Stop, true)
+                if not playerRoute then
+                    if NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
+                        pcall(NAV.G.Stop, true)
+                    end
+                    NAV.SetOwner(nil)
                 end
-                NAV.SetOwner(nil)
                 if type(NAV.Recalc) == "function" then
                     local held = NAV.guideMeHoldRoute
                     NAV.guideMeHoldRoute = true
@@ -917,6 +922,17 @@ function GM.start()
                     NAV.guideMeHoldRoute = held
                 end
                 NAV.PushTwinmapRoute()
+            end
+            GM.persist()
+            GM.paint()
+        elseif NAV and GM.count() < picksBefore then
+            -- Guide me is off, and finished picks were dropped: refresh the
+            -- trip and picks display. Routing is held, so no route changes.
+            if type(NAV.Recalc) == "function" then
+                local held = NAV.guideMeHoldRoute
+                NAV.guideMeHoldRoute = true
+                pcall(NAV.Recalc, "clear")
+                NAV.guideMeHoldRoute = held
             end
             GM.persist()
             GM.paint()
@@ -982,10 +998,16 @@ function GM.start()
                 GM.order = {}
                 GM.wasGuiding = false
                 GM.guideTotal, GM.guideDone = 0, 0
-                if NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
-                    pcall(NAV.G.Stop, true)
+                -- A player route that is still the one drawn stays drawn.
+                local playerRoute = prevOwner == "player" and prevShape ~= nil and shape == prevShape
+                if not playerRoute then
+                    if NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
+                        pcall(NAV.G.Stop, true)
+                    end
+                    NAV.SetOwner(nil)
+                else
+                    NAV.SetOwner("player")
                 end
-                NAV.SetOwner(nil)
                 NAV.routedSig = nil
             else
                 -- Guide me replaced the trip selection with its picks; undo that so

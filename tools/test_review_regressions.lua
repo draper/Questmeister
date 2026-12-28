@@ -959,6 +959,50 @@ ok(startedAll == false and whyAll == "Pick quests first.", "all finished: the re
 ok(qm.GuideMe.guiding == false and qm.NAV.guideMe == nil and selKeys9() == "" and pickKeys() == "", "all finished: Guide me stops and clears its picks (guiding " .. tostring(qm.GuideMe.guiding) .. ", guideMe " .. tostring(qm.NAV.guideMe) .. ", sel " .. selKeys9() .. ", picks " .. pickKeys() .. ")")
 ok(qm.NAV.G.st == nil and qm.NAV.owner == nil, "all finished: the old route is stopped and the owner is nil (drawn " .. tostring(qm.NAV.G.st ~= nil) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
 C_QuestLog.IsQuestFlaggedCompleted = savedCompleted
+
+-- Review 10 findings.
+local function selKeys10()
+    local t = {}
+    for k in pairs(qm.NAV.sel or {}) do t[#t + 1] = tostring(k) end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+
+-- R10-1. Guide me on, player route up, every pick finished, restart refused.
+fresh(twinRoute)
+guideOn()
+advance(1, 3)
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+ok(isSpot() and qm.NAV.owner == "player" and qm.GuideMe.guiding, "finished behind player: the player route is up while Guide me waits (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+C_QuestLog = C_QuestLog or {}
+local savedCompleted10 = C_QuestLog.IsQuestFlaggedCompleted
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 642 or q == 647 end
+sent = {}
+local started10, why10 = qm.GuideMe.start()
+ok(started10 == false and why10 == "Pick quests first.", "finished behind player: the restart fails with no picks left (" .. tostring(why10) .. ")")
+ok(qm.GuideMe.guiding == false and qm.NAV.guideMe == nil and selKeys10() == "", "finished behind player: Guide me stops and clears its picks (guiding " .. tostring(qm.GuideMe.guiding) .. ", guideMe " .. tostring(qm.NAV.guideMe) .. ", sel " .. selKeys10() .. ")")
+ok(isSpot() and qm.NAV.owner == "player", "finished behind player: the player's route stays drawn and owned by the player (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+local cleared = false
+for _, s in ipairs(sent) do if s == "clear" then cleared = true end end
+ok(not cleared and (lastSent() == "nothing" or sentSpot()), "finished behind player: Twinmap is not cleared (sent " .. table.concat(sent, " ;; ") .. ")")
+C_QuestLog.IsQuestFlaggedCompleted = savedCompleted10
+
+-- R10-2. Guide me off, finished picks dropped to zero: the display is refreshed.
+fresh(nil)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+local painted = 0
+local origPaint = qm.GuideMe.paint
+qm.GuideMe.paint = function(...) painted = painted + 1 return origPaint(...) end
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 642 or q == 647 end
+local started11, why11 = qm.GuideMe.start()
+qm.GuideMe.paint = origPaint
+ok(started11 == false and why11 == "Pick quests first." and qm.GuideMe.count() == 0, "off finished: the start fails with no picks left (" .. tostring(why11) .. ", picks " .. qm.GuideMe.count() .. ")")
+ok(painted > 0, "off finished: the picks display is refreshed (paints " .. painted .. ")")
+ok(isSpot() and qm.NAV.owner == "player", "off finished: the player's route is untouched (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+C_QuestLog.IsQuestFlaggedCompleted = savedCompleted10
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")
