@@ -893,11 +893,40 @@ function GM.start()
         return false, "Pick quests first."
     end
     -- The player asked for Guide me, so it replaces an explicit route.
+    local prevGuiding = GM.guiding
+    -- Drop finished picks first, so the snapshot below never holds a pick that
+    -- is already done.
+    GM.dropFinished()
+    if GM.count() == 0 then
+        if prevGuiding then
+            -- Every pick is finished: stop Guide me the way a normal stop does.
+            GM.clearLive()
+            if NAV then
+                NAV.sel = {}
+                NAV.guideMe = nil
+                NAV.seq = 0
+                NAV.routedSig, NAV.routedFirst = nil, nil
+                if NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
+                    pcall(NAV.G.Stop, true)
+                end
+                NAV.SetOwner(nil)
+                if type(NAV.Recalc) == "function" then
+                    local held = NAV.guideMeHoldRoute
+                    NAV.guideMeHoldRoute = true
+                    pcall(NAV.Recalc, "clear")
+                    NAV.guideMeHoldRoute = held
+                end
+                NAV.PushTwinmapRoute()
+            end
+            GM.persist()
+            GM.paint()
+        end
+        return false, "Pick quests first."
+    end
     local prevOwner = NAV and NAV.owner or nil
     local prevShape = NAV and NAV.RouteShape() or nil
     local prevSel, prevGuideMe, prevSeq
     local prevWasGuiding, prevGuideTotal, prevGuideDone = GM.wasGuiding, GM.guideTotal, GM.guideDone
-    local prevGuiding = GM.guiding
     local prevOrder = {}
     for i, qid in ipairs(GM.order or {}) do
         prevOrder[i] = qid
@@ -945,7 +974,8 @@ function GM.start()
             local replaced = false
             if prevGuiding then
                 -- Guide me was guiding, and the failed restart changed or
-                -- removed its route: stop Guide me the way a normal stop does.
+                -- removed its route, or nothing was drawn before the restart:
+                -- stop Guide me the way a normal stop does.
                 NAV.sel = {}
                 NAV.guideMe = nil
                 NAV.seq = 0

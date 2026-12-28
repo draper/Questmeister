@@ -915,6 +915,50 @@ do
 end
 ok(qm.NAV.G.st == nil and qm.NAV.owner == nil, "refused trip: the failed Guide me route is not left drawn (drawn " .. tostring(qm.NAV.G.st ~= nil) .. ", dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
 ok(selSeqs() == "647:1", "refused trip: the trip display shows the player's rows (sel " .. selSeqs() .. ")")
+
+-- Review 9 findings.
+local function pickKeys()
+    local t = {}
+    for k in pairs(qm.GuideMe.picks or {}) do t[#t + 1] = tostring(k) end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+local function selKeys9()
+    local t = {}
+    for k in pairs(qm.NAV.sel or {}) do t[#t + 1] = tostring(k) end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+
+-- R9-1a. One of two picks finished, then a refused restart with the route unchanged.
+fresh(nil)
+guideOn()
+advance(1, 3)
+C_QuestLog = C_QuestLog or {}
+local savedCompleted = C_QuestLog.IsQuestFlaggedCompleted
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 647 end
+do
+    local G = qm.NAV.G
+    local orig = G.Start
+    G.Start = function() return false, "refused by test" end
+    local started = qm.GuideMe.start()
+    G.Start = orig
+    ok(started == false, "partial finish: the real restart is refused")
+end
+ok(pickKeys() == "642" and selKeys9() == "642", "partial finish: the finished pick stays dropped (picks " .. pickKeys() .. ", sel " .. selKeys9() .. ")")
+ok(qm.GuideMe.guideDone == 1 and qm.GuideMe.guiding == true and qm.NAV.owner == "guide", "partial finish: guideDone stays counted and Guide me stays on (done " .. tostring(qm.GuideMe.guideDone) .. ", guiding " .. tostring(qm.GuideMe.guiding) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+C_QuestLog.IsQuestFlaggedCompleted = savedCompleted
+
+-- R9-1b. Every pick finished, then the restart fails with "Pick quests first."
+fresh(nil)
+guideOn()
+advance(1, 3)
+C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 642 or q == 647 end
+local startedAll, whyAll = qm.GuideMe.start()
+ok(startedAll == false and whyAll == "Pick quests first.", "all finished: the restart fails with no picks left (" .. tostring(whyAll) .. ")")
+ok(qm.GuideMe.guiding == false and qm.NAV.guideMe == nil and selKeys9() == "" and pickKeys() == "", "all finished: Guide me stops and clears its picks (guiding " .. tostring(qm.GuideMe.guiding) .. ", guideMe " .. tostring(qm.NAV.guideMe) .. ", sel " .. selKeys9() .. ", picks " .. pickKeys() .. ")")
+ok(qm.NAV.G.st == nil and qm.NAV.owner == nil, "all finished: the old route is stopped and the owner is nil (drawn " .. tostring(qm.NAV.G.st ~= nil) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+C_QuestLog.IsQuestFlaggedCompleted = savedCompleted
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")
