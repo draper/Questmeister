@@ -22,6 +22,7 @@ A /reload is enough after updating. This release adds no new files or textures, 
 - **Lane buttons:** the active lane is marked on the button row, and a line under it says which lane is showing and how many quests it has. On a Twinmap that supports joined buttons, the current lane is lit instead.
 - **Twinmap parity:** Next step follows the in-game tracker. Turn In and Questing list the same quests as the game. The Zones and Global tabs set the Pick Up scope. An active trip shows on the panel. The panel rebuilds after a pick, a trip change, zoning, and quest progress.
 - **Header:** the Three Lanes header says Live quest log. If the panel cannot draw the quest log, it says Quest log unavailable.
+- **Faction:** Pick Up, Guide me, and the Twinmap panel wait until the character's faction is known, then hide the other faction's quests. Library books use the Stormwind librarian for Alliance and the Undercity librarian for Horde. Switching characters reads the new faction and drops the previous turn-in cache.
 
 ### Install
 

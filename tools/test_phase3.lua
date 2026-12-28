@@ -85,6 +85,9 @@ C_Map = {
     GetMapInfo = function(id) return { name = "Map " .. tostring(id), mapType = 3, parentMapID = 1415 } end,
 }
 C_QuestLog = { GetAllCompletedQuestIDs = function() return {} end }
+function UnitFactionGroup() return "Alliance", "Alliance" end
+function UnitRace() return "Dwarf", "Dwarf" end
+function UnitClass() return "Mage", "MAGE" end
 
 local zfChunk = assert(loadfile(REPO .. "/Questmeister/ZoneFeed.lua"))
 zfChunk("Questmeister", QM)

@@ -84,6 +84,10 @@ for qid = 1, 100000 do
     end
 end
 ok(leaked == 0, "no Horde quest stays available to an Alliance player")
+local unknown = { level = 30, race = nil, class = "MAGE" }
+ok(Eligible.Check({
+    id = 1483, minLevel = 16, faction = "H", races = { "Orc", "Scourge", "Tauren", "Troll" }, available = "yes",
+}, unknown, { inLog = false }) == false, "a Horde quest stays hidden while the player's faction is unknown")
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then

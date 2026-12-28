@@ -255,6 +255,18 @@ end
 local function forPlayer(facts)
     local side = playerSide()
     local pair = side and SIDE_SPOTS[facts.questId] and SIDE_SPOTS[facts.questId][side]
+    if SIDE_SPOTS[facts.questId] and not pair then
+        -- The compiled row keeps the Undercity librarian. Until the player's
+        -- faction is known, do not hand that spot to an Alliance character.
+        local copy = {}
+        for k, v in pairs(facts) do
+            copy[k] = v
+        end
+        copy.giver = nil
+        copy.turnIn = nil
+        copy.questZone = nil
+        return copy
+    end
     if not pair then
         return facts
     end
@@ -264,6 +276,8 @@ local function forPlayer(facts)
     end
     copy.giver = spotOf(pair.giver)
     copy.turnIn = spotOf(pair.turn)
+    -- Grouping reads questZone. The compiled book row keeps Undercity.
+    copy.questZone = pair.giver.map
     return copy
 end
 

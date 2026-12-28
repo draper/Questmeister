@@ -826,8 +826,14 @@ handlers.PLAYER_UNGHOST = handlers.PLAYER_ALIVE
 G.handlers = handlers
 
 function G.RefreshFaction()
-    local fac = str(safe(UnitFactionGroup, "player"))
-    local side = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    local ZF = QM.ZF
+    local side
+    if ZF and type(ZF.zoneFeedPlayerIdentity) == "function" then
+        side = ZF.zoneFeedPlayerIdentity()
+    else
+        local fac = str(safe(UnitFactionGroup, "player"))
+        side = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    end
     local Own = QM.Data and QM.Data.Own
     if Own and side == Own.playerSide then
         return
@@ -835,8 +841,13 @@ function G.RefreshFaction()
     if Own then
         Own.playerSide = side
     end
-    if QM.Data and QM.Data.Own and QM.Data.Own.Reset then
-        QM.Data.Own.Reset()
+    if Own and Own.Reset then
+        Own.Reset()
+    end
+    if ZF and ZF.zoneFeedForgetFaction then
+        ZF.zoneFeedForgetFaction()
+    elseif QM.NAV then
+        QM.NAV.finCache = {}
     end
 end
 

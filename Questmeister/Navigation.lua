@@ -550,7 +550,15 @@ function NAV.StripCompute(rows, here)
             end
         end
     end
-    st.best, st.bestXP, st.note = NAV.bestSet(st.items, st.target)
+    -- A ready quest with no turn-in location stays listed, and is not starred.
+    local located = {}
+    for _, it in ipairs(st.items) do
+        local stop = NAV.turnInStop(it.qid, it.title)
+        if stop and stop.map and stop.x and stop.y then
+            located[#located + 1] = it
+        end
+    end
+    st.best, st.bestXP, st.note = NAV.bestSet(located, st.target)
     for _, it in ipairs(st.best) do
         st.inBest[it.qid] = true
     end

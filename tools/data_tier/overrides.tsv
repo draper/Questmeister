@@ -636,3 +636,12 @@
 96921	tag	pvp		2026-12-18	PvP Season Journey quest
 92459	prereqsAll	92458	yes	2026-12-20	Alliance follow-up needs only Heart of Disruption 92458; 96984 is the Horde variant and excludes it
 97287	prereqsAll	96984	yes	2026-12-20	Horde follow-up needs only Heart of Disruption 96984; 92458 is the Alliance variant and excludes it
+8871	questZone	1453	yes	2026-12-28	Alliance Lunar Festival turn-in is the Stormwind harbinger, not Undercity
+8871	giverSpot	1453:37.65:65.63	yes	2026-12-28	Stormwind Lunar Festival Harbinger
+8871	turnInSpot	1453:37.65:65.63	yes	2026-12-28	Stormwind Lunar Festival Harbinger
+8872	questZone	1457	yes	2026-12-28	Alliance Lunar Festival turn-in is the Darnassus harbinger, not Undercity
+8872	giverSpot	1457:32.6:12	yes	2026-12-28	Darnassus Lunar Festival Harbinger in the Cenarion Enclave
+8872	turnInSpot	1457:32.6:12	yes	2026-12-28	Darnassus Lunar Festival Harbinger in the Cenarion Enclave
+8993	questZone	1453	yes	2026-12-28	Alliance Gift Giving is Kwee Q. Peddlefeet in Stormwind, not Undercity
+8993	giverSpot	1453:80.55:37.94	yes	2026-12-28	Stormwind Kwee Q. Peddlefeet
+8993	turnInSpot	1453:80.55:37.94	yes	2026-12-28	Stormwind Kwee Q. Peddlefeet

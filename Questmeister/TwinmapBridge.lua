@@ -479,6 +479,22 @@ function Bridge.bindCharacter()
         Bridge.nearbySaved = nil
     end
     Bridge.dropLeftoverPins()
+    if Bridge.boundChar and key and Bridge.boundChar ~= key then
+        local Own = QM.Data and QM.Data.Own
+        if Own then
+            Own.playerSide = nil
+            if Own.Reset then
+                Own.Reset()
+            end
+        end
+        if ZF and ZF.zoneFeedForgetFaction then
+            ZF.zoneFeedForgetFaction()
+        end
+        local Game = QM.Data and QM.Data.Game
+        if Game and Game.RefreshFaction then
+            pcall(Game.RefreshFaction)
+        end
+    end
     Bridge.boundChar = key or Bridge.boundChar
     Bridge.halted = false
     Bridge.loadChoices()

@@ -792,7 +792,8 @@ function NAV.TL.classPicks(allRows, showElites)
     end
     table.sort(sig)
     local completed, completedCount, haveList = ZF.zoneFeedCompletedSet()
-    local key = table.concat({ level, completedCount, table.concat(sig, ","), tostring(showElites) }, "|")
+    local pFactionKey, pRaceKey, pClassKey = ZF.zoneFeedPlayerIdentity()
+    local key = table.concat({ level, completedCount, table.concat(sig, ","), tostring(showElites), tostring(pFactionKey), tostring(pRaceKey), tostring(pClassKey) }, "|")
     local SUP = QM.SUPPRESS
     if SUP and SUP.count() > 0 then
         key = key .. "|s" .. tostring(SUP.count())
