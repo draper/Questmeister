@@ -606,6 +606,68 @@ qm.NAV.Recalc("accept")
 advance(2, 5)
 ok(dest() == "Map spot" and qm.NAV.owner == "player", "accept: the player route stays after an accept recalc (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
 ok(sent4() == "", "accept: Twinmap is sent nothing new (sent " .. sent4() .. ")")
+
+-- Review 5 findings.
+-- R5-1. A failed Guide me start gives a still-drawn player route back to the player.
+fresh(twinRoute)
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+do
+    local orig = qm.GuideMe.applyTrip
+    qm.GuideMe.applyTrip = function() return false, "forced start failure" end
+    local started = qm.GuideMe.start()
+    qm.GuideMe.applyTrip = orig
+    _G.ok(started == false, "failed start: Guide me reports the failure")
+end
+ok(qm.NAV.owner == "player" and qm.NAV.explicitNav == true, "failed start: the drawn player route is owned by the player again (owner " .. tostring(qm.NAV.owner) .. ")")
+ok(isSpot(), "failed start: the player route is still drawn (dest " .. tostring(dest()) .. ")")
+qm.NAV.Recalc("log")
+advance(1, 3)
+sent = {}
+qm.NAV.PushTwinmapRoute()
+ok(sentSpot(), "failed start: Twinmap still shows the player route (sent " .. lastSent() .. ")")
+ok(isSpot() and qm.NAV.owner == "player", "failed start: a later trip recalc leaves the player route (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+
+fresh(nil)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+do
+    local orig = qm.GuideMe.applyTrip
+    qm.GuideMe.applyTrip = function() return false, "forced start failure" end
+    qm.GuideMe.start()
+    qm.GuideMe.applyTrip = orig
+end
+ok(qm.NAV.owner == nil and qm.NAV.G.st == nil, "failed start: with no route drawn the owner is nil (owner " .. tostring(qm.NAV.owner) .. ")")
+
+-- R5-2. Guide me clear while a player route is up clears the trip display.
+fresh(nil)
+guideOn()
+Questmeister.RouteTo(1443, 0.21, 0.81, "Map spot")
+advance(1, 3)
+ok(qm.NAV.trip and #qm.NAV.trip.stops == 2, "clear display: the Guide me trip is shown before the clear (stops " .. tostring(qm.NAV.trip and #qm.NAV.trip.stops) .. ")")
+qm.GuideMe.clear()
+advance(1, 3)
+ok(qm.NAV.trip and #qm.NAV.trip.stops == 0, "clear display: the cleared trip is gone from the trip display (stops " .. tostring(qm.NAV.trip and #qm.NAV.trip.stops) .. ")")
+ok(dest() == "Map spot" and qm.NAV.owner == "player", "clear display: the player route stays drawn (dest " .. tostring(dest()) .. ")")
+
+-- R5-3. An error inside G.Start keeps its stack trace.
+fresh(nil)
+do
+    local G = qm.NAV.G
+    local orig = G.Start
+    -- Call the wrapped start with a body that errors, by making the route fail inside.
+    local seen
+    local handler = function(e) seen = tostring(e) return e end
+    local inner = function() error("forced start error", 2) end
+    -- Replace nothing: trigger through the wrapper by making a called function error.
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    PK.hookMap = function() error("forced start error", 0) end
+    local okc, err = xpcall(function() G.Start({ { map = 1443, x = 0.2, y = 0.8, title = "X" } }, {}) end, handler)
+    PK.hookMap = oh
+    ok(not okc and seen ~= nil and seen:find("forced start error", 1, true) ~= nil, "start error: the error reaches the caller (" .. tostring(seen) .. ")")
+    ok(seen ~= nil and (seen:find("stack traceback", 1, true) ~= nil or seen:find("Guide.lua", 1, true) ~= nil or seen:find("GuideMe.lua", 1, true) ~= nil), "start error: the stack trace is kept (" .. tostring(seen) .. ")")
+end
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")

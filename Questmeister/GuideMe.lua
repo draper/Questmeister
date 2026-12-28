@@ -502,13 +502,13 @@ function GM.clear()
         -- so ending that route later does not bring the cleared picks back.
         NAV.sel = {}
         NAV.routedSig, NAV.routedFirst = nil, nil
-        if not playerRoute then
-            if type(NAV.Recalc) == "function" then
-                pcall(NAV.Recalc, "clear")
-            end
-            if NAV.G and type(NAV.G.Stop) == "function" then
-                pcall(NAV.G.Stop, true)
-            end
+        if type(NAV.Recalc) == "function" then
+            -- Rebuilds the trip display from the emptied selection. While the
+            -- player owns the route, Recalc does not route or stop it.
+            pcall(NAV.Recalc, "clear")
+        end
+        if not playerRoute and NAV.G and type(NAV.G.Stop) == "function" then
+            pcall(NAV.G.Stop, true)
         end
     end
     GM.paint()
@@ -893,6 +893,7 @@ function GM.start()
         return false, "Pick quests first."
     end
     -- The player asked for Guide me, so it replaces an explicit route.
+    local prevOwner = NAV and NAV.owner or nil
     if NAV then
         NAV.SetOwner(nil)
     end
@@ -903,7 +904,16 @@ function GM.start()
     local ok, why = GM.applyTrip(true)
     if not ok then
         GM.guiding = false
-        NAV.GuideStopped()
+        if NAV then
+            if NAV.G and NAV.G.st then
+                -- Guide me did not start, and the earlier route is still drawn:
+                -- give it back to whoever owned it.
+                NAV.SetOwner(prevOwner)
+            else
+                NAV.SetOwner(nil)
+            end
+            NAV.PushTwinmapRoute()
+        end
         GM.persist()
         return false, why
     end
@@ -1261,10 +1271,16 @@ if NAV and NAV.G and type(NAV.G.Start) == "function" then
     G.Start = function(...)
         local prev = NAV.routeReplacing
         NAV.routeReplacing = true
-        local ok, a, b = pcall(origStart, ...)
+        local trace
+        local args = { ... }
+        local n = select("#", ...)
+        local ok, a, b = xpcall(function() return origStart(unpack(args, 1, n)) end, function(e)
+            trace = debugstack and debugstack(2, 12, 0) or (debug and debug.traceback and debug.traceback(tostring(e), 2)) or tostring(e)
+            return e
+        end)
         NAV.routeReplacing = prev
         if not ok then
-            error(a, 0)
+            error(tostring(a) .. (trace and ("\n" .. tostring(trace)) or ""), 0)
         end
         return a, b
     end
