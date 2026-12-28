@@ -193,7 +193,7 @@ do
             if line:match("^%s*Data[/\\]") then lastData = #lines end
             if line:match("^%s*Core[/\\]") or line:match("^%s*Data[/\\]") or line:match("^%s*Logic[/\\]") then
                 firstLayer = firstLayer or #lines
-            elseif line ~= "TwinmapBridge.lua" then
+            elseif line ~= "TwinmapBridge.lua" and line ~= "GuideMe.lua" then
                 lastLegacy = #lines
             end
         end
@@ -202,7 +202,8 @@ do
     ok(firstLogic == nil or firstLogic > lastData, "the optimizer's Logic files load after the Data files")
     ok(firstLayer ~= nil and firstLayer > lastLegacy, "Core and Data files load after every legacy file")
     ok(lines[#lines] == "TwinmapBridge.lua", "TwinmapBridge.lua loads last")
-    ok(lines[#lines - 1] == "Core/Boot.lua", "Core/Boot.lua loads just before TwinmapBridge.lua")
+    ok(lines[#lines - 1] == "GuideMe.lua", "GuideMe.lua loads just before TwinmapBridge.lua")
+    ok(lines[#lines - 2] == "Core/Boot.lua", "Core/Boot.lua loads just before GuideMe.lua")
     local listed = {}
     for _, l in ipairs(lines) do listed[l] = true end
     local missing = {}

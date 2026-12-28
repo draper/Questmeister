@@ -371,7 +371,15 @@ function NAV.TL.row(key, i)
             end
         end
         if mouseButton == "LeftButton" and self.questRow and not self.tlHeader then
-            -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
+            -- Plain Shift + left click picks the quest for Guide me. With a chat
+            -- box open it links the quest and does not pick. Ctrl + Shift opens
+            -- the Suppress menu.
+            if NAV.TL.shiftLink(mouseButton, self.questRow) then
+                return
+            end
+            if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.questRow) then
+                return
+            end
             local lk = self.laneKey
             if NAV.TL.shiftHide(mouseButton, self.questRow, lk == "pick" or lk == "quest") then
                 return
@@ -934,8 +942,16 @@ function NAV.TL.showRowChrome(r, mode)
         return
     end
     NAV.TL.applySelMark(r)
+    if r.wash.SetVertexColor then
+        r.wash:SetVertexColor(0.53, 0.80, 1.0, 0.16)
+    end
+    if r.inset and r.inset.SetVertexColor then
+        r.inset:SetVertexColor(0.53, 0.80, 1.0, 1)
+    end
     local selected = NAV.TL.rowIsSelected(r)
-    if selected or mode == "selected" then
+    if QM.GuideMe and QM.GuideMe.markRow(r) then
+        -- Picked rows keep the Guide me mark from GuideMe.STYLE.
+    elseif selected or mode == "selected" then
         r.wash:Show()
         if r.inset then
             r.inset:Show()
@@ -1106,6 +1122,9 @@ function NAV.TL.ensure()
         end
     end)
     f.rescan = rescan
+    if QM.GuideMe and QM.GuideMe.ensureButtons then
+        QM.GuideMe.ensureButtons(f, rescan)
+    end
     local saved = T.fs(f, "GameFontHighlightSmall", 11, 0.8, 0.8, 0.8)
     saved:SetJustifyH("RIGHT")
     saved:SetPoint("RIGHT", close, "LEFT", -6, 0)
@@ -1227,7 +1246,7 @@ function NAV.TL.ensure()
     hint:SetHeight(T.HINT_H)
     hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, T.HINT_Y)
     hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, T.HINT_Y)
-    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Right-click a quest to read its details. Shift-click a Questing or Pick Up quest to hide it.")
+    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Right-click a quest to read its details. Shift-click a quest to pick it for Guide me. Ctrl-Shift-click a Questing or Pick Up quest to hide it.")
     f.hint = hint
 
     f:SetScript("OnShow", function()
@@ -1724,7 +1743,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         T.fitRow(r, starred)
         T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
-        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: hide"
+        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
         y = y - T.QUEST_ROW_PITCH
     end
     if T.tab == "global" then
@@ -1972,8 +1991,9 @@ function NAV.TL.shiftText(mouseButton, row)
     return true
 end
 
--- 0.2.7.32: click swap. Right-click opens the quest detail card; shift + left click
--- opens the Suppress menu (what right-click did before). Plain left-click is unchanged.
+-- Right-click opens the quest detail card. Plain Shift + left click picks the
+-- quest for Guide me, or links it when a chat box is open. Ctrl + Shift + left
+-- click opens the Suppress menu. Plain left-click is unchanged.
 function NAV.TL.chatBoxOpen()
     if type(ChatEdit_GetActiveWindow) == "function" then
         local ok, w = pcall(ChatEdit_GetActiveWindow)
@@ -2022,6 +2042,19 @@ local function shiftOnly()
     return true
 end
 
+local function ctrlShiftOnly()
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then
+        return false
+    end
+    if not (IsControlKeyDown and IsControlKeyDown()) then
+        return false
+    end
+    if IsAltKeyDown and IsAltKeyDown() then
+        return false
+    end
+    return true
+end
+
 -- Right-click: show the quest detail card (or switch the open card to this quest).
 function NAV.TL.rightDetails(mouseButton, row)
     if mouseButton ~= "RightButton" or type(row) ~= "table" then
@@ -2035,10 +2068,22 @@ function NAV.TL.rightDetails(mouseButton, row)
     return true
 end
 
--- Shift + left click: Suppress menu, unless a chat box is open (then link the quest).
+-- Plain Shift + left click with a chat box open: link the quest, and do not pick.
+function NAV.TL.shiftLink(mouseButton, row)
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not shiftOnly() then
+        return false
+    end
+    if not NAV.TL.chatBoxOpen() then
+        return false
+    end
+    NAV.TL.linkToChat(row)
+    return true
+end
+
+-- Ctrl + Shift + left click: Suppress menu, unless a chat box is open (then link the quest).
 -- canSuppress is false where right-click had no Suppress (ready turn-ins).
 function NAV.TL.shiftHide(mouseButton, row, canSuppress)
-    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not shiftOnly() then
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not ctrlShiftOnly() then
         return false
     end
     if NAV.TL.chatBoxOpen() then
@@ -2081,6 +2126,12 @@ function NAV.TL.wrapPickButtons()
             local own = b:GetScript("OnClick")
             b.qmTextWrapped = true
             b:SetScript("OnClick", function(self, mouseButton, ...)
+                if NAV.TL.shiftLink(mouseButton, self.pickRec) then
+                    return
+                end
+                if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.pickRec) then
+                    return
+                end
                 if NAV.TL.rightDetails(mouseButton, self.pickRec) or NAV.TL.shiftHide(mouseButton, self.pickRec, true) then
                     return
                 end
@@ -3672,7 +3723,7 @@ function NAV.TL.paintQuest(groups)
                 r.info:SetText(AT.subLine(x, string.format("%02x%02x%02x", m[1] * 255, m[2] * 255, m[3] * 255)))
                 r.tlTip = tostring(x.row.title) .. "\n" .. AT.chainName(x.e.chain) .. " attunement" ..
                     "\nClick: add to the trip and route to the next objective." ..
-                    "\nRight-click: details · Shift-click: hide"
+                    "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3723,7 +3774,7 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. tostring(dg.name) .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3764,7 +3815,7 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3937,14 +3988,14 @@ function NAV.TL.paintTurn(allRows)
                     T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
                         "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
-                        "\nRight-click: details · Shift-click: hide"
+                        "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 else
                     r.info:SetText(sub)
                     r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
                     T.fitRow(r, starred)
                     T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
-                        "\nRight-click: details · Shift-click: hide"
+                        "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 end
                 if e.guessed then
                     -- the guess ends the second line, dim
@@ -4004,6 +4055,9 @@ function NAV.TL.paintInner()
     T.paintTabs()
     T.paintSaved()
     T.paintRescan()
+    if QM.GuideMe and QM.GuideMe.paintButtons then
+        QM.GuideMe.paintButtons(f)
+    end
     local hiddenN = (hidden or 0) + (feedHidden or 0)
     f.pill.text:SetText(string.format("Show Elite Quests (%s %s %d hidden)", showElites and "on" or "off", T.DOT, hiddenN))
     if showElites then

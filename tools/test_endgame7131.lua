@@ -703,10 +703,10 @@ reader:Hide()
 local menuOpened
 local realMenu = qm.OpenSuppressMenu
 qm.OpenSuppressMenu = function(rec) menuOpened = rec; return true end
-keys.shift = true
+keys.shift, keys.ctrl = true, true
 qm.panelRowClick({ questRow = { questID = 998, title = "Box Quest" } }, "LeftButton")
-ok(not readerShown() and rowClicks == 0 and menuOpened ~= nil, "0.2.7.32: quest log row: shift + left click opens the Suppress menu, no route click")
-keys.shift = false
+ok(not readerShown() and rowClicks == 0 and menuOpened ~= nil, "quest log row: Ctrl + Shift + left click opens the Suppress menu, no route click")
+keys.shift, keys.ctrl = false, false
 qm.panelRowClick({ questRow = { questID = 998, title = "Box Quest" } }, "LeftButton")
 ok(rowClicks == 1, "quest log row: a plain click is the old row click")
 menuOpened = nil
@@ -732,10 +732,10 @@ local lsMenu
 local realMenu2 = qm.OpenSuppressMenu
 qm.OpenSuppressMenu = function(rec) lsMenu = rec; return true end
 reader:Hide()
-keys.shift = true
+keys.shift, keys.ctrl = true, true
 lsRow._scripts.OnClick(lsRow, "LeftButton")
-ok(not readerShown() and lsMenu ~= nil and lsClicks == 0, "0.2.7.32: Lodestar row: shift + left click opens the Suppress menu, Three Lanes and the route are not touched")
-keys.shift = false
+ok(not readerShown() and lsMenu ~= nil and lsClicks == 0, "Lodestar row: Ctrl + Shift + left click opens the Suppress menu, Three Lanes and the route are not touched")
+keys.shift, keys.ctrl = false, false
 lsRow._scripts.OnClick(lsRow, "LeftButton")
 ok(lsClicks == 1, "Lodestar row: a plain click is the old click")
 lsMenu = nil
@@ -761,14 +761,14 @@ if pb and pb.pickRec then
     pickMenu = nil
     local realMenu3 = qm.OpenSuppressMenu
     qm.OpenSuppressMenu = function(rec) pickMenu = rec; return true end
-    keys.shift = true
+    keys.shift, keys.ctrl = true, true
     pb._scripts.OnClick(pb, "LeftButton")
-    ok(not readerShown() and pickMenu ~= nil, "0.2.7.32: pick list row: shift + left click opens the Suppress menu for quest " .. tostring(pb.pickRec.questID))
+    ok(not readerShown() and pickMenu ~= nil, "pick list row: Ctrl + Shift + left click opens the Suppress menu for quest " .. tostring(pb.pickRec.questID))
     pickMenu = nil
     reader:Hide()
     pb._scripts.OnClick(pb, "RightButton")
     ok(readerShown() and T.lastText and T.lastText.qid == pb.pickRec.questID and pickMenu == nil, "0.2.7.32: pick list row: right-click opens the detail card")
-    keys.shift = false
+    keys.shift, keys.ctrl = false, false
     T.lastText = nil
     local okC, errC = pcall(pb._scripts.OnClick, pb, "LeftButton")
     ok(okC and T.lastText == nil, "pick list row: a plain click runs its own click, no text (" .. tostring(errC) .. ")")
@@ -1192,7 +1192,7 @@ if not gated then G.blocked = nil end
 
 -- ===== 0.2.7.32: click swap additions and detail pane rules =====
 do
-    local hint = "Right-click: details · Shift-click: hide"
+    local hint = "Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
     local chatOpen = false
     local inserted = {}
     ChatEdit_GetActiveWindow = function() if chatOpen then return { IsShown = function() return true end } end return nil end
@@ -1202,20 +1202,29 @@ do
     qm.OpenSuppressMenu = function(rec) menus[#menus + 1] = rec; return true end
 
     -- helper: shift + left on a click function
-    local function shiftLeft(fn) keys.shift = true; fn(); keys.shift = false end
+    local function shiftLeft(fn) keys.shift = true; keys.ctrl = false; fn(); keys.shift = false end
+    local function ctrlShiftLeft(fn) keys.shift = true; keys.ctrl = true; fn(); keys.shift = false; keys.ctrl = false end
 
     -- Three Lanes rows
     for _, lane in ipairs({ "pick", "quest" }) do
         local r = T.row(lane, 1)
-        r.tlHeader = nil
-        r.questRow = { questID = 501, title = "Wanted: Bellygrub", level = 18 }
+        local function arm()
+            r.tlHeader = nil
+            r.questRow = { questID = 501, title = "Wanted: Bellygrub", level = 18 }
+        end
         menus = {}; inserted = {}; chatOpen = false; reader:Hide()
+        arm()
+        ctrlShiftLeft(function() r:GetScript("OnClick")(r, "LeftButton") end)
+        ok(#menus == 1 and not readerShown(), "Three Lanes " .. lane .. " row: Ctrl-Shift-click hides (Suppress menu), chat closed")
+        menus = {}; inserted = {}; chatOpen = false; reader:Hide()
+        arm()
         shiftLeft(function() r:GetScript("OnClick")(r, "LeftButton") end)
-        ok(#menus == 1 and not readerShown(), "0.2.7.32: Three Lanes " .. lane .. " row: shift-click hides (Suppress menu), chat closed")
+        ok(#menus == 0 and not readerShown(), "Three Lanes " .. lane .. " row: Shift-click picks and does not hide, chat closed")
         menus = {}; inserted = {}; chatOpen = true; reader:Hide()
+        arm()
         shiftLeft(function() r:GetScript("OnClick")(r, "LeftButton") end)
         ok(#menus == 0 and #inserted == 1 and tostring(inserted[1]):find("501", 1, true) ~= nil and not readerShown(),
-            "0.2.7.32: Three Lanes " .. lane .. " row: shift-click with chat open links the quest, does not hide")
+            "Three Lanes " .. lane .. " row: Shift-click with chat open links the quest, does not hide")
         chatOpen = false
     end
 
@@ -1223,11 +1232,11 @@ do
     if lsRow then
         lsRow.entry = { qid = 501, lane = "quest", row = { questID = 501, title = "Wanted: Bellygrub", level = 18 } }
         menus = {}; inserted = {}; chatOpen = false; reader:Hide()
-        shiftLeft(function() lsRow._scripts.OnClick(lsRow, "LeftButton") end)
-        ok(#menus == 1 and not readerShown(), "0.2.7.32: Lodestar row: shift-click hides, chat closed")
+        ctrlShiftLeft(function() lsRow._scripts.OnClick(lsRow, "LeftButton") end)
+        ok(#menus == 1 and not readerShown(), "Lodestar row: Ctrl-Shift-click hides, chat closed")
         menus = {}; inserted = {}; chatOpen = true; reader:Hide()
         shiftLeft(function() lsRow._scripts.OnClick(lsRow, "LeftButton") end)
-        ok(#menus == 0 and #inserted == 1 and not readerShown(), "0.2.7.32: Lodestar row: shift-click with chat open links the quest, does not hide")
+        ok(#menus == 0 and #inserted == 1 and not readerShown(), "Lodestar row: Shift-click with chat open links the quest, does not hide")
         chatOpen = false
         lsRow.entry = nil
     end
@@ -1243,11 +1252,11 @@ do
         menus = {}; reader:Hide(); heroClick(hero, "RightButton")
         ok(readerShown() and T.lastText and T.lastText.qid == 501 and #menus == 0, "0.2.7.32: Lodestar hero: right-click opens the detail card, no menu")
         menus = {}; inserted = {}; chatOpen = false; reader:Hide()
-        shiftLeft(function() heroClick(hero, "LeftButton") end)
-        ok(#menus == 1 and not readerShown(), "0.2.7.32: Lodestar hero: shift-click hides, chat closed")
+        ctrlShiftLeft(function() heroClick(hero, "LeftButton") end)
+        ok(#menus == 1 and not readerShown(), "Lodestar hero: Ctrl-Shift-click hides, chat closed")
         menus = {}; inserted = {}; chatOpen = true; reader:Hide()
         shiftLeft(function() heroClick(hero, "LeftButton") end)
-        ok(#menus == 0 and #inserted == 1 and not readerShown(), "0.2.7.32: Lodestar hero: shift-click with chat open links the quest, does not hide")
+        ok(#menus == 0 and #inserted == 1 and not readerShown(), "Lodestar hero: Shift-click with chat open links the quest, does not hide")
         chatOpen = false
         hero.entry = savedEntry
     end
@@ -1275,7 +1284,7 @@ do
     local lsSrc = io.open(REPO .. "/Questmeister/Lodestar.lua"):read("*a")
     local function countPlain(s, sub) local n, i = 0, 1; while true do local a = s:find(sub, i, true); if not a then return n end; n = n + 1; i = a + 1 end end
     local n1, n2 = countPlain(lanesSrc, hint), countPlain(lsSrc, hint)
-    ok(n1 >= 1 and n2 >= 1, "0.2.7.32: tooltip hint reads exactly 'Right-click: details \194\183 Shift-click: hide' (Lanes " .. n1 .. ", Lodestar " .. n2 .. ")")
+    ok(n1 >= 1 and n2 >= 1, "tooltip hint reads exactly 'Right-click: details \194\183 Shift-click: pick \194\183 Ctrl-Shift-click: hide' (Lanes " .. n1 .. ", Lodestar " .. n2 .. ")")
     ok(not lanesSrc:find("Shift%-click: read the full quest text") and not lsSrc:find("Shift%-click: read the full quest text")
         and not lsSrc:find("Right%-click: suppress"), "0.2.7.32: old click hints are gone")
     local f = open({ questID = 501, title = "Wanted: Bellygrub", level = 18, zone = "Redridge Mountains" })

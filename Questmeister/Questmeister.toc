@@ -220,4 +220,5 @@ Logic/Stall.lua
 Logic/Explain.lua
 Logic/Optimizer.lua
 Core/Boot.lua
+GuideMe.lua
 TwinmapBridge.lua
