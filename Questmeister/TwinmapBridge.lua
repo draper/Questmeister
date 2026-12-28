@@ -3378,8 +3378,8 @@ local function sendOwned(stops, nextIdx, deliberate)
     rememberSent(sig, nextIdx, true)
 end
 
--- After login or reload with Nearby turn-ins on, that route comes back only when
--- Twinmap asks for the panel. Until then, keep the record of what was sent.
+-- After login or reload with Nearby turn-ins on, keep the record of what was sent
+-- until that route comes back, so a route cleared in Twinmap stays cleared.
 local function nearbyAwaited()
     if Bridge.nearbySession or Bridge.routeOwned then
         return false
@@ -3593,7 +3593,12 @@ do
         nav.OnRowClick = function(btn, mouseButton, ...)
             local qid = type(btn) == "table" and type(btn.questRow) == "table" and tonumber(btn.questRow.questID) or nil
             local onAnchor = qid ~= nil and nav.anchorQid == qid and type(nav.sel) == "table" and nav.sel[qid] ~= nil
-            if mouseButton == "RightButton" or onAnchor then
+            -- Only the merged-trip handler removes a quest. In picker mode a left
+            -- click starts a route to that quest, even when it is the anchor.
+            local merged = type(nav.on) ~= "function" or nav.on("navMergedTrip")
+            local picker = type(nav.on) == "function" and nav.on("pickerMode")
+            local removal = merged and (mouseButton == "RightButton" or (onAnchor and not picker))
+            if removal then
                 return removing(btn, mouseButton, ...)
             end
             return origClick(btn, mouseButton, ...)
@@ -3622,6 +3627,7 @@ end
 -- leftover away. ClearRoute only removes a route Questmeister set, so a route
 -- the player made in Twinmap stays. Guide me's restore runs at bind, before this.
 local leftoverTries = 0
+local nearbyTries = 0
 local function leftoverRouteCheck()
     Bridge.leftoverPending = false
     if not routeReady() then
@@ -3641,6 +3647,24 @@ local function leftoverRouteCheck()
     if Bridge.routeQueued then
         Bridge.flushRoute()
     end
+    -- Bring Nearby turn-ins back without waiting for Twinmap to ask for the panel.
+    local nearbyWaiting = false
+    if not Bridge.nearbySession and type(Bridge.resumeNearby) == "function" then
+        if type(Bridge.loadChoices) == "function" then
+            pcall(Bridge.loadChoices)
+        end
+        pcall(Bridge.resumeNearby)
+        if not Bridge.nearbySession then
+            local slot = routeSlot(false)
+            nearbyWaiting = Bridge.nearbyTurnIns == true or (slot ~= nil and slot.nearby == true)
+        end
+    end
+    if nearbyWaiting and nearbyTries < 10 then
+        nearbyTries = nearbyTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    nearbyTries = 0
     local nav = QM.NAV
     local hasRoute = false
     if nav and nav.owner == "player" and nav.G and nav.G.st then
@@ -3653,7 +3677,9 @@ local function leftoverRouteCheck()
     if hasRoute then
         return
     end
-    if (sentRoute() or Bridge.routeOwned) and not nearbyAwaited() then
+    -- Nothing is drawn now: take the leftover away, also when Nearby turn-ins
+    -- never came back.
+    if sentRoute() or Bridge.routeOwned then
         clearOwned()
     end
 end

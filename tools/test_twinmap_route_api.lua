@@ -191,6 +191,32 @@ do
     reset()
 end
 
+-- Picker mode: a left click on the anchored quest starts that quest's route.
+do
+    SlashCmdList.QUESTMEISTER("picker on")
+    qm.NAV.PK.Open(qm.readLiveQuestLog()[1])
+    advance(1, 3)
+    qm.TwinmapBridge.act("go-next")
+    advance(1, 3)
+    ok(qm.NAV.on("pickerMode") and qm.NAV.anchorQid == 33, "picker: Go anchors the quest in picker mode")
+    log = {}
+    -- The player cleared the route in Twinmap; clicking the same quest shows it again.
+    qm.NAV.OnRowClick({ questRow = qm.readLiveQuestLog()[1] }, "LeftButton")
+    advance(1, 3)
+    ok(sent() == "clear ;; set:Wolves Across the Border (only known cluster)@1", "picker: clicking the anchored quest after a Clear shows it again (sent " .. sent() .. ")")
+    reset()
+
+    SlashCmdList.QUESTMEISTER("picker off")
+    qm.NAV.OnRowClick(ROW, "LeftButton")
+    advance(1, 3)
+    log = {}
+    qm.NAV.OnRowClick(ROW, "LeftButton")
+    advance(1, 3)
+    ok(qm.NAV.sel[33] == nil and not sent():find("set:"), "trip: clicking the anchor with the picker off removes it (sent " .. sent() .. ")")
+    SlashCmdList.QUESTMEISTER("picker on")
+    reset()
+end
+
 -- An action that starts nothing leaves no deliberate mark behind.
 do
     Questmeister.RouteTo(PTS)
@@ -336,18 +362,57 @@ do
     log = {}
     login(db)
     advance(3, 8)
-    ok(sent() == "", "nearby: after reload the sent route is kept until Nearby turn-ins comes back (sent " .. sent() .. ")")
-    qm.TwinmapBridge.buildPanel()
-    advance(3, 8)
-    ok(qm.NAV.owner == "auto" and qm.NAV.G.st ~= nil, "nearby: Nearby turn-ins routes again after reload")
+    ok(qm.NAV.owner == "auto" and qm.NAV.G.st ~= nil, "nearby: Nearby turn-ins routes again after reload without Twinmap asking for the panel")
     ok(sent() == "", "nearby: coming back after reload does not send the same route again (sent " .. sent() .. ")")
 
+    db = QUESTMEISTER_DB
+    log = {}
+    login(db)
+    local read = qm.readLiveQuestLog
+    local logReady = false
+    qm.readLiveQuestLog = function(...)
+        if not logReady then return {}, false end
+        return read(...)
+    end
+    advance(3, 2)
+    ok(not qm.TwinmapBridge.nearbySession and not sent():find("clear"), "nearby: waits while the quest log is not ready (sent " .. sent() .. ")")
+    logReady = true
+    qm.readLiveQuestLog = read
+    log = {}
+    advance(3, 3)
+    ok(qm.TwinmapBridge.nearbySession and qm.NAV.owner == "auto" and sent() == "", "nearby: a later retry brings Nearby turn-ins back without sending again (sent " .. sent() .. ")")
+
+    db = QUESTMEISTER_DB
+    log = {}
+    login(db)
+    read = qm.readLiveQuestLog
+    qm.readLiveQuestLog = function()
+        return {}, false
+    end
+    advance(3, 3)
+    ok(not sent():find("clear"), "nearby: keeps the route during the first retries (sent " .. sent() .. ")")
+    advance(3, 15)
+    ok(sent() == "clear", "nearby: clears the leftover when Nearby turn-ins never comes back (sent " .. sent() .. ")")
+    ok(not QUESTMEISTER_DB.twinmapByChar["Knore-"].twinmapRoute, "nearby: the leftover is forgotten")
+    qm.readLiveQuestLog = read
+
+    -- Twinmap without the route API: Nearby turn-ins still waits for the panel.
+    TwinmapAPI = twin(false)
+    log = {}
+    login(db)
+    advance(3, 8)
+    ok(not qm.TwinmapBridge.nearbySession and qm.NAV.G.st == nil and sent() == "", "no route API: Nearby turn-ins is not resumed by the startup check")
+    qm.TwinmapBridge.buildPanel()
+    advance(3, 3)
+    ok(qm.TwinmapBridge.nearbySession and qm.NAV.owner == "auto" and sent() == "", "no route API: Nearby turn-ins resumes when the panel is built")
+
+    TwinmapAPI = twin(true)
+    login(db)
+    advance(3, 3)
     db = QUESTMEISTER_DB
     C_QuestLog.GetQuestObjectives, C_QuestLog.IsComplete = objectives, complete
     log = {}
     login(db)
-    advance(3, 8)
-    qm.TwinmapBridge.buildPanel()
     advance(3, 8)
     ok(qm.NAV.G.st == nil and sent() == "clear", "nearby: with no turn-in left after reload the leftover is cleared (sent " .. sent() .. ")")
 end
