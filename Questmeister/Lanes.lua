@@ -72,34 +72,20 @@ function NAV.TL.className()
     return tostring(name or "Class")
 end
 
--- Minutes since the last snapshot in memory (the file itself is written on /reload).
+-- The lanes are drawn from the live quest log. No saved-data stamp is kept.
 function NAV.TL.paintSaved()
     local T = NAV.TL
     local f = T.frame
-    if not f then
+    if not f or not f.saved or not f.dot then
         return
     end
-    local at = nil -- no saved-data stamp is kept
-    if not at then
-        f.saved:SetText("|cffaaaaaaNo data saved yet|r")
+    if T.lastError then
+        f.saved:SetText("|cffaaaaaaQuest log unavailable|r")
         f.dot:SetColorTexture(0.5, 0.5, 0.5, 1)
         return
     end
-    local m = math.floor(math.max(0, time() - at) / 60)
-    local txt
-    if m < 1 then
-        txt = "Data saved just now"
-    elseif m == 1 then
-        txt = "Data saved 1 min ago"
-    else
-        txt = "Data saved " .. tostring(m) .. " min ago"
-    end
-    f.saved:SetText(txt)
-    if m <= 15 then
-        f.dot:SetColorTexture(0.12, 0.85, 0.25, 1)
-    else
-        f.dot:SetColorTexture(0.53, 0.80, 1.0, 1)
-    end
+    f.saved:SetText("Live quest log")
+    f.dot:SetColorTexture(0.12, 0.85, 0.25, 1)
 end
 
 -- One lane: tinted panel, header icon + label, scroll frame with a content child.
@@ -4067,9 +4053,13 @@ function NAV.TL.paint()
         return
     end
     local ok, err = pcall(T.paintInner)
-    if not ok then
+    if ok then
+        T.lastError = nil
+        T.paintSaved()
+    else
         log("Three Lanes paint error: " .. tostring(err))
         T.lastError = tostring(err)
+        T.paintSaved()
         if T.frame.summary then
             T.frame.summary:SetText("|cffff6060Questmeister hit an error drawing this panel: " .. ZF.truncate(tostring(err), 110) .. "|r")
         end
