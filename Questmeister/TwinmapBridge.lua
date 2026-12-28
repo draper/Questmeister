@@ -2544,34 +2544,227 @@ function Bridge.act(key, on)
     return false, "Unknown button"
 end
 
-local ZONE_CAP = 22
+local SPECIAL_ZONES = { ["Attunements"] = true, ["Dungeons"] = true }
 
-local function appendZones(blocks, sections, maxSections, emptyKey, emptyText)
-    local shown = 0
-    for _, sec in ipairs(sections or {}) do
-        if shown >= maxSections then
-            break
-        end
-        if sec.rows and #sec.rows > 0 then
-            shown = shown + 1
-            -- A titled list folds, and Twinmap remembers the fold by this key.
-            blocks[#blocks + 1] = {
-                type = "list",
-                key = sec.key,
-                title = clip(sec.heading or headingText(sec.name), TITLE_MAX),
-                empty = emptyText,
-                rows = sec.rows,
-            }
+local function spacerBlock()
+    return { type = "stats", items = {} }
+end
+
+local function listedBlock(block)
+    return type(block) == "table" and (block.type == "list" or block.type == "table")
+end
+
+local function copyRow(row, group)
+    local copy = {}
+    for k, v in pairs(row) do
+        copy[k] = v
+    end
+    if group then
+        copy.group = group
+    end
+    return copy
+end
+
+local function zoneTravelCost(sec, here)
+    local best
+    for _, row in ipairs(sec.rows or {}) do
+        local place = row.place
+        if type(place) == "table" and place.map and place.x and place.y then
+            local cost = travelCost(here, place)
+            if type(cost) == "number" and cost < 1e9 and (not best or cost < best) then
+                best = cost
+            end
         end
     end
-    if shown == 0 then
+    return best
+end
+
+local function isCurrentZone(sec)
+    local here = currentZoneName()
+    if not here or not sec or not sec.name then
+        return false
+    end
+    return string.lower(sec.name) == string.lower(here)
+end
+
+-- Current zone first, then other zones nearest first. Unknown travel cost
+-- stays last, in the order those zones already had. Attunements and Dungeons
+-- keep the place the lane already gave them: first on Questing, last on Pick Up.
+local function orderZoneSections(sections, lane)
+    local lead, tail, zones = {}, {}, {}
+    for i, sec in ipairs(sections or {}) do
+        if sec.rows and #sec.rows > 0 then
+            local special = SPECIAL_ZONES[sec.name or ""]
+            if special and lane == "quest" then
+                lead[#lead + 1] = sec
+            elseif special and lane == "pick" then
+                tail[#tail + 1] = sec
+            else
+                zones[#zones + 1] = { sec = sec, i = i }
+            end
+        end
+    end
+    local here = NAV and NAV.playerPos and NAV.playerPos() or nil
+    for _, item in ipairs(zones) do
+        item.current = isCurrentZone(item.sec)
+        item.cost = zoneTravelCost(item.sec, here)
+    end
+    table.sort(zones, function(a, b)
+        if a.current ~= b.current then
+            return a.current and true or false
+        end
+        local ak, bk = a.cost ~= nil, b.cost ~= nil
+        if ak ~= bk then
+            return ak
+        end
+        if ak and a.cost ~= b.cost then
+            return a.cost < b.cost
+        end
+        return a.i < b.i
+    end)
+    local out = {}
+    for _, sec in ipairs(lead) do
+        out[#out + 1] = sec
+    end
+    for _, item in ipairs(zones) do
+        out[#out + 1] = item.sec
+    end
+    for _, sec in ipairs(tail) do
+        out[#out + 1] = sec
+    end
+    return out
+end
+
+local function laneOfEmptyKey(emptyKey)
+    emptyKey = tostring(emptyKey or "")
+    if emptyKey:find("z-quest-", 1, true) == 1 then
+        return "quest"
+    end
+    if emptyKey:find("z-pick-", 1, true) == 1 then
+        return "pick"
+    end
+    return "turn"
+end
+
+local function emitZoneList(blocks, sec, emptyText)
+    if listedBlock(blocks[#blocks]) then
+        blocks[#blocks + 1] = spacerBlock()
+    end
+    blocks[#blocks + 1] = {
+        type = "list",
+        key = sec.key,
+        title = clip(sec.heading or headingText(sec.name), TITLE_MAX),
+        empty = emptyText,
+        rows = sec.rows,
+    }
+end
+
+local function moreGroupLabel(name, count, used)
+    local word = count == 1 and "quest" or "quests"
+    local suffix = DOT .. tostring(count) .. " " .. word
+    local room = 60 - #suffix
+    if room < 1 then
+        room = 1
+    end
+    local base = clip(tostring(name or "Unknown zone"), room) .. suffix
+    local label = base
+    local n = 2
+    while used[label] do
+        local extra = " (" .. tostring(n) .. ")"
+        local room2 = 60 - #extra
+        if room2 < 1 then
+            room2 = 1
+        end
+        label = clip(base, room2) .. extra
+        n = n + 1
+    end
+    used[label] = true
+    return label
+end
+
+local function appendZones(blocks, sections, emptyKey, emptyText)
+    local lane = laneOfEmptyKey(emptyKey)
+    local ordered = orderZoneSections(sections, lane)
+    local n = #ordered
+    if n == 0 then
+        if listedBlock(blocks[#blocks]) then
+            blocks[#blocks + 1] = spacerBlock()
+        end
         blocks[#blocks + 1] = {
             type = "list",
             key = emptyKey,
             empty = emptyText,
             rows = {},
         }
+        return
     end
+    local available = MAX_BLOCKS - #blocks
+    if (2 * n - 1) <= available then
+        for _, sec in ipairs(ordered) do
+            emitZoneList(blocks, sec, emptyText)
+        end
+        return
+    end
+    local keep = math.floor((available - 1) / 2)
+    if keep < 0 then
+        keep = 0
+    end
+    if keep > n - 1 then
+        keep = n - 1
+    end
+    for i = 1, keep do
+        emitZoneList(blocks, ordered[i], emptyText)
+    end
+    local rows = {}
+    local usedGroups, usedRows = {}, {}
+    for i = keep + 1, n do
+        local sec = ordered[i]
+        local label = moreGroupLabel(sec.name or sec.heading, #sec.rows, usedGroups)
+        for _, row in ipairs(sec.rows) do
+            local copy = copyRow(row, label)
+            local rk = copy.key
+            if rk ~= nil and usedRows[rk] then
+                local n2 = 2
+                local base = tostring(rk)
+                local candidate = base .. "-" .. tostring(n2)
+                while usedRows[candidate] do
+                    n2 = n2 + 1
+                    candidate = base .. "-" .. tostring(n2)
+                end
+                copy.key = candidate
+                rk = candidate
+            end
+            if rk ~= nil then
+                usedRows[rk] = true
+            end
+            rows[#rows + 1] = copy
+        end
+    end
+    local moreKey = "z-" .. lane .. "-more"
+    local usedKeys = {}
+    for _, block in ipairs(blocks) do
+        if block.key then
+            usedKeys[block.key] = true
+        end
+    end
+    for _, sec in ipairs(ordered) do
+        if sec.key then
+            usedKeys[sec.key] = true
+        end
+    end
+    if usedKeys[moreKey] then
+        moreKey = uniqueKey(moreKey .. "-", "x", usedKeys)
+    end
+    if listedBlock(blocks[#blocks]) and #blocks < MAX_BLOCKS then
+        blocks[#blocks + 1] = spacerBlock()
+    end
+    blocks[#blocks + 1] = {
+        type = "list",
+        key = moreKey,
+        title = "More zones",
+        empty = emptyText,
+        rows = rows,
+    }
 end
 
 local function actionWord(kind)
@@ -2944,11 +3137,6 @@ local function nextStepBlocks()
     return blocks
 end
 
-local function guideMePresent()
-    local GM = QM.GuideMe
-    return GM and GM.STYLE and true or false
-end
-
 local function guidePickCountText()
     local GM = QM.GuideMe
     local n = (GM and type(GM.count) == "function") and GM.count() or 0
@@ -3054,17 +3242,10 @@ function Bridge.buildPanel()
     for _, block in ipairs(guideMeBlocks()) do
         blocks[#blocks + 1] = block
     end
-    -- 8 fixed blocks, plus an optional nearby note. 22 zone lists fit the
-    -- 30-block cap; the note drops the cap by one. Guide me adds two blocks,
-    -- so the zone cap drops from 22 to 20 while those blocks are present.
-    local zoneCap = ZONE_CAP
-    if guideMePresent() then
-        zoneCap = ZONE_CAP - 2
-    end
-    if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
-        zoneCap = zoneCap - 1
-    end
-    appendZones(blocks, sections, zoneCap, emptyKey, emptyText)
+    -- Zones are one column: an empty stats block sits between lists so Twinmap
+    -- does not pair them. Spacers use the blocks left before the zones, and
+    -- zones that do not fit fold into one More zones list.
+    appendZones(blocks, sections, emptyKey, emptyText)
     local step = Bridge.nextStep()
     Bridge.notePush("panel", tostring(Bridge.charKey() or "") .. ":" .. tostring(step and step.qid or "none") .. ":" .. tostring(step and step.title or ""))
     return Bridge.enforceCaps(blocks)

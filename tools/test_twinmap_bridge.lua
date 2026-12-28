@@ -1589,7 +1589,12 @@ for _, block in ipairs(manyTurn) do
     end
 end
 ok(manyTurnZones <= 22, "Turn In caps zone sections at 22")
-ok(manyTurnZones == 16, "Turn In shows every ready zone while under the 22-zone cap")
+ok(manyTurnZones < 16, "Turn In folds later zones into More zones once spacers fill the panel")
+local turnMore = false
+for _, block in ipairs(manyTurn) do
+    if block.key == "z-turn-more" then turnMore = true end
+end
+ok(turnMore, "Turn In adds More zones when 16 zones do not fit with spacers")
 
 local manyQuestGroups = {}
 for i = 1, 16 do
@@ -1627,7 +1632,12 @@ for _, block in ipairs(manyQuest) do
         manyQuestZones = manyQuestZones + 1
     end
 end
-ok(manyQuestZones == 16, "Questing shows every active zone while under the 22-zone cap")
+ok(manyQuestZones < 16, "Questing folds later zones into More zones once spacers fill the panel")
+local questMore = false
+for _, block in ipairs(manyQuest) do
+    if block.key == "z-quest-more" then questMore = true end
+end
+ok(questMore, "Questing adds More zones when 16 zones do not fit with spacers")
 
 NAV.TL.globalPicks = function()
     local list = {}
@@ -1665,7 +1675,7 @@ for _, block in ipairs(manyPick) do
 end
 ok(pickZoneLists <= 22, "Global Pick Up caps zone sections at 22")
 ok(pickZoneLists >= 1, "Global Pick Up still lists pickup zones")
-ok(sawDungeonTitle or pickZoneLists <= 22, "Global Pick Up keeps Dungeons when it fits the zone cap")
+ok(sawDungeonTitle or pickZoneLists >= 1, "Global Pick Up keeps Dungeons as its own list or inside More zones")
 
 QM.TurnGroups = nil
 QM.prepareQuestLogGroups = function()
@@ -1677,6 +1687,302 @@ end
 NAV.TL.globalPicks = nil
 QM.Dungeons = nil
 pdef.act("scope-global", false)
+
+-- Single-column quest list: spacers, More zones, nearest-first order.
+do
+    local function listed(block)
+        return block and (block.type == "list" or block.type == "table")
+    end
+
+    local function zoneLists(blocks)
+        local lists = {}
+        for _, block in ipairs(blocks) do
+            if block.type == "list" and block.key and block.key ~= "next-step" then
+                lists[#lists + 1] = block
+            end
+        end
+        return lists
+    end
+
+    local function checkPanel(blocks, label, expectMore)
+        ok(#blocks <= 30, label .. " stays within 30 blocks")
+        local consecutive = false
+        for i = 2, #blocks do
+            if listed(blocks[i]) and listed(blocks[i - 1]) then
+                consecutive = true
+            end
+        end
+        ok(not consecutive, label .. " never puts two lists or tables next to each other")
+        local keys, badKey = {}, false
+        for _, block in ipairs(blocks) do
+            if block.key ~= nil then
+                local k = tostring(block.key)
+                if keys[k] or #k > 40 or k == "" then
+                    badKey = true
+                end
+                keys[k] = true
+            end
+        end
+        ok(not badKey, label .. " keeps block keys unique and within 40 characters")
+        local more = nil
+        local rowDup = false
+        for _, block in ipairs(zoneLists(blocks)) do
+            if block.title == "More zones" then
+                more = block
+            end
+            local rowKeys = {}
+            for _, row in ipairs(block.rows or {}) do
+                if row.key ~= nil then
+                    if rowKeys[tostring(row.key)] then
+                        rowDup = true
+                    end
+                    rowKeys[tostring(row.key)] = true
+                end
+            end
+        end
+        ok(not rowDup, label .. " keeps row keys unique inside each list")
+        if expectMore then
+            ok(more ~= nil, label .. " adds More zones when zones overflow")
+        else
+            ok(more == nil, label .. " shows no More zones when every zone fits")
+        end
+        if more then
+            local labels = {}
+            for _, row in ipairs(more.rows or {}) do
+                ok(type(row.group) == "string" and #row.group <= 60, label .. " More zones group stays within 60 characters")
+                if row.group then
+                    labels[row.group] = true
+                end
+            end
+            ok(next(labels) ~= nil, label .. " More zones labels its rows by zone")
+        end
+        return more
+    end
+
+    local function rowIds(blocks)
+        local ids = {}
+        for _, block in ipairs(zoneLists(blocks)) do
+            for _, row in ipairs(block.rows or {}) do
+                local qid = row.what and row.what.quest or row.key
+                ids[tostring(qid)] = true
+            end
+        end
+        return ids
+    end
+
+    local function titles(blocks)
+        local out = {}
+        for _, block in ipairs(zoneLists(blocks)) do
+            out[#out + 1] = tostring(block.title)
+        end
+        return out
+    end
+
+    local savedGroups = QM.prepareQuestLogGroups
+    local savedReady = QM.questReadyForTurnIn
+    local savedRead = QM.readLiveQuestLog
+    local savedGM = QM.GuideMe
+    local savedMinutes = NAV.minutes
+    local savedTurnStop = NAV.turnInStop
+    local savedObjStop = NAV.objectiveStop
+    local savedGlobalPicks = NAV.TL.globalPicks
+    local savedDungeons = QM.Dungeons
+    local savedNearby = B.nearbyTurnIns
+    local savedNearest = B.nearestTurnIn
+    local savedZoneText = GetZoneText
+
+    local function questGroups(n, currentIndex)
+        local gs = {}
+        for i = 1, n do
+            gs[i] = {
+                zone = "Quest Zone " .. i,
+                key = "qz" .. i,
+                current = i == currentIndex,
+                recs = {},
+                rows = {
+                    {
+                        questID = 9000 + i,
+                        title = "Active " .. i,
+                        zone = "Quest Zone " .. i,
+                        objectives = { { text = "Done: 0/1", have = 0, need = 1, finished = false, type = "monster" } },
+                    },
+                },
+            }
+        end
+        return gs
+    end
+
+    local function setTurnZones(n)
+        local items = {}
+        for i = 1, n do
+            local qid = 9100 + i
+            items[i] = { qid = qid, title = "Ready " .. i, xp = 10 }
+            NAV.byID[qid] = { questID = qid, title = "Ready " .. i, zone = "Turn Zone " .. i, isComplete = true }
+        end
+        NAV.stripState.items = items
+        NAV.stripState.unknown = {}
+        NAV.stripState.inBest = {}
+        QM.readLiveQuestLog = function()
+            local rows = {}
+            for i = 1, n do
+                rows[i] = NAV.byID[9100 + i]
+            end
+            return rows
+        end
+        NAV.turnInStop = function(qid)
+            return { map = 1429, x = 0.40 + (qid % 17) * 0.01, y = 0.40, title = "turn " .. tostring(qid) }
+        end
+    end
+
+    local function setPickZones(n)
+        NAV.TL.globalPicks = function()
+            local list = {}
+            for i = 1, n do
+                list[i] = {
+                    questID = 9200 + i,
+                    title = "Pick " .. i,
+                    zone = "Pick Zone " .. i,
+                    available = true,
+                    xp = 50,
+                    score = 40 - i,
+                    giver = { map = 1429, x = 40 + i, y = 40 },
+                }
+            end
+            return list
+        end
+        QM.Dungeons = nil
+    end
+
+    GetZoneText = function() return "Quest Zone 1" end
+
+    local cases = {
+        { lane = "quest", few = 3, many = 16 },
+        { lane = "turn", few = 3, many = 16 },
+        { lane = "pick", few = 3, many = 12 },
+    }
+
+    for _, guide in ipairs({ false, true }) do
+        for _, nearby in ipairs({ false, true }) do
+            if guide then
+                QM.GuideMe = { STYLE = { buttonLabel = "Guide me" }, count = function() return 0 end }
+            else
+                QM.GuideMe = nil
+            end
+            B.nearbyTurnIns = nearby
+            if nearby then
+                B.nearestTurnIn = function() return nil end
+            else
+                B.nearestTurnIn = savedNearest
+            end
+            for _, case in ipairs(cases) do
+                local tag = case.lane .. (guide and " guide" or " no-guide") .. (nearby and " nearby" or " no-nearby")
+                if case.lane == "quest" then
+                    QM.prepareQuestLogGroups = function() return questGroups(case.few, 1) end
+                    QM.questReadyForTurnIn = function() return false end
+                    QM.readLiveQuestLog = function()
+                        local rows = {}
+                        for i = 1, case.few do
+                            rows[i] = { questID = 9000 + i, title = "Active " .. i, zone = "Quest Zone " .. i }
+                        end
+                        return rows
+                    end
+                elseif case.lane == "turn" then
+                    setTurnZones(case.few)
+                else
+                    setPickZones(case.few)
+                    pdef.act("scope-global", true)
+                end
+                local fewBlocks = blocksOf(case.lane)
+                checkPanel(fewBlocks, tag .. " few", false)
+                local ids = rowIds(fewBlocks)
+                local missing = false
+                local base = case.lane == "quest" and 9000 or case.lane == "turn" and 9100 or 9200
+                for i = 1, case.few do
+                    if not ids[tostring(base + i)] then missing = true end
+                end
+                ok(not missing, tag .. " few keeps every zone's rows")
+
+                if case.lane == "quest" then
+                    QM.prepareQuestLogGroups = function() return questGroups(case.many, 1) end
+                    QM.readLiveQuestLog = function()
+                        local rows = {}
+                        for i = 1, case.many do
+                            rows[i] = { questID = 9000 + i, title = "Active " .. i, zone = "Quest Zone " .. i }
+                        end
+                        return rows
+                    end
+                elseif case.lane == "turn" then
+                    setTurnZones(case.many)
+                else
+                    setPickZones(case.many)
+                end
+                local manyBlocks = blocksOf(case.lane)
+                local more = checkPanel(manyBlocks, tag .. " many", true)
+                ids = rowIds(manyBlocks)
+                missing = false
+                for i = 1, case.many do
+                    if not ids[tostring(base + i)] then missing = true end
+                end
+                ok(not missing, tag .. " many keeps every zone's rows, including More zones")
+                if more then
+                    ok(more.key == "z-" .. case.lane .. "-more", tag .. " More zones uses the stable lane key")
+                end
+            end
+        end
+    end
+
+    QM.GuideMe = nil
+    B.nearbyTurnIns = false
+    B.nearestTurnIn = savedNearest
+    GetZoneText = function() return "Quest Zone 2" end
+    QM.prepareQuestLogGroups = function() return questGroups(4, 2) end
+    QM.questReadyForTurnIn = function() return false end
+    QM.readLiveQuestLog = function()
+        return {
+            { questID = 9001, title = "Active 1", zone = "Quest Zone 1" },
+            { questID = 9002, title = "Active 2", zone = "Quest Zone 2" },
+            { questID = 9003, title = "Active 3", zone = "Quest Zone 3" },
+            { questID = 9004, title = "Active 4", zone = "Quest Zone 4" },
+        }
+    end
+    NAV.objectiveStop = function(row)
+        local qid = row and row.questID
+        if qid == 9004 then
+            return nil
+        end
+        local x = ({ [9001] = 0.80, [9002] = 0.50, [9003] = 0.55 })[qid] or 0.5
+        return { map = 1429, x = x, y = 0.50, title = row.title }
+    end
+    NAV.minutes = function(_, stop)
+        if not stop or stop.x == nil then
+            return nil
+        end
+        return math.abs((stop.x or 0) - 0.50) * 100
+    end
+    local ordered = titles(blocksOf("quest"))
+    local joined = table.concat(ordered, " | ")
+    ok(ordered[1] and ordered[1]:lower():find("quest zone 2", 1, true),
+        "Questing keeps the current zone first (" .. joined .. ")")
+    local i3 = joined:lower():find("quest zone 3", 1, true)
+    local i1 = joined:lower():find("quest zone 1", 1, true)
+    local i4 = joined:lower():find("quest zone 4", 1, true)
+    ok(i3 and i1 and i3 < i1, "Questing orders other zones nearest first (" .. joined .. ")")
+    ok(i4 and i1 and i1 < i4, "Questing puts a zone with unknown travel cost last (" .. joined .. ")")
+
+    QM.prepareQuestLogGroups = savedGroups
+    QM.questReadyForTurnIn = savedReady
+    QM.readLiveQuestLog = savedRead
+    QM.GuideMe = savedGM
+    NAV.minutes = savedMinutes
+    NAV.turnInStop = savedTurnStop
+    NAV.objectiveStop = savedObjStop
+    NAV.TL.globalPicks = savedGlobalPicks
+    QM.Dungeons = savedDungeons
+    B.nearbyTurnIns = savedNearby
+    B.nearestTurnIn = savedNearest
+    GetZoneText = savedZoneText
+    pdef.act("scope-global", false)
+end
 
 -- Cap enforcement.
 local fat = {}

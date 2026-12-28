@@ -454,8 +454,12 @@ for _, block in ipairs(manyBlocks) do
         manyZones = manyZones + 1
     end
 end
-ok(manyZones <= 20, "Guide me drops the zone cap from 22 to 20")
-ok(manyZones == 20, "Guide me shows 20 zones when 21 are active")
+ok(manyZones < 21, "Guide me folds later zones into More zones once spacers fill the panel")
+local guideMore = false
+for _, block in ipairs(manyBlocks) do
+    if block.key == "z-quest-more" then guideMore = true end
+end
+ok(guideMore, "Guide me adds More zones when 21 zones do not fit with spacers")
 
 local src = io.open(REPO .. "/Questmeister/TwinmapBridge.lua", "rb")
 local bridgeSrc = src:read("*a")
