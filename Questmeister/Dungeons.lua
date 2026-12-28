@@ -308,7 +308,7 @@ local function forPlayer(row, fac, class, race)
         return false
     end
     if row.races and race then
-        local Races = QM.Races
+        local Races = QM.Data and QM.Data.Races
         if Races and Races.matches then
             if not Races.matches(row.races, race, fac) then
                 return false

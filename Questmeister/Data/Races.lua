@@ -6,7 +6,6 @@ QM.Data = Data
 
 local Races = {}
 Data.Races = Races
-QM.Races = Races
 
 -- Every playable race token (UnitRace second return value):
 --   sides:   "A" (Alliance), "H" (Horde), or "AH" (either faction; player's faction decides)
@@ -69,22 +68,24 @@ function Races.allowedOnSide(race, side)
     return sides == side or sides == "AH"
 end
 
--- Infer a single faction ("A" or "H") from a quest's race list when every listed race belongs
--- exclusively to that side. Dual-faction races or mixed lists return nil.
+-- Infer a single faction ("A" or "H") from a quest's race list when the races locked to
+-- one faction all agree. Dual-faction races (Skyborne) neither set nor cancel that faction.
+-- An unknown race, or a list with no one-faction race, leaves the faction unknown (nil).
 function Races.inferFaction(raceList)
     if type(raceList) ~= "table" or #raceList == 0 then
         return nil
     end
     local side
     for _, race in ipairs(raceList) do
-        local s = Races.sideOf(race)
-        if not s then
+        local sides = Races.SIDES[race]
+        if sides == "A" or sides == "H" then
+            if side and side ~= sides then
+                return nil
+            end
+            side = sides
+        elseif sides ~= "AH" then
             return nil
         end
-        if side and side ~= s then
-            return nil
-        end
-        side = s
     end
     return side
 end
@@ -106,6 +107,21 @@ function Races.isFactionWide(raceList, side)
         end
     end
     return true
+end
+
+-- Marks a decoded race list with the sides whose every classic race it names, so a reader
+-- that only sees the quest's model fields can tell a faction-wide list from a race-specific one.
+-- The marks are fields on the list table; the listed races and #list stay as compiled.
+function Races.markFactionWide(raceList)
+    if type(raceList) ~= "table" or #raceList == 0 then
+        return raceList
+    end
+    raceList.factionWideA = Races.isFactionWide(raceList, "A") or nil
+    raceList.factionWideH = Races.isFactionWide(raceList, "H") or nil
+    if raceList.factionWideA or raceList.factionWideH then
+        raceList.sidesOf = Races.SIDES
+    end
+    return raceList
 end
 
 -- True when playerRace (on playerFaction, "A"/"H"/nil) satisfies a quest's raceList.

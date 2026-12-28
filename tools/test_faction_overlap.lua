@@ -385,10 +385,16 @@ local CAPITAL_NAME = {
     [1453] = "Stormwind", [1455] = "Ironforge", [1457] = "Darnassus",
     [1454] = "Orgrimmar", [1456] = "Thunder Bluff", [1458] = "Undercity",
 }
-local RACE_FACTION = {
-    Human = "A", Dwarf = "A", NightElf = "A", Gnome = "A",
-    Orc = "H", Scourge = "H", Tauren = "H", Troll = "H",
-}
+-- Race-to-faction comes from the addon's single source, Questmeister/Data/Races.lua.
+local RACE_FACTION = {}
+do
+    local racesQM = {}
+    local chunk = assert(loadfile(REPO .. "/Questmeister/Data/Races.lua"))
+    chunk("Questmeister", racesQM)
+    for _, entry in ipairs(racesQM.Data.Races.LIST) do
+        RACE_FACTION[entry.token] = racesQM.Data.Races.sideOf(entry.token)
+    end
+end
 
 local function sortedIds(t)
     local out = {}

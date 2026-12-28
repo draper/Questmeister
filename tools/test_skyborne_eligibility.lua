@@ -58,7 +58,7 @@ advance(1, 20)
 
 local Own = qm.Data.Own
 local E = qm.Logic.Eligible
-local Races = qm.Races
+local Races = (qm.Data and qm.Data.Races)
 
 -- 1. Single source of truth for race-to-faction mapping.
 ok(type(Races) == "table" and type(Races.sideOf) == "function" and type(Races.matches) == "function",
@@ -212,6 +212,39 @@ end
 checkParity("Alliance", "A", { "Human", "Dwarf", "NightElf", "Gnome", "Skyborne" })
 checkParity("Horde", "H", { "Orc", "Scourge", "Tauren", "Troll", "Skyborne" })
 
+-- 7b. Faction inference: dual-faction races neither set nor cancel a faction.
+do
+    local R = qm.Data and qm.Data.Races
+    if R and R.inferFaction then
+        ok(R.inferFaction({ "Human", "Skyborne" }) == "A", "{Human, Skyborne} infers Alliance")
+        ok(R.inferFaction({ "Skyborne", "Troll" }) == "H", "{Skyborne, Troll} infers Horde")
+        ok(R.inferFaction({ "Skyborne" }) == nil, "{Skyborne} alone stays ambiguous")
+        ok(R.inferFaction({ "Human", "Orc", "Skyborne" }) == nil, "{Human, Orc, Skyborne} stays ambiguous")
+        ok(R.inferFaction({ "Human", "NoSuchRace" }) == nil, "an unknown race leaves the faction unknown")
+    else
+        ok(false, "Races.inferFaction is available")
+    end
+    local py = io.popen("python3 -c \"import sys; sys.path.insert(0, '" .. (arg[1] or ".") .. "/tools'); import build_data_tier as b; print(b.faction_sides(['Human','Skyborne']) == {'A'}, b.faction_sides(['Skyborne','Troll']) == {'H'}, b.faction_sides(['Skyborne']) == set(), b.faction_sides(['Human','Orc','Skyborne']) == {'A','H'}, b.faction_sides(['Human','NoSuchRace']) == {'?'}, 'Skyborne' not in b.SIDE_RACES['A'], 'Skyborne' not in b.SIDE_RACES['H'])\"")
+    local line = py and py:read("*l") or ""
+    if py then py:close() end
+    ok(line == "True True True True True True True", "builder inference and faction-wide lists follow Data/Races.lua (" .. tostring(line) .. ")")
+end
+
+-- 7c. Old TOC after /reload: Data/Races.lua not loaded. Eligibility falls back to membership and does not error.
+do
+    local saved = qm.Data.Races
+    qm.Data.Races = nil
+    local f = Own.Facts(1179)
+    -- Facts are cached; use the compiled list shape directly.
+    local races = { "Human", "Dwarf", "NightElf", "Gnome" }
+    local okCall, res = pcall(E.Check, { id = 1179, minLevel = 1, faction = "A", races = races }, { level = 60, faction = "A", race = "Skyborne", class = "MAGE", completed = {} }, { inLog = false })
+    ok(okCall and res == false, "without the race table, an unmarked faction-wide list falls back to membership without error (" .. tostring(res) .. ")")
+    local okCall2, res2 = pcall(E.Check, { id = 1179, minLevel = 1, faction = "A", races = races }, { level = 60, faction = "A", race = "Dwarf", class = "MAGE", completed = {} }, { inLog = false })
+    ok(okCall2 and res2 == true, "without the race table, a listed race stays eligible")
+    qm.Data.Races = saved
+    local _ = f
+end
+
 -- 8. Zones vs Global header count consistency (the 21 vs 1 bug):
 --    With includeDungeonQuests = false (default), Zones header "N to pick up" must equal the sum
 --    of the visible zone header counts (not silently inflate by collapsed DUNGEONS rows), and
@@ -268,6 +301,52 @@ do
     ok(globalSummary:find(tostring(globalPicks) .. " to pick up", 1, true) ~= nil,
         "Global summary text shows " .. globalPicks .. " to pick up")
     C_Map.GetMapInfo = origGetMapInfo
+end
+
+-- 9. Dungeon quests included: a dungeon quest listed in a zone group moves to DUNGEONS.
+--    The Zones header must still equal the sum of the zone header counts the player sees.
+do
+    local names = { [1413] = "The Barrens", [1439] = "Darkshore", [1412] = "Mulgore", [1429] = "Elwynn Forest" }
+    local baseInfo = C_Map.GetMapInfo
+    C_Map.GetMapInfo = function(m)
+        if names[m] then return { mapID = m, name = names[m], mapType = 3, parentMapID = 1414 } end
+        return baseInfo(m)
+    end
+    local d = qm.db()
+    d.settings = d.settings or {}
+    d.settings.includeDungeonQuests = true
+    curLevel, curFac, curRace, curClass = 30, "Alliance", "Dwarf", "MAGE"
+    UnitLevel = function() return curLevel end
+    pos.map = 1413; zoneName = "The Barrens"
+    fire("ZONE_CHANGED_NEW_AREA"); fire("QUEST_LOG_UPDATE"); advance(1, 20)
+    qm.ZF.zoneFeedCache.signature = nil
+    qm.ZF.zoneFeedCache.result = nil
+    local T = qm.NAV.TL
+    T.tab = "zones"
+    T.paintInner()
+    local zonesPicks = T.lastCounts and T.lastCounts.picks or -1
+    local sumZoneHeaders = 0
+    for _, r in ipairs(T.pools.pick or {}) do
+        if r:IsShown() and r.tlHeader and tostring(r.tlHeader):find("^zone:") then
+            sumZoneHeaders = sumZoneHeaders + (tonumber((r.info:GetText() or ""):match("(%d+)")) or 0)
+        end
+    end
+    local dg = qm.Dungeons.collectForLane("pick", { logRows = {} })
+    qm.ZF.otherZonesOverride = 99
+    local groups = qm.prepareQuestLogGroups()
+    qm.ZF.otherZonesOverride = nil
+    local moved = 0
+    for _, g in ipairs(groups) do
+        for _, rec in ipairs(g.recs or {}) do
+            if rec.available and dg and dg.qids and dg.qids[rec.questID] then moved = moved + 1 end
+        end
+    end
+    ok(qm.dungeonQuestsIncluded() == true and moved > 0,
+        "dungeon quests on: a dungeon quest is listed in a zone group and moves to DUNGEONS (moved " .. moved .. ")")
+    ok(zonesPicks == sumZoneHeaders,
+        "dungeon quests on: Zones header 'to pick up' equals sum of visible zone header counts (" .. zonesPicks .. " == " .. sumZoneHeaders .. ")")
+    d.settings.includeDungeonQuests = false
+    C_Map.GetMapInfo = baseInfo
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

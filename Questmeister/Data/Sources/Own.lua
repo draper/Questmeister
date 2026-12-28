@@ -173,7 +173,7 @@ function Own.Decode(questId, raw)
         [1453] = "A", [1455] = "A", [1457] = "A",
         [1454] = "H", [1456] = "H", [1458] = "H",
     }
-    local Races = QM.Races
+    local Races = QM.Data and QM.Data.Races
     if not facts.faction and facts.races and Races and Races.inferFaction then
         facts.faction = Races.inferFaction(facts.races)
     end
@@ -183,8 +183,13 @@ function Own.Decode(questId, raw)
     if not facts.faction then
         facts.faction = "AH"
     end
-    if (facts.faction == "A" or facts.faction == "H") and not facts.races and Races and Races.BY_SIDE and Races.BY_SIDE[facts.faction] then
-        facts.races = Races.BY_SIDE[facts.faction]
+    if (facts.faction == "A" or facts.faction == "H") and not facts.races and Races and Races.CLASSIC_BY_SIDE and Races.CLASSIC_BY_SIDE[facts.faction] then
+        local classic = {}
+        for i, race in ipairs(Races.CLASSIC_BY_SIDE[facts.faction]) do classic[i] = race end
+        facts.races = classic
+    end
+    if facts.races and Races and Races.markFactionWide then
+        Races.markFactionWide(facts.races)
     end
     -- Item-started / mob-drop quests: no stationary giver. sourceItemId 0 means the ID is unknown.
     local starts = QM.Data and QM.Data.ItemStarts

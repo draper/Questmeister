@@ -167,10 +167,24 @@ _RACE_ENTRIES = load_races_lua()
 RACE_BITS = [(e["bit"], e["token"]) for e in _RACE_ENTRIES if e["bit"] is not None]
 ALL_RACES = sum(b for b, _ in RACE_BITS)
 RACE_SIDES = {e["token"]: e["sides"] for e in _RACE_ENTRIES}
+# Faction-wide race lists name the classic races of that faction only, as the committed tables do.
 SIDE_RACES = {
-    "A": [e["token"] for e in _RACE_ENTRIES if "A" in e["sides"]],
-    "H": [e["token"] for e in _RACE_ENTRIES if "H" in e["sides"]],
+    "A": [e["token"] for e in _RACE_ENTRIES if e["sides"] == "A" and e["bit"] is not None],
+    "H": [e["token"] for e in _RACE_ENTRIES if e["sides"] == "H" and e["bit"] is not None],
 }
+def faction_sides(race_list):
+    """Sides ("A"/"H") of the one-faction races in race_list. Dual-faction races are skipped;
+    an unknown race makes the result {"?"}, which matches neither side."""
+    sides = set()
+    for rn in race_list:
+        s = RACE_SIDES.get(rn)
+        if s in ("A", "H"):
+            sides.add(s)
+        elif s != "AH":
+            return {"?"}
+    return sides
+
+
 RACE_NAMES = {}
 for _e in _RACE_ENTRIES:
     RACE_NAMES[_e["token"].lower()] = _e["token"]
@@ -819,9 +833,7 @@ def build_records(caps, overrides, refs=None, xp_map=None):
         if not r["races"] and c.get("races"):
             r["races"] = list(c["races"])
             if not r["faction"]:
-                sides = set()
-                for rn in r["races"]:
-                    sides.add(RACE_SIDES.get(rn, "?"))
+                sides = faction_sides(r["races"])
                 if sides == {"A"}:
                     r["faction"] = "A"
                 elif sides == {"H"}:
@@ -952,7 +964,8 @@ def build_records(caps, overrides, refs=None, xp_map=None):
         # A one-sided race list wins over the capital. A row with no faction
         # and no race or capital stays open to both sides.
         if not r["faction"] and r["races"]:
-            sides = {RACE_SIDES.get(rn, "?") for rn in r["races"]}
+            # Dual-faction races neither set nor cancel a faction the one-faction races agree on.
+            sides = faction_sides(r["races"])
             if sides == {"A"}:
                 r["faction"] = "A"
             elif sides == {"H"}:
