@@ -895,13 +895,19 @@ function GM.start()
     -- The player asked for Guide me, so it replaces an explicit route.
     local prevOwner = NAV and NAV.owner or nil
     local prevShape = NAV and NAV.RouteShape() or nil
-    local prevSel, prevGuideMe
+    local prevSel, prevGuideMe, prevSeq
+    local prevWasGuiding, prevGuideTotal, prevGuideDone = GM.wasGuiding, GM.guideTotal, GM.guideDone
+    local prevOrder = {}
+    for i, qid in ipairs(GM.order or {}) do
+        prevOrder[i] = qid
+    end
     if NAV then
         prevSel = {}
         for qid, e in pairs(NAV.sel or {}) do
             prevSel[qid] = e
         end
         prevGuideMe = NAV.guideMe
+        prevSeq = NAV.seq
         NAV.SetOwner(nil)
     end
     GM.guiding = true
@@ -917,28 +923,48 @@ function GM.start()
             -- are not routed later with Guide me off.
             NAV.sel = prevSel
             NAV.guideMe = prevGuideMe
+            NAV.seq = prevSeq
+            GM.wasGuiding = prevWasGuiding
+            GM.guideTotal, GM.guideDone = prevGuideTotal, prevGuideDone
+            GM.order = prevOrder
             local shape = NAV.RouteShape()
+            local replaced = false
             if prevShape ~= nil and shape == prevShape then
                 -- The earlier route is still the one drawn: give it back to
                 -- whoever owned it.
                 NAV.SetOwner(prevOwner)
+                -- Guide me is off now, so a route it owned becomes "auto".
+                NAV.GuideStopped()
             elseif shape ~= nil then
                 -- Guide me drew its own route before failing. It is not Guide
-                -- me's any more, so it becomes an "auto" route.
+                -- me's any more, so it becomes an "auto" route, and the
+                -- restored trip is sent again in its place.
                 if NAV.owner ~= "guide" then
                     NAV.SetOwner("guide")
                 end
                 NAV.GuideStopped()
+                replaced = true
+                NAV.routedSig = nil
             else
                 NAV.SetOwner(nil)
             end
             if type(NAV.Recalc) == "function" then
-                -- Rebuild the trip display from the restored selection without
-                -- routing or stopping the live route.
-                local held = NAV.guideMeHoldRoute
-                NAV.guideMeHoldRoute = true
-                pcall(NAV.Recalc, "log")
-                NAV.guideMeHoldRoute = held
+                if replaced then
+                    -- Let the restored trip route (or stop the failed route
+                    -- when the restored trip is empty).
+                    pcall(NAV.Recalc, "log")
+                    if NAV.routedSig == nil and NAV.trip and #(NAV.trip.stops or {}) == 0
+                        and NAV.G and NAV.G.st and type(NAV.G.Stop) == "function" then
+                        pcall(NAV.G.Stop, true)
+                    end
+                else
+                    -- Rebuild the trip display from the restored selection
+                    -- without routing or stopping the live route.
+                    local held = NAV.guideMeHoldRoute
+                    NAV.guideMeHoldRoute = true
+                    pcall(NAV.Recalc, "log")
+                    NAV.guideMeHoldRoute = held
+                end
             end
             NAV.PushTwinmapRoute()
         end
