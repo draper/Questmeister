@@ -1221,7 +1221,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabGlobal, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.guideMe, f.guideClear, f.tabZones, f.tabGlobal, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end

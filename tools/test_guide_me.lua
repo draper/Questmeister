@@ -442,6 +442,49 @@ ok(bridgeSrc:find("addons can't fill", 1, true) == nil, "the bridge does not cla
 local toc = io.open(REPO .. "/Questmeister/Questmeister.toc", "rb")
 local tocText = toc:read("*a")
 toc:close()
+-- Pick Up only: the quests are not in the log, and the player is in another zone.
+GM.clear()
+NAV.sel = {}
+NAV.trip = { stops = {} }
+logRows[7] = nil
+logRows[18] = nil
+logRows[33] = nil
+NAV.byID = {}
+here.map, here.x, here.y = 1453, 0.40, 0.60
+stops[901] = { map = 1417, x = 0.20, y = 0.30, title = "Northfold Manor" }
+stops[902] = { map = 1417, x = 0.80, y = 0.70, title = "MacKreel's Moonshine" }
+local said = {}
+NAV.P = function(msg) said[#said + 1] = tostring(msg) end
+GM.toggle(901, "Northfold Manor")
+GM.toggle(902, "MacKreel's Moonshine")
+ok(GM.count() == 2, "two Pick Up quests stay picked")
+ok(NAV.byID[901] == nil and NAV.byID[902] == nil, "the Pick Up picks are not in the quest log")
+recalcN, routeN = 0, 0
+local pickStarted, pickWhy = GM.start()
+ok(pickStarted == true, "Guide me starts from Pick Up picks in another zone (" .. tostring(pickWhy) .. ")")
+ok(NAV.trip.stops[1] ~= nil, "Pick Up picks fill the trip")
+ok(NAV.trip.stops[1].questID == 901 or NAV.trip.stops[1].questID == 902, "the trip starts with a picked giver")
+ok(routeN >= 1, "Guide me draws the route for Pick Up picks")
+ok(Questmeister.lastRoute and Questmeister.lastRoute[1] and Questmeister.lastRoute[1].map == 1417,
+    "the route goes to the giver zone, not the player's zone")
+ok(NAV.sel[901] and NAV.sel[902], "both Pick Up picks are on the trip selection")
+
+GM.clear()
+local noPick, noPickWhy = GM.start()
+ok(noPick == false and noPickWhy == "Pick quests first.", "Guide me with nothing picked says to pick quests first")
+
+local lanes = io.open(REPO .. "/Questmeister/Lanes.lua", "rb")
+local lanesSrc = lanes:read("*a")
+lanes:close()
+ok(lanesSrc:find("f.guideMe, f.guideClear", 1, true) ~= nil,
+    "Guide me and Clear picks sit above the header drag band")
+
+local guideSrcFile = io.open(REPO .. "/Questmeister/Guide.lua", "rb")
+local guideSrc = guideSrcFile:read("*a")
+guideSrcFile:close()
+ok(guideSrc:find("G.lastAnnouncedStep ~= line", 1, true) ~= nil,
+    "Next step chat prints only when the step changes")
+
 ok(tocText:find("## Version: 0.3.5.1", 1, true) ~= nil, "toc version stays 0.3.5.1")
 ok(tocText:find("\nGuideMe.lua\nTwinmapBridge.lua", 1, true) ~= nil, "toc loads GuideMe.lua before TwinmapBridge.lua")
 

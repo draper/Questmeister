@@ -822,7 +822,17 @@ function NAV.sendRoute(stops, sig, reason)
     local userAsked = (reason == "select" or reason == "reroute" or reason == "accept")
     local pts = {}
     for _, s in ipairs(stops) do
-        pts[#pts + 1] = { map = s.map, x = s.x, y = s.y, title = s.title, kind = s.kind or "quest" }
+        local verb = s.verb
+        if not verb and s.kind2 == "pick" then
+            verb = "pickup"
+        elseif not verb and s.kind2 == "turn" then
+            verb = "turnin"
+        end
+        pts[#pts + 1] = {
+            map = s.map, x = s.x, y = s.y, title = s.title,
+            kind = s.kind2 or s.kind or "quest",
+            quest = s.questID, verb = verb,
+        }
     end
     local accepted, why = Questmeister.RouteTo(pts)
     if accepted then

@@ -376,6 +376,14 @@ local function playerHere()
     return nil
 end
 
+local function say(msg)
+    if NAV and type(NAV.P) == "function" then
+        NAV.P(msg)
+    elseif type(print) == "function" then
+        print("|cff88ccffQuestmeister|r " .. tostring(msg))
+    end
+end
+
 local function liveRow(qid)
     if NAV and NAV.byID and NAV.byID[qid] then
         return NAV.byID[qid]
@@ -424,15 +432,23 @@ function GM.stopFor(qid, title)
     if row then
         local ready = QM.questReadyForTurnIn and QM.questReadyForTurnIn(row)
         if ready and type(NAV.turnInStop) == "function" then
-            stop = NAV.turnInStop(qid, title or row.title)
+            local ok, found = pcall(NAV.turnInStop, qid, title or row.title)
+            stop = ok and found or nil
             kind = "turn"
         elseif type(NAV.objectiveStop) == "function" then
-            stop = NAV.objectiveStop(row, here)
+            local ok, found = pcall(NAV.objectiveStop, row, here)
+            stop = ok and found or nil
             kind = "obj"
         end
-    elseif type(NAV.pickupStop) == "function" then
-        stop = NAV.pickupStop(qid, title)
-        kind = "pick"
+    end
+    -- A Pick Up quest is not in the log. If the log lookup found nothing usable,
+    -- route to the giver, including when the player is in another zone.
+    if type(stop) ~= "table" and type(NAV.pickupStop) == "function" then
+        local ok, found = pcall(NAV.pickupStop, qid, title or (row and row.title))
+        if ok and type(found) == "table" then
+            stop = found
+            kind = "pick"
+        end
     end
     if type(stop) ~= "table" then
         return nil
@@ -564,7 +580,10 @@ function GM.applyTrip(route)
     GM.dropFinished()
     local stops = GM.orderedStops()
     if #stops == 0 then
-        return false, "Select quests first"
+        if GM.count() == 0 then
+            return false, "Pick quests first."
+        end
+        return false, "Guide me has no location for the picked quests."
     end
     local order = {}
     for _, stop in ipairs(stops) do
@@ -592,15 +611,53 @@ function GM.applyTrip(route)
     if type(NAV.StartPoll) == "function" then
         pcall(NAV.StartPoll, false)
     end
+    local routed = false
     if type(NAV.Recalc) == "function" then
-        pcall(NAV.Recalc, route and "select" or "log")
+        -- "log" rebuilds the trip. "select" would start the guide here, and the
+        -- route call below would start it again and print Next step twice.
+        local rok, rerr = pcall(NAV.Recalc, "log")
+        if not rok then
+            say("Guide me could not rebuild the trip: " .. tostring(rerr))
+        end
     end
-    if route and stops[1] and Questmeister and type(Questmeister.RouteTo) == "function" then
+    local guideLive = NAV.G and type(NAV.G.Active) == "function" and NAV.G.Active()
+    if route and stops[1] and not (guideLive and NAV.routedSig) and Questmeister and type(Questmeister.RouteTo) == "function" then
         local pts = {}
         for _, stop in ipairs(stops) do
-            pts[#pts + 1] = { map = stop.map, x = stop.x, y = stop.y, title = stop.title, kind = stop.kind2 or "quest" }
+            local verb = stop.verb
+            if not verb and stop.kind2 == "pick" then
+                verb = "pickup"
+            elseif not verb and stop.kind2 == "turn" then
+                verb = "turnin"
+            end
+            pts[#pts + 1] = {
+                map = stop.map, x = stop.x, y = stop.y,
+                title = stop.qtitle or stop.title,
+                kind = stop.kind2 or "quest",
+                quest = stop.questID, verb = verb,
+            }
         end
-        pcall(Questmeister.RouteTo, pts)
+        local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
+        if not tok then
+            say("Guide me route failed: " .. tostring(accepted))
+            return false, "Guide me route failed: " .. tostring(accepted)
+        end
+        if not accepted then
+            say(tostring(why or "Guide me could not draw the route."))
+            return false, tostring(why or "Guide me could not draw the route.")
+        end
+        routed = true
+        local PK = NAV.PK
+        if PK and type(PK.setSelection) == "function" then
+            local stage = pts[1].verb == "pickup" and "pickup" or (pts[1].verb == "turnin" and "turnin" or "questing")
+            pcall(PK.setSelection, { qid = stops[1].questID, title = stops[1].qtitle or stops[1].title, stage = stage })
+        end
+    end
+    if route and not routed then
+        return false, "Guide me could not draw the route."
+    end
+    if not (NAV.trip and NAV.trip.stops and NAV.trip.stops[1]) then
+        return false, "Guide me found no stop for the picked quests."
     end
     GM.persist()
     GM.paint()
@@ -609,7 +666,7 @@ end
 
 function GM.start()
     if GM.count() == 0 then
-        return false, "Select quests first"
+        return false, "Pick quests first."
     end
     GM.guiding = true
     GM.wasGuiding = true
@@ -789,14 +846,22 @@ function GM.ensureButtons(frame, anchor)
     end
     guide:SetText(style.buttonLabel)
     guide:RegisterForClicks("LeftButtonUp")
+    if frame.GetFrameLevel and guide.SetFrameLevel then
+        guide:SetFrameLevel((frame:GetFrameLevel() or 1) + 3)
+    end
     guide:SetScript("OnClick", function()
-        local ok, why = GM.start()
-        if not ok and NAV and type(NAV.P) == "function" then
-            NAV.P(why or "Select quests first")
+        local ran, ok, why = pcall(GM.start)
+        if not ran then
+            say("Guide me failed: " .. tostring(ok))
+        elseif not ok then
+            say(why or "Guide me could not start.")
         end
         local bridge = QM.TwinmapBridge
         if bridge and type(bridge.flushNow) == "function" then
-            pcall(bridge.flushNow)
+            local fok, ferr = pcall(bridge.flushNow)
+            if not fok then
+                say("Guide me could not refresh Twinmap: " .. tostring(ferr))
+            end
         end
     end)
     guide:SetScript("OnEnter", function(self)
@@ -819,11 +884,20 @@ function GM.ensureButtons(frame, anchor)
     clear:SetPoint("LEFT", guide, "RIGHT", 4, 0)
     clear:SetText(style.clearLabel)
     clear:RegisterForClicks("LeftButtonUp")
+    if frame.GetFrameLevel and clear.SetFrameLevel then
+        clear:SetFrameLevel((frame:GetFrameLevel() or 1) + 3)
+    end
     clear:SetScript("OnClick", function()
-        GM.clear()
+        local ran, err = pcall(GM.clear)
+        if not ran then
+            say("Clear picks failed: " .. tostring(err))
+        end
         local bridge = QM.TwinmapBridge
         if bridge and type(bridge.flushNow) == "function" then
-            pcall(bridge.flushNow)
+            local fok, ferr = pcall(bridge.flushNow)
+            if not fok then
+                say("Clear picks could not refresh Twinmap: " .. tostring(ferr))
+            end
         end
     end)
     frame.guideClear = clear

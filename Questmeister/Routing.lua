@@ -79,7 +79,12 @@ local function pointFromTable(t)
     if type(kind) ~= "string" then
         kind = nil
     end
-    return { map = map, x = x, y = y, title = title, kind = kind }
+    local quest = asNumber(t.quest or t.questID or t.questId)
+    local verb = public(t.verb)
+    if type(verb) ~= "string" then
+        verb = nil
+    end
+    return { map = map, x = x, y = y, title = title, kind = kind, quest = quest, verb = verb }
 end
 
 local function resolveStops(a, b, c, d)
@@ -149,8 +154,15 @@ function Questmeister.RouteTo(a, b, c, d)
     end
     local nav = QM.NAV
     if nav and nav.G and type(nav.G.Start) == "function" then
+        local first = stops[1]
+        local stage = "quest"
+        if first.verb == "pickup" or first.kind == "pick" then
+            stage = "pickup"
+        elseif first.verb == "turnin" or first.kind == "turn" then
+            stage = "turnin"
+        end
         local started, why = nav.G.Start(stops, {
-            num = 1, title = stops[1].title, stage = "quest",
+            num = 1, title = first.title, stage = stage, qid = first.quest,
         })
         if started then
             if nav.PK and nav.PK.hookMap then

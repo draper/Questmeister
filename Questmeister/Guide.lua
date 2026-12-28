@@ -718,7 +718,12 @@ function G.Start(stops, meta)
             note = note .. string.format(", %d yd", st.legYards)
         end
     end
-    P("Next step: " .. line .. " (" .. note .. ").")
+    -- Distance and path length change while the same step is underway. Say the
+    -- next step only when that step itself changes.
+    if G.lastAnnouncedStep ~= line then
+        P("Next step: " .. line .. " (" .. note .. ").")
+        G.lastAnnouncedStep = line
+    end
     G.startTicker()
     G.refresh()
     return true
@@ -1120,6 +1125,7 @@ function G.Stop(quiet)
     local had = G.st ~= nil
     G.st = nil
     if had and not quiet then
+        G.lastAnnouncedStep = nil
         P("guide stopped.")
     end
     return had
