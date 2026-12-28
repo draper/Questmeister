@@ -173,22 +173,9 @@ function Own.Decode(questId, raw)
         [1453] = "A", [1455] = "A", [1457] = "A",
         [1454] = "H", [1456] = "H", [1458] = "H",
     }
-    local sideRaces = {
-        A = { "Human", "Dwarf", "NightElf", "Gnome" },
-        H = { "Orc", "Scourge", "Tauren", "Troll" },
-    }
-    if not facts.faction and facts.races then
-        local side
-        for _, race in ipairs(facts.races) do
-            local raceSide = (race == "Human" or race == "Dwarf" or race == "NightElf" or race == "Gnome") and "A"
-                or ((race == "Orc" or race == "Scourge" or race == "Tauren" or race == "Troll") and "H" or nil)
-            if raceSide and side and side ~= raceSide then
-                side = nil
-                break
-            end
-            side = raceSide or side
-        end
-        facts.faction = side
+    local Races = QM.Races
+    if not facts.faction and facts.races and Races and Races.inferFaction then
+        facts.faction = Races.inferFaction(facts.races)
     end
     if not facts.faction and facts.giver and capital[facts.giver.uiMapId] then
         facts.faction = capital[facts.giver.uiMapId]
@@ -196,8 +183,8 @@ function Own.Decode(questId, raw)
     if not facts.faction then
         facts.faction = "AH"
     end
-    if (facts.faction == "A" or facts.faction == "H") and not facts.races and sideRaces[facts.faction] then
-        facts.races = sideRaces[facts.faction]
+    if (facts.faction == "A" or facts.faction == "H") and not facts.races and Races and Races.BY_SIDE and Races.BY_SIDE[facts.faction] then
+        facts.races = Races.BY_SIDE[facts.faction]
     end
     -- Item-started / mob-drop quests: no stationary giver. sourceItemId 0 means the ID is unknown.
     local starts = QM.Data and QM.Data.ItemStarts

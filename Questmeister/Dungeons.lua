@@ -308,14 +308,21 @@ local function forPlayer(row, fac, class, race)
         return false
     end
     if row.races and race then
-        local hit = false
-        for _, r in ipairs(row.races) do
-            if r == race then
-                hit = true
+        local Races = QM.Races
+        if Races and Races.matches then
+            if not Races.matches(row.races, race, fac) then
+                return false
             end
-        end
-        if not hit then
-            return false
+        else
+            local hit = false
+            for _, r in ipairs(row.races) do
+                if r == race then
+                    hit = true
+                end
+            end
+            if not hit then
+                return false
+            end
         end
     end
     return true

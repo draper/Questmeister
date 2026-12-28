@@ -140,6 +140,7 @@ Data/RoadsKal.lua
 Data/TerrainMask.lua
 Core/Events.lua
 Core/Bus.lua
+Data/Races.lua
 Data/Entities.lua
 Data/AreaMaps.lua
 Data/Rates.lua

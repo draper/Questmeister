@@ -139,15 +139,46 @@ def lua_unescape(s):
     return "".join(out)
 
 
-RACE_BITS = [(1, "Human"), (2, "Orc"), (4, "Dwarf"), (8, "NightElf"), (16, "Scourge"),
-             (32, "Tauren"), (64, "Gnome"), (128, "Troll")]
-ALL_RACES = 255
+RACES_LUA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Questmeister", "Data", "Races.lua")
+
+
+def load_races_lua(path=RACES_LUA):
+    """Read the single source of truth for playable races from Questmeister/Data/Races.lua."""
+    with open(path, encoding="utf-8") as handle:
+        src = handle.read()
+    block = re.search(r"Races\.LIST\s*=\s*\{(.*?)\n\}", src, re.S)
+    if not block:
+        raise ValueError("Races.LIST not found in " + path)
+    entries = []
+    pat = re.compile(
+        r'\{\s*token\s*=\s*"([^"]+)"\s*,\s*sides\s*=\s*"([^"]+)"\s*,\s*bit\s*=\s*(\d+|nil)\s*,\s*aliases\s*=\s*\{([^}]*)\}\s*\}'
+    )
+    for m in pat.finditer(block.group(1)):
+        token, sides, bit_s, alias_s = m.groups()
+        bit = None if bit_s == "nil" else int(bit_s)
+        aliases = re.findall(r'"([^"]+)"', alias_s)
+        entries.append({"token": token, "sides": sides, "bit": bit, "aliases": aliases})
+    if not entries:
+        raise ValueError("No race entries parsed from " + path)
+    return entries
+
+
+_RACE_ENTRIES = load_races_lua()
+RACE_BITS = [(e["bit"], e["token"]) for e in _RACE_ENTRIES if e["bit"] is not None]
+ALL_RACES = sum(b for b, _ in RACE_BITS)
+RACE_SIDES = {e["token"]: e["sides"] for e in _RACE_ENTRIES}
+SIDE_RACES = {
+    "A": [e["token"] for e in _RACE_ENTRIES if "A" in e["sides"]],
+    "H": [e["token"] for e in _RACE_ENTRIES if "H" in e["sides"]],
+}
+RACE_NAMES = {}
+for _e in _RACE_ENTRIES:
+    RACE_NAMES[_e["token"].lower()] = _e["token"]
+    for _a in _e["aliases"]:
+        RACE_NAMES[_a.lower()] = _e["token"]
 CLASS_BITS = [(1, "WARRIOR"), (2, "PALADIN"), (4, "HUNTER"), (8, "ROGUE"), (16, "PRIEST"),
               (64, "SHAMAN"), (128, "MAGE"), (256, "WARLOCK"), (1024, "DRUID")]
 ALL_CLASSES = sum(b for b, _ in CLASS_BITS)
-RACE_NAMES = {"human": "Human", "orc": "Orc", "dwarf": "Dwarf", "night elf": "NightElf",
-              "undead": "Scourge", "scourge": "Scourge", "tauren": "Tauren", "gnome": "Gnome",
-              "troll": "Troll", "skyborne": "Skyborne"}
 
 
 def mask_names(mask, bits, allmask):
@@ -790,7 +821,7 @@ def build_records(caps, overrides, refs=None, xp_map=None):
             if not r["faction"]:
                 sides = set()
                 for rn in r["races"]:
-                    sides.add("A" if rn in ("Human", "Dwarf", "NightElf", "Gnome") else ("H" if rn in ("Orc", "Scourge", "Tauren", "Troll") else "?"))
+                    sides.add(RACE_SIDES.get(rn, "?"))
                 if sides == {"A"}:
                     r["faction"] = "A"
                 elif sides == {"H"}:
@@ -918,19 +949,10 @@ def build_records(caps, overrides, refs=None, xp_map=None):
         if r["questZone"] is None:
             r["questZone"] = r["turnInZone"] or r["giverZone"]
         capital = {1453: "A", 1455: "A", 1457: "A", 1454: "H", 1456: "H", 1458: "H"}
-        side_races = {
-            "A": ["Human", "Dwarf", "NightElf", "Gnome"],
-            "H": ["Orc", "Scourge", "Tauren", "Troll"],
-        }
         # A one-sided race list wins over the capital. A row with no faction
         # and no race or capital stays open to both sides.
         if not r["faction"] and r["races"]:
-            sides = set()
-            for rn in r["races"]:
-                if rn in side_races["A"]:
-                    sides.add("A")
-                elif rn in side_races["H"]:
-                    sides.add("H")
+            sides = {RACE_SIDES.get(rn, "?") for rn in r["races"]}
             if sides == {"A"}:
                 r["faction"] = "A"
             elif sides == {"H"}:
@@ -939,8 +961,8 @@ def build_records(caps, overrides, refs=None, xp_map=None):
             r["faction"] = capital[r["giverZone"]]
         if not r["faction"]:
             r["faction"] = "AH"
-        if r["faction"] in side_races and not r["races"]:
-            r["races"] = list(side_races[r["faction"]])
+        if r["faction"] in SIDE_RACES and not r["races"]:
+            r["races"] = list(SIDE_RACES[r["faction"]])
         if r["levelBand"] is None:
             band = r["level"] if r["level"] else r.get("reqLevelSeen")
             r["levelBand"] = band

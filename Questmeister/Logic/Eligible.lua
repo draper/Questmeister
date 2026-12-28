@@ -27,7 +27,12 @@ function Eligible.Check(quest, player, state)
         if player.faction ~= "A" and player.faction ~= "H" then return false, "faction" end
         if quest.faction ~= player.faction then return false, "faction" end
     end
-    if quest.races and player.race and not contains(quest.races, player.race) then return false, "race" end
+    if quest.races and player.race then
+        local Races = QM.Races
+        local okRace = (Races and Races.matches) and Races.matches(quest.races, player.race, player.faction)
+            or contains(quest.races, player.race)
+        if not okRace then return false, "race" end
+    end
     if quest.classes and player.class and not contains(quest.classes, player.class) then return false, "class" end
     if player.level < (quest.minLevel or 1) then return false, "level" end
     -- Prerequisites carried on the quest, same rules as Logic/Rules.lua Rules.Check.

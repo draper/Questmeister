@@ -198,9 +198,47 @@ else:
 # while Guide me is guiding, faction resolution keeps Horde picks at 0 for an
 # Alliance character, and /qm nav 21 81 in Desolace draws a route.
 lua_bin = which("lua5.1") or which("lua")
+# --- single source of truth for race-to-faction mapping ----------------------------------
+races_lua_path = os.path.join(ADDON, "Data", "Races.lua")
+check(os.path.isfile(races_lua_path), "Data/Races.lua exists as the single race-to-faction source")
+if os.path.isfile(races_lua_path):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import build_data_tier as _bdt
+    _entries = _bdt.load_races_lua(races_lua_path)
+    _a_only = [e["token"] for e in _entries if e["sides"] == "A"]
+    _h_only = [e["token"] for e in _entries if e["sides"] == "H"]
+    _both = [e["token"] for e in _entries if e["sides"] == "AH"]
+    check(len(_a_only) >= 4 and len(_h_only) >= 4 and len(_both) >= 1,
+          "Data/Races.lua defines Alliance, Horde, and dual-faction races")
+    check(_bdt.RACE_SIDES == {e["token"]: e["sides"] for e in _entries},
+          "tools/build_data_tier.py matches Data/Races.lua with no drift")
+    dup_race_files = []
+    scan_roots = [
+        (ADDON, ("Data/Gen/", "Data/Races.lua")),
+        (os.path.join(ROOT, "tools"), ("test_", "precheck.py", "data_tier/")),
+    ]
+    for base_dir, skips in scan_roots:
+        for folder, _dirs, names in os.walk(base_dir):
+            for name in names:
+                if not name.endswith((".lua", ".py")):
+                    continue
+                full = os.path.join(folder, name)
+                rel = os.path.relpath(full, base_dir).replace(os.sep, "/")
+                if any(rel == s or rel.startswith(s) for s in skips):
+                    continue
+                src = read(full)
+                a_hits = sum(1 for tok in _a_only if re.search(r'["\x27]' + re.escape(tok) + r'["\x27]', src))
+                h_hits = sum(1 for tok in _h_only if re.search(r'["\x27]' + re.escape(tok) + r'["\x27]', src))
+                if a_hits >= len(_a_only) or h_hits >= len(_h_only):
+                    dup_race_files.append(os.path.relpath(full, ROOT).replace(os.sep, "/"))
+    check(not dup_race_files, "no second race-to-faction list outside Questmeister/Data/Races.lua"
+          + (": " + ", ".join(dup_race_files) if dup_race_files else ""))
+
+
 LUA_GATES = [
     "tools/test_explicit_nav.lua",
     "tools/test_faction_resolution.lua",
+    "tools/test_skyborne_eligibility.lua",
     "tools/test_nav_smoke.lua",
     "tools/test_review_regressions.lua",
     "tools/test_harness_self.lua",

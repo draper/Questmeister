@@ -1795,11 +1795,16 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
                 dgPick, dgPickQids = resP, resP.qids
             end
         end
+        local movedToDungeons = 0
         for _, g in ipairs(groups) do
             local picks = {}
             for _, rec in ipairs(g.recs or {}) do
-                if rec.available and not (dgPickQids and dgPickQids[rec.questID]) then
-                    picks[#picks + 1] = rec
+                if rec.available then
+                    if dgPickQids and dgPickQids[rec.questID] then
+                        movedToDungeons = movedToDungeons + 1
+                    else
+                        picks[#picks + 1] = rec
+                    end
                 end
             end
             total = total + #picks
@@ -1848,7 +1853,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
             local okD, ny, nn, drew, dCount = pcall(T.paintDungeonsPick, y, n, dgPick)
             if okD and drew then
                 y, n = ny, nn
-                total = total + (dCount or 0)
+                total = total + movedToDungeons
             elseif not okD and log then
                 log("dungeons pick paint error: " .. tostring(ny))
             end

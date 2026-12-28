@@ -389,15 +389,7 @@ function ZF.zoneFeedGrayLevel(playerLevel)
     return playerLevel - cut
 end
 
-local function sideFromRace(race)
-    if race == "Human" or race == "Dwarf" or race == "NightElf" or race == "Gnome" then
-        return "A"
-    end
-    if race == "Orc" or race == "Scourge" or race == "Tauren" or race == "Troll" then
-        return "H"
-    end
-    return nil
-end
+-- Race-to-faction mapping lives in Data/Races.lua (QM.Races).
 
 -- Rebuild the catalog now. A catalog built while faction was unknown stored the
 -- compiled Undercity zone on both-faction books, and the next compute must not reuse it.
@@ -466,8 +458,8 @@ function ZF.zoneFeedPlayerIdentity()
     local race = UnitRace and public(select(2, pcallVal(UnitRace, "player"))) or nil
     local class = UnitClass and public(select(2, pcallVal(UnitClass, "player"))) or nil
     local faction = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
-    if not faction then
-        faction = sideFromRace(race)
+    if not faction and QM.Races and QM.Races.sideOf then
+        faction = QM.Races.sideOf(race)
     end
     local Own = QM.Data and QM.Data.Own
     if Own and faction and Own.playerSide ~= faction then
