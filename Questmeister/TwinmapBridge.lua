@@ -670,6 +670,7 @@ function Bridge.loadChoices()
     Bridge.global = global
     Bridge.scope = global and "global" or "zone"
     Bridge.nearbyTurnIns = nearby
+    Bridge.syncScopeFromGame()
     if pending then
         -- Keep a click made before the realm name arrived, and leave the
         -- other saved choices as they were.
@@ -713,6 +714,19 @@ end
 
 function Bridge.persistChoices()
     saveChoices()
+end
+
+-- The in-game Zones and Global tabs are the scope. A saved Twinmap checkbox
+-- does not override the tab the player already has selected.
+function Bridge.syncScopeFromGame()
+    local tab = NAV and NAV.TL and NAV.TL.tab
+    if tab == "global" then
+        Bridge.global = true
+        Bridge.scope = "global"
+    elseif tab == "zones" then
+        Bridge.global = false
+        Bridge.scope = "zone"
+    end
 end
 
 local function pickSupported()
@@ -1061,6 +1075,14 @@ end
 Bridge.loadChoices()
 
 local function currentZoneName()
+    -- GetZoneText is the zone. GetRealZoneText is often the subzone, such as
+    -- a tavern inside the zone, and must not be the lane scope name.
+    if type(GetZoneText) == "function" then
+        local ok, name = pcall(GetZoneText)
+        if ok and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
     if QM.currentZoneCandidates then
         local ok, _, label = pcall(QM.currentZoneCandidates)
         if ok and type(label) == "string" and label ~= "" then
@@ -1120,18 +1142,9 @@ local function playerInDungeon()
     return false
 end
 
-local function zoneEmptyText()
-    local name = currentZoneName()
-    if name then
-        return "Nothing here in " .. name .. ". Check All zones to see every zone."
-    end
-    return "Nothing here in this zone. Check All zones to see every zone."
-end
-
 local function laneEmptyText(lane)
-    if not Bridge.global then
-        return zoneEmptyText()
-    end
+    -- Turn In and Questing list every zone, the same as the in-game lanes.
+    -- Pick Up on the Zones tab lists every zone that has a pickup.
     if lane == "quest" then
         return "No active quests."
     end
@@ -1348,10 +1361,16 @@ function Bridge.panelLevelBlocks()
         return blocks
     end
     local stops = tripStops()
+    local idx = 1
+    local gst = guideState()
+    if gst and type(gst.stops) == "table" and #gst.stops > 0 and stopBelongsHere(gst.stops[gst.idx or 1], gst) then
+        stops = gst.stops
+        idx = gst.idx or 1
+    end
     local tripValue, tripNote, tripTone = "None", nil, nil
     if #stops > 0 then
-        tripValue = "Stop 1 of " .. tostring(#stops)
-        tripNote = clip(stopTitle(stops[1], 1), TITLE_MAX)
+        tripValue = "Stop " .. tostring(idx) .. " of " .. tostring(#stops)
+        tripNote = clip(stopTitle(stops[idx], idx), TITLE_MAX)
         tripTone = "accent"
     end
     if st.status == "max" then
@@ -1501,11 +1520,10 @@ function Bridge.panelTurnList()
         end)
         groups = order
     end
-    local zoneOnly = not Bridge.global
+    -- The in-game Turn In lane lists every ready turn-in, on both tabs.
     local sections, used = {}, {}
     local total = 0
     for _, g in ipairs(groups) do
-        if not zoneOnly or g.here then
             local zoneRows = {}
             for _, e in ipairs(g.rows or {}) do
                 if total >= MAX_ROWS then
@@ -1559,7 +1577,6 @@ function Bridge.panelTurnList()
                     rows = zoneRows,
                 }
             end
-        end
     end
     return finishLane(sections)
 end
@@ -1643,7 +1660,7 @@ function Bridge.panelQuestList(groups)
                     end
                 end
             end
-            local showDungeonGroup = Bridge.global or playerInDungeon()
+            local showDungeonGroup = true
             if showDungeonGroup then
                 for _, group in ipairs(res.groups or {}) do
                     for _, item in ipairs(group.questRows or {}) do
@@ -1674,8 +1691,7 @@ function Bridge.panelQuestList(groups)
             end
         end
     end
-    local zoneOnly = not Bridge.global
-    local hideDungeonIds = dgQids and (Bridge.global or playerInDungeon())
+    local hideDungeonIds = dgQids
     local ordered = {}
     for _, g in ipairs(groups or {}) do
         ordered[#ordered + 1] = g
@@ -1687,12 +1703,10 @@ function Bridge.panelQuestList(groups)
         return false
     end)
     for _, g in ipairs(ordered) do
-        if not zoneOnly or g.current then
-            for _, row in ipairs(g.rows or {}) do
-                local qid = row.questID
-                if qid and not (hideDungeonIds and dgQids[qid]) and not (readyFn and readyFn(row)) then
-                    addTo(g.zone or zoneOf(row), row)
-                end
+        for _, row in ipairs(g.rows or {}) do
+            local qid = row.questID
+            if qid and not (hideDungeonIds and dgQids[qid]) and not (readyFn and readyFn(row)) then
+                addTo(g.zone or zoneOf(row), row)
             end
         end
     end
@@ -1755,18 +1769,20 @@ function Bridge.panelPickList(groups)
     end
     local feedLoading = false
     if zoneOnly then
-        local cap = (ZF and ZF.ZONE_FEED_TOP_CURRENT) or 8
-        local shown = 0
+        -- The in-game Zones tab lists every zone that has a pickup, current zone first.
+        local ordered = {}
         for _, g in ipairs(groups or {}) do
-            if g.current then
-                for _, rec in ipairs(g.recs or {}) do
-                    if shown >= cap then
-                        break
-                    end
-                    if addPick(rec, g.zone or "Pick Up") then
-                        shown = shown + 1
-                    end
-                end
+            ordered[#ordered + 1] = g
+        end
+        table.sort(ordered, function(a, b)
+            if a.current ~= b.current then
+                return a.current and true or false
+            end
+            return false
+        end)
+        for _, g in ipairs(ordered) do
+            for _, rec in ipairs(g.recs or {}) do
+                addPick(rec, g.zone or "Pick Up")
             end
         end
     else
@@ -1834,7 +1850,7 @@ function Bridge.panelPickList(groups)
             end
         end
     end
-    local showDungeons = (not zoneOnly) or playerInDungeon()
+    local showDungeons = true
     if Bridge.globalPickMsg then
         showDungeons = false
     end
@@ -2357,6 +2373,9 @@ function Bridge.act(key, on)
         if Bridge.global ~= nextGlobal then
             Bridge.global = nextGlobal
             Bridge.scope = nextGlobal and "global" or "zone"
+            if NAV and NAV.TL and type(NAV.TL.setTab) == "function" then
+                pcall(NAV.TL.setTab, nextGlobal and "global" or "zones")
+            end
             saveChoices()
             Bridge.flushNow()
         end
@@ -2458,6 +2477,38 @@ local function xpForQuest(qid)
     return nil
 end
 
+function Bridge.lodestarLead()
+    local LS = NAV and NAV.LS
+    if not (LS and type(LS.collect) == "function") then
+        return nil
+    end
+    local ok, list = pcall(LS.collect)
+    local entry = ok and type(list) == "table" and list[1] or nil
+    if type(entry) ~= "table" or not entry.qid then
+        return nil
+    end
+    local action = "Quest"
+    if entry.lane == "turn" then
+        action = "Turn in"
+    elseif entry.lane == "pick" then
+        action = "Pick up"
+    end
+    local row = entry.row or (NAV.byID and NAV.byID[entry.qid]) or { questID = entry.qid, title = entry.title }
+    local dest = entry.dest
+    local place = dest and Bridge.place(dest.map, dest.x, dest.y, false) or nil
+    return {
+        qid = entry.qid,
+        title = entry.title or row.title or ("Quest " .. tostring(entry.qid)),
+        action = action,
+        zone = entry.place or zoneOf(row),
+        xp = xpForQuest(entry.qid),
+        place = place,
+        stop = dest,
+        row = row,
+        source = "lodestar",
+    }
+end
+
 function Bridge.nextStep()
     if not Bridge.sessionReady() then
         return nil
@@ -2480,6 +2531,11 @@ function Bridge.nextStep()
             row = row,
             source = "trip",
         }
+    end
+    -- With no active trip, the in-game tracker is Lodestar. Use its lead row.
+    local lead = Bridge.lodestarLead()
+    if lead then
+        return lead
     end
     local strip = NAV and NAV.stripState or {}
     local best = strip.best and strip.best[1]
@@ -3028,15 +3084,15 @@ if NAV then
 end
 if NAV and NAV.G then
     wrap(NAV.G, "Start", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "Stop", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "Finish", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "refresh", function()
@@ -3047,6 +3103,12 @@ if NAV and NAV.G then
     wrap(NAV.G, "arrive", function()
         Bridge.queueGuide()
         Bridge.syncPin()
+    end)
+end
+
+if NAV and NAV.TL and type(NAV.TL.setTab) == "function" then
+    wrap(NAV.TL, "setTab", function()
+        Bridge.refreshAll()
     end)
 end
 
@@ -3078,12 +3140,9 @@ local function marksShown()
 end
 
 function Bridge.queuePanelIfShown()
-    if panelShown() then
-        Bridge.queuePanel()
-    end
-    if marksShown() then
-        Bridge.queueMarks()
-    end
+    -- Twinmap can keep the last panel payload while IsShown is false. A quest
+    -- or zone change still has to rebuild the panel the player will open.
+    Bridge.refreshAll()
 end
 
 if type(CreateFrame) == "function" then
@@ -3135,7 +3194,7 @@ if type(CreateFrame) == "function" then
             Bridge.checkSetup()
             return
         end
-        Bridge.queuePanelIfShown()
+        Bridge.refreshAll()
     end)
 end
 

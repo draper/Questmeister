@@ -20,6 +20,7 @@ A /reload is enough after updating. This release adds no new files or textures, 
 - **XP per minute:** the rate stays on the row when the rest of the note is long, and it uses the quests you already have.
 - **One route line:** while Twinmap is guiding the trip, Questmeister no longer places the game map pin on the current step, so Twinmap can keep its blue guide line.
 - **Lane buttons:** the active lane is marked on the button row, and a line under it says which lane is showing and how many quests it has. On a Twinmap that supports joined buttons, the current lane is lit instead.
+- **Twinmap parity:** Next step follows the in-game tracker. Turn In and Questing list the same quests as the game. The Zones and Global tabs set the Pick Up scope. An active trip shows on the panel. The panel rebuilds after a pick, a trip change, zoning, and quest progress.
 
 ### Install
 

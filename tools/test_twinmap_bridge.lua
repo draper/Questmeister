@@ -1138,7 +1138,7 @@ for _, c in ipairs(mock.changed) do
         hiddenMarks = true
     end
 end
-ok(not hiddenRefresh, "a hidden Twinmap panel does not refresh")
+ok(hiddenRefresh, "a quest update refreshes the Twinmap panel even when Twinmap reports it hidden")
 ok(hiddenMarks, "pickup marks still refresh while the Quest Listing panel is hidden")
 
 mock.panelShown = true
@@ -1267,7 +1267,7 @@ QM.Dungeons = {
 }
 pdef.act("scope-global", false)
 local zoneQuest = blocksOf("quest")
-ok(findRow(zoneQuest, 2040) == nil, "Zone Questing leaves dungeon quests out while the player is outdoors")
+ok(findRow(zoneQuest, 2040) ~= nil, "Zones Questing lists dungeon quests, the same as the in-game lane")
 pdef.act("scope-global", true)
 local dungeonQuestBlocks = blocksOf("quest")
 local dungeonQuest = findRow(dungeonQuestBlocks, 2040)
@@ -1285,7 +1285,7 @@ ok(sawDungeonHead, "Questing uses a Dungeons list title")
 
 pdef.act("scope-global", false)
 local zonePick = blocksOf("pick")
-ok(findRow(zonePick, 2041) == nil, "Zone Pick Up leaves the Dungeons group out while the player is outdoors")
+ok(findRow(zonePick, 2041) ~= nil, "Zones Pick Up lists dungeon pickups, the same as the in-game lane")
 pdef.act("scope-global", true)
 local pickDungeonBlocks = blocksOf("pick")
 local dungeonPick = findRow(pickDungeonBlocks, 2041)
@@ -1333,7 +1333,7 @@ NAV.turnInStop = function(qid)
 end
 pdef.act("scope-global", false)
 local zoneTurn = blocksOf("turn")
-ok(findRow(zoneTurn, 22) == nil, "Zone Turn In keeps only the current turn-in zone")
+ok(findRow(zoneTurn, 22) ~= nil, "Zones Turn In lists every ready turn-in zone, the same as the in-game lane")
 pdef.act("scope-global", true)
 local globalTurn = blocksOf("turn")
 local westfallTurn = findRow(globalTurn, 22)
@@ -1346,25 +1346,31 @@ ok(globalTurnTitles[1] == "Elwynn Forest", "Global Turn In lists the current zon
 ok(#globalTurnTitles >= 2, "Global Turn In emits a foldable list for each zone")
 
 pdef.act("scope-global", false)
-ok(findRow(blocksOf("quest"), 12) == nil, "Zone Questing keeps only the current zone")
+ok(findRow(blocksOf("quest"), 12) ~= nil, "Zones Questing lists quests from every zone, the same as the in-game lane")
 pdef.act("scope-global", true)
 ok(findRow(blocksOf("quest"), 12) ~= nil, "Global Questing includes other zones")
 
 pdef.act("scope-global", false)
-ok(findRow(blocksOf("pick"), 36) == nil, "Zone Pick Up keeps only the current zone")
+ok(findRow(blocksOf("pick"), 36) ~= nil, "Zones Pick Up lists pickups from every zone, the same as the in-game Zones tab")
 groups[1].recs[1].xp = nil
 local unknownPick = findRow(blocksOf("pick"), 784)
 ok(unknownPick and unknownPick.value == nil, "unknown pickup XP is omitted")
 groups[1].recs[1].xp = 170
 groups[1].recs = {}
+if groups[2] then
+    groups[2].recs = {}
+end
+local savedDungeons = QM.Dungeons
+QM.Dungeons = nil
 local emptyZone = blocksOf("pick")
 local emptyList = findList(emptyZone, function(block)
     return block.key == "z-pick-empty"
 end)
 ok(emptyList and #emptyList.rows == 0
-    and emptyList.empty == "Nothing here in Elwynn Forest. Check All zones to see every zone.",
-    "an empty Zone lane names the current zone")
+    and emptyList.empty == "No pickups available.",
+    "an empty Zones Pick Up lane says no pickups are available")
 ok(emptyList and emptyList.title == nil, "an empty zone lane stays an untitled empty list")
+QM.Dungeons = savedDungeons
 GetRealZoneText = function() return "" end
 QM.prepareQuestLogGroups = function()
     return { { zone = "", key = "", current = true, recs = {}, rows = {} } }
@@ -1377,8 +1383,8 @@ QM.readLiveQuestLog = function() return {} end
 local emptyUnknown = findList(blocksOf("turn"), function(block)
     return block.key == "z-turn-empty" or block.key == "z-quest-empty" or block.key == "z-pick-empty"
 end)
-ok(emptyUnknown and emptyUnknown.empty == "Nothing here in this zone. Check All zones to see every zone.",
-    "an empty Zone lane falls back when the zone name is unavailable")
+ok(emptyUnknown and emptyUnknown.empty == "Nothing ready to turn in.",
+    "an empty Zones Turn In lane uses the ready-turn-in copy")
 pdef.act("scope-global", true)
 ok(findList(blocksOf("turn"), function(block) return block.key == "z-turn-empty" end).empty == "Nothing ready to turn in.",
     "an empty Global Turn In lane uses the ready-turn-in copy")
@@ -1416,6 +1422,17 @@ groups[1].recs = {
         minutes = 4,
         rank = 1,
         giver = { map = 1429, uiMapId = 1429, x = 48.2, y = 42.9, name = "Marshal McBride" },
+    },
+}
+groups[2].recs = {
+    {
+        questID = 36,
+        title = "Westfall Stew",
+        zone = "Westfall",
+        available = true,
+        xp = 210,
+        score = 9,
+        giver = { map = 1436, uiMapId = 1436, x = 50.0, y = 40.0 },
     },
 }
 pdef.act("scope-global", true)
@@ -1456,7 +1473,7 @@ C_Map = C_Map or {}
 C_Map.GetBestMapForUnit = function() return 1454 end
 C_Map.GetMapInfo = function() return { mapType = 5, name = "Orgrimmar" } end
 pdef.act("scope-global", false)
-ok(findRow(blocksOf("pick"), 3006) == nil, "a micro map does not count as being inside a dungeon")
+ok(findRow(blocksOf("pick"), 3006) ~= nil, "Zones Pick Up lists dungeon pickups on a micro map, the same as the in-game lane")
 C_Map.GetMapInfo = function() return { mapType = 4, name = "Ragefire Chasm" } end
 ok(findRow(blocksOf("pick"), 3006) ~= nil, "Zone Pick Up shows Dungeons while the player is on a dungeon map")
 C_Map.GetBestMapForUnit = nil
