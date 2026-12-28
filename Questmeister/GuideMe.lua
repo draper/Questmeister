@@ -497,13 +497,18 @@ function GM.clear()
     local playerRoute = NAV and NAV.owner == "player" and NAV.G and NAV.G.st ~= nil
     GM.clearLive()
     GM.persist()
-    if wasGuiding and NAV and not playerRoute then
+    if wasGuiding and NAV then
+        -- Forget the cleared Guide me trip even while a player route stays drawn,
+        -- so ending that route later does not bring the cleared picks back.
         NAV.sel = {}
-        if type(NAV.Recalc) == "function" then
-            pcall(NAV.Recalc, "clear")
-        end
-        if NAV.G and type(NAV.G.Stop) == "function" then
-            pcall(NAV.G.Stop, true)
+        NAV.routedSig, NAV.routedFirst = nil, nil
+        if not playerRoute then
+            if type(NAV.Recalc) == "function" then
+                pcall(NAV.Recalc, "clear")
+            end
+            if NAV.G and type(NAV.G.Stop) == "function" then
+                pcall(NAV.G.Stop, true)
+            end
         end
     end
     GM.paint()
@@ -1252,22 +1257,43 @@ GM.bind()
 -- start decides the owner instead.
 if NAV and NAV.G and type(NAV.G.Start) == "function" then
     local G = NAV.G
+    local origStart = G.Start
+    G.Start = function(...)
+        local prev = NAV.routeReplacing
+        NAV.routeReplacing = true
+        local ok, a, b = pcall(origStart, ...)
+        NAV.routeReplacing = prev
+        if not ok then
+            error(a, 0)
+        end
+        return a, b
+    end
     local origStop = G.Stop
     G.Stop = function(quiet, ...)
         local had = G.st ~= nil
         local r = origStop(quiet, ...)
-        if had and quiet == false and NAV.owner == "player" and not NAV.routeReplacing then
+        local settled = had and G.st == nil and not NAV.routeReplacing and NAV.routeFrom == nil
+        if settled and quiet == false and NAV.owner == "player" then
             NAV.ReleasePlayerRoute("stop")
+        elseif settled and (NAV.owner == "auto" or NAV.owner == "guide") then
+            -- The drawn route is gone: drop its owner and clear it from Twinmap.
+            NAV.SetOwner(nil)
+            NAV.PushTwinmapRoute()
         end
         return r
     end
     if type(G.Finish) == "function" then
         local origFinish = G.Finish
         G.Finish = function(...)
-            local was = NAV.owner == "player"
+            local was = NAV.owner
             local a, b, c = origFinish(...)
-            if was and NAV.G.st == nil then
-                NAV.ReleasePlayerRoute("arrived")
+            if NAV.G.st == nil then
+                if was == "player" then
+                    NAV.ReleasePlayerRoute("arrived")
+                elseif (was == "auto" or was == "guide") and (NAV.owner == "auto" or NAV.owner == "guide") then
+                    NAV.SetOwner(nil)
+                    NAV.PushTwinmapRoute()
+                end
             end
             return a, b, c
         end
@@ -1280,7 +1306,7 @@ if NAV and NAV.G and type(NAV.G.Start) == "function" then
             if sig ~= NAV.routeIndex then
                 NAV.routeIndex = sig
                 -- While an entry point is starting a route, its commit sends once.
-                if NAV.owner == "player" and NAV.routeFrom == nil then
+                if (NAV.owner == "player" or NAV.owner == "auto") and NAV.routeFrom == nil then
                     NAV.PushTwinmapRoute()
                 end
             end

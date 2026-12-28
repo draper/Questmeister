@@ -194,7 +194,7 @@ GM.toggle(7, "Kobold Camp Cleanup")
 ok(GM.start() == true, "Guide me still starts when a player route is already up")
 local told = 0
 for _, line in ipairs(printed) do
-    if line:find("Clear Twinmap's route", 1, true) then told = told + 1 end
+    if line:find("Clear your Twinmap route first", 1, true) then told = told + 1 end
 end
 ok(told == 1, "a player route prints one line asking to clear Twinmap's route")
 GM.clear()

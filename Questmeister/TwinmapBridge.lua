@@ -3212,7 +3212,7 @@ end
 
 local explicitStops
 
-local ROUTE_BLOCKED = "Clear Twinmap's route, then start Guide me again."
+local ROUTE_BLOCKED = "Clear your Twinmap route first so Questmeister can send its route."
 
 local function routeReady()
     return api.Has and api.Has("route") and me and type(me.Route) == "function"
@@ -3313,7 +3313,7 @@ function Bridge.flushRoute()
         return
     end
     if nav and nav.owner == "auto" and nav.G and nav.G.st and not (GM and GM.guiding) then
-        -- A route left drawn after Guide me stopped still shows in Twinmap.
+        -- An "auto" route (a merged trip, or a route left drawn after Guide me stopped) shows in Twinmap.
         local stops, nextIdx = explicitStops()
         if stops then
             sendOwned(stops, nextIdx)
@@ -3335,9 +3335,9 @@ local function explicitStopsBody()
     if not (nav and nav.G and nav.G.st) then
         return nil
     end
-    local stops = {}
+    local all = {}
     local idx = tonumber(nav.G.st.idx) or 1
-    local nextIdx = nil
+    local currentPos = nil
     for i, stop in ipairs(nav.G.st.stops or {}) do
         local map = tonumber(stop.map)
         local x, y = tonumber(stop.x), tonumber(stop.y)
@@ -3351,23 +3351,29 @@ local function explicitStopsBody()
             if #title > 60 then
                 title = title:sub(1, 60)
             end
-            stops[#stops + 1] = { map = map, x = x, y = y, title = title }
+            all[#all + 1] = { map = map, x = x, y = y, title = title }
             -- The current stop, or the next sent stop after it, is Twinmap's next.
-            if nextIdx == nil and i >= idx then
-                nextIdx = #stops
-            end
-            if #stops >= 30 then
-                break
+            if currentPos == nil and i >= idx then
+                currentPos = #all
             end
         end
     end
-    if #stops == 0 then
+    if #all == 0 then
         return nil
     end
-    if nextIdx == nil then
-        nextIdx = #stops
+    if currentPos == nil then
+        currentPos = #all
     end
-    return stops, nextIdx
+    if #all <= 30 then
+        return all, currentPos
+    end
+    -- More than 30 stops: send a window that starts at the current stop, so the
+    -- active stop and the upcoming stops are always included, with next = 1.
+    local stops = {}
+    for k = currentPos, math.min(#all, currentPos + 29) do
+        stops[#stops + 1] = all[k]
+    end
+    return stops, 1
 end
 
 explicitStops = explicitStopsBody

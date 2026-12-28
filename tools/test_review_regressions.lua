@@ -373,7 +373,7 @@ log = {}
 printed = {}
 SlashCmdList.QUESTMEISTER("nav 21 81")
 advance(1, 3)
-ok(countLines("Clear Twinmap's route") == 1, "Twinmap owner: the blocked notice is printed once (got " .. countLines("Clear Twinmap's route") .. ")")
+ok(countLines("Clear your Twinmap route first") == 1, "Twinmap owner: the blocked notice is printed once (got " .. countLines("Clear your Twinmap route first") .. ")")
 routeOwner = nil
 log = {}
 fire("PLAYER_ENTERING_WORLD", false, false)
@@ -505,6 +505,107 @@ ok(sent3() == SPOT3, "guide clear: Twinmap is sent exactly the player route (sen
 
 -- R3-6. Loading the shared harness does not run its self-test assertions.
 ok(type(harnessSelfTest) == "function", "harness: the self-test is a function that is not run on load")
+
+-- Review 4 findings.
+local log4 = {}
+local next4 = nil
+local function surf4()
+    return { SetAvailable = function() end, IsShown = function() return false end, Update = function() return true end, Set = function() return true end, Changed = function() end }
+end
+local twin4 = { v1 = {
+    version = 2, Has = function() return true end, IsConnected = function() return true end,
+    Register = function() return {
+        Panel = function() return surf4() end, Guide = function() return surf4() end, Marks = function() return surf4() end, Feed = function() return surf4() end,
+        Route = function(_, spec)
+            if spec == nil then log4[#log4 + 1] = "clear" else
+                local t = {}
+                for _, st in ipairs(spec.stops or {}) do t[#t + 1] = tostring(st.title) end
+                next4 = spec.next
+                log4[#log4 + 1] = "set:" .. table.concat(t, "|") .. "@" .. tostring(spec.next)
+            end
+            return true
+        end,
+        ClearRoute = function() log4[#log4 + 1] = "clear" return true end,
+    } end,
+    On = function() end,
+} }
+local function sent4() return table.concat(log4, " ;; ") end
+local function selCount()
+    local n = 0
+    for _ in pairs(qm.NAV.sel or {}) do n = n + 1 end
+    return n
+end
+
+-- R4-1. More than 30 stops: Twinmap gets a window starting at the current stop.
+fresh(twin4)
+guideOn()
+do
+    local pts = {}
+    for i = 1, 34 do
+        pts[i] = { map = 1443, x = 0.20 + i * 0.01, y = 0.30, title = "S" .. i }
+    end
+    Questmeister.RouteTo(pts)
+end
+advance(1, 3)
+local st4 = qm.NAV.G.st
+ok(st4 ~= nil and #st4.stops >= 34 and qm.NAV.owner == "player", "window: the player route has at least 34 stops (stops " .. tostring(st4 and #st4.stops) .. ")")
+st4.idx = 32
+log4 = {}
+qm.NAV.PushTwinmapRoute()
+local firstTitle = sent4():match("^set:([^|@]+)")
+ok(firstTitle == "S32" and next4 == 1, "window: past stop 30, Twinmap starts at the current stop with next = 1 (sent " .. sent4() .. ")")
+ok(sent4():find("|S34@", 1, true) ~= nil, "window: the window includes the upcoming stops (sent " .. sent4() .. ")")
+
+-- R4-2. Guide me's last pick turns in: game route gone, Twinmap cleared, owner nil.
+fresh(twin4)
+guideOn()
+qm.GuideMe.advance(642)
+qm.GuideMe.advance(647)
+advance(1, 3)
+log4 = {}
+fire("QUEST_TURNED_IN", 642)
+fire("QUEST_TURNED_IN", 647)
+advance(2, 5)
+ok(qm.NAV.G.st == nil, "last pick: the game has no route after the last picks turn in")
+ok(qm.NAV.owner == nil, "last pick: owner is nil (owner " .. tostring(qm.NAV.owner) .. ")")
+ok(log4[#log4] == "clear", "last pick: the last thing sent to Twinmap is a clear (sent " .. sent4() .. ")")
+
+fresh(twin4)
+SlashCmdList.QUESTMEISTER("picker off")
+qm.NAV.OnRowClick({ questRow = { questID = 33, title = "Wolves Across the Border" } }, "LeftButton")
+advance(2, 5)
+ok(qm.NAV.owner == "auto" and qm.NAV.G.st ~= nil, "auto finish: the merged trip owns its route (owner " .. tostring(qm.NAV.owner) .. ")")
+log4 = {}
+qm.NAV.G.Finish()
+advance(1, 3)
+ok(qm.NAV.G.st == nil and qm.NAV.owner == nil, "auto finish: owner is nil after the trip route finishes (owner " .. tostring(qm.NAV.owner) .. ")")
+ok(sent4() == "clear", "auto finish: Twinmap is sent exactly a clear (sent " .. sent4() .. ")")
+
+-- R4-3. Guide me clear during a player route forgets the cleared picks.
+fresh(twin4)
+guideOn()
+Questmeister.RouteTo(1443, 0.21, 0.81, "Map spot")
+advance(1, 3)
+ok(selCount() == 2, "guide clear: Guide me picks are in the trip before the clear (sel " .. selCount() .. ")")
+qm.GuideMe.clear()
+advance(1, 3)
+ok(selCount() == 0, "guide clear: the cleared picks are removed from the trip (sel " .. selCount() .. ")")
+ok(dest() == "Map spot" and qm.NAV.owner == "player", "guide clear: the player route stays drawn (dest " .. tostring(dest()) .. ")")
+qm.NAV.G.Finish()
+advance(2, 5)
+ok(dest() == nil and qm.NAV.owner == nil, "guide clear: ending the player route does not bring the cleared trip back (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+
+-- R4-4. Accepting a quest does not replace a player route.
+fresh(twin4)
+guideOn()
+Questmeister.RouteTo(1443, 0.21, 0.81, "Map spot")
+advance(1, 3)
+qm.NAV.routedSig = nil
+log4 = {}
+qm.NAV.Recalc("accept")
+advance(2, 5)
+ok(dest() == "Map spot" and qm.NAV.owner == "player", "accept: the player route stays after an accept recalc (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+ok(sent4() == "", "accept: Twinmap is sent nothing new (sent " .. sent4() .. ")")
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
 io.write("OK review-regressions\n")

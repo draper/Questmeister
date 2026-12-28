@@ -809,7 +809,7 @@ function NAV.Recalc(reason)
     if NAV.guideMeHoldRoute then
         -- Guide me rebuilds the trip here and starts the route itself, so the
         -- guide is replaced once and Next step is printed once.
-    elseif NAV.owner == "player" and not (reason == "select" or reason == "reroute" or reason == "accept") then
+    elseif NAV.owner == "player" and not (reason == "select" or reason == "reroute") then
         -- An explicit player route stays until the player clears it or arrives.
     elseif #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
