@@ -182,7 +182,7 @@ sent = {}
 fire("PLAYER_ENTERING_WORLD", false, false)
 advance(1, 5)
 ok(isSpot(), "Twinmap route: the game still guides to the map spot after PLAYER_ENTERING_WORLD (dest " .. tostring(dest()) .. ")")
-ok(table.concat(sent, " ;; ") == "set:Map spot 21.0, 81.0 (Elwynn Forest)", "Twinmap route: PLAYER_ENTERING_WORLD sends exactly the map spot (sent " .. table.concat(sent, " ;; ") .. ")")
+ok(table.concat(sent, " ;; ") == "", "Twinmap route: PLAYER_ENTERING_WORLD does not send the same map spot again (sent " .. table.concat(sent, " ;; ") .. ")")
 sent = {}
 qm.NAV.PK.Clear()
 advance(1, 5)
@@ -277,7 +277,6 @@ local twinLog = { v1 = {
             return true
         end,
         ClearRoute = function() log[#log + 1] = "clear" return true end,
-        RouteOwner = function() return routeOwner end,
     } end,
     On = function() end,
 } }
@@ -328,7 +327,7 @@ log = {}
 qm.NAV.OnRowClick({ questRow = { questID = 33, title = "Wolves Across the Border" } }, "LeftButton")
 advance(2, 5)
 ok(qm.NAV.owner == "auto", "select update: the selected trip owns the route (owner " .. tostring(qm.NAV.owner) .. ")")
-ok(sentAll() == "set:Wolves Across the Border (objective 1)@1", "select update: Guide me off, Twinmap is sent exactly the selected trip route (sent " .. sentAll() .. ")")
+ok(sentAll() == "clear ;; set:Wolves Across the Border (objective 1)@1", "select update: Guide me off, Twinmap is sent exactly the selected trip route, cleared first (sent " .. sentAll() .. ")")
 
 -- New 3. Guide me emptying its picks does not clear Twinmap while the player route is live.
 fresh(twinLog)
@@ -340,7 +339,7 @@ qm.GuideMe.advance(642)
 qm.GuideMe.advance(647)
 advance(1, 3)
 ok(isSpot(), "last pick: the game still guides to the map spot (dest " .. tostring(dest()) .. ")")
-ok(sentAll() == SPOT, "last pick: Twinmap is sent exactly the player route (sent " .. sentAll() .. ")")
+ok(sentAll() == "", "last pick: the player route was already sent, so Twinmap is sent nothing new (sent " .. sentAll() .. ")")
 
 fresh(twinLog)
 guideOn()
@@ -351,7 +350,7 @@ fire("QUEST_TURNED_IN", 642)
 fire("QUEST_TURNED_IN", 647)
 advance(1, 5)
 ok(isSpot(), "turn-in roll-off: the game still guides to the map spot (dest " .. tostring(dest()) .. ")")
-ok(sentAll() == SPOT, "turn-in roll-off: Twinmap is sent exactly the player route (sent " .. sentAll() .. ")")
+ok(sentAll() == "", "turn-in roll-off: the player route was already sent, so Twinmap is sent nothing new (sent " .. sentAll() .. ")")
 
 -- New 4. A row click that replaces a player route prints one next-step line.
 fresh(twinLog)
@@ -363,7 +362,7 @@ log = {}
 qm.NAV.OnRowClick({ questRow = { questID = 33, title = "Wolves Across the Border" } }, "LeftButton")
 advance(1, 3)
 ok(countLines("Next step") == 1, "row click: exactly one Next step line (got " .. countLines("Next step") .. ")")
-ok(sentAll() == "set:Wolves Across the Border (only known turn-in spot)@1", "row click: Twinmap is sent exactly the picked route once (sent " .. sentAll() .. ")")
+ok(sentAll() == "clear ;; set:Wolves Across the Border (only known turn-in spot)@1", "row click: Twinmap is sent exactly the picked route once, cleared first (sent " .. sentAll() .. ")")
 
 -- New 5. A route the player built in Twinmap is respected for player routes too.
 fresh(twinLog)
@@ -373,12 +372,12 @@ log = {}
 printed = {}
 SlashCmdList.QUESTMEISTER("nav 21 81")
 advance(1, 3)
-ok(countLines("Clear your Twinmap route first") == 1, "Twinmap owner: the blocked notice is printed once (got " .. countLines("Clear your Twinmap route first") .. ")")
+ok(countLines("Clear your Twinmap route first") == 0, "Twinmap owner: no warning is printed, since Twinmap does not say whose route it is (got " .. countLines("Clear your Twinmap route first") .. ")")
 routeOwner = nil
 log = {}
 fire("PLAYER_ENTERING_WORLD", false, false)
 advance(1, 5)
-ok(sentAll() == SPOT, "Twinmap owner: once Twinmap is free, PLAYER_ENTERING_WORLD sends exactly the player route (sent " .. sentAll() .. ")")
+ok(sentAll() == "", "Twinmap owner: PLAYER_ENTERING_WORLD does not send the same player route again (sent " .. sentAll() .. ")")
 
 -- New 6. Twinmap gets the current stop index.
 fresh(twinLog)
@@ -394,7 +393,7 @@ ok(sentAll() == "set:A|B@2", "stop index: advancing sends the route with next = 
 log = {}
 fire("PLAYER_ENTERING_WORLD", false, false)
 advance(1, 5)
-ok(sentAll() == "set:A|B@2", "stop index: PLAYER_ENTERING_WORLD keeps next = 2 (sent " .. sentAll() .. ")")
+ok(sentAll() == "", "stop index: PLAYER_ENTERING_WORLD does not send the same route again (sent " .. sentAll() .. ")")
 
 -- New 7. A failed Guide me resume clears the dead player route from Twinmap.
 fresh(twinLog)
@@ -443,7 +442,7 @@ log3 = {}
 fire("QUEST_LOG_UPDATE")
 advance(2, 5)
 ok(qm.NAV.owner == "guide", "recalc: Guide me still owns the route after QUEST_LOG_UPDATE (owner " .. tostring(qm.NAV.owner) .. ")")
-ok(sent3() == GUIDE3, "recalc: QUEST_LOG_UPDATE sends exactly the Guide me trip (sent " .. sent3() .. ")")
+ok(sent3() == "", "recalc: QUEST_LOG_UPDATE does not send the same Guide me trip again (sent " .. sent3() .. ")")
 log3 = {}
 qm.NAV.Recalc("select")
 advance(1, 3)
@@ -461,7 +460,7 @@ do
     advance(2, 5)
     ok(qm.GuideMe.guiding, "reload: Guide me is guiding after reload")
     ok(qm.NAV.owner == "guide", "reload: Guide me owns the route after reload (owner " .. tostring(qm.NAV.owner) .. ")")
-    ok(sent3() == "set:The Princess Trapped@1 ;; set:The Princess Trapped@1", "reload: Twinmap is sent exactly the Guide me route (sent " .. sent3() .. ")")
+    ok(sent3() == "set:The Princess Trapped@1", "reload: the Guide me route sent before the reload is not sent again (sent " .. sent3() .. ")")
 end
 
 -- R3-3. Stop list changes and skipped stops keep Twinmap's next on the right stop.
@@ -501,7 +500,7 @@ log3 = {}
 qm.GuideMe.clear()
 advance(1, 3)
 ok(isSpot() and qm.NAV.owner == "player", "guide clear: the player route stays drawn (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
-ok(sent3() == SPOT3, "guide clear: Twinmap is sent exactly the player route (sent " .. sent3() .. ")")
+ok(sent3() == "", "guide clear: the player route was already sent, so Twinmap is sent nothing new (sent " .. sent3() .. ")")
 
 -- R3-6. Loading the shared harness does not run its self-test assertions.
 ok(type(harnessSelfTest) == "function", "harness: the self-test is a function that is not run on load")
@@ -626,7 +625,7 @@ qm.NAV.Recalc("log")
 advance(1, 3)
 sent = {}
 qm.NAV.PushTwinmapRoute()
-ok(sentSpot(), "failed start: Twinmap still shows the player route (sent " .. lastSent() .. ")")
+ok(sentSpot() or lastSent() == "nothing", "failed start: Twinmap still shows the player route (sent " .. lastSent() .. ")")
 ok(isSpot() and qm.NAV.owner == "player", "failed start: a later trip recalc leaves the player route (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
 
 fresh(nil)

@@ -3212,8 +3212,6 @@ end
 
 local explicitStops
 
-local ROUTE_BLOCKED = "Clear your Twinmap route first so Questmeister can send its route."
-
 local function routeReady()
     return api.Has and api.Has("route") and me and type(me.Route) == "function"
 end
@@ -3246,50 +3244,145 @@ local function routeStops()
     return stops
 end
 
-local function sayRoute(msg)
-    if type(print) == "function" then
-        print("|cff88ccffQuestmeister|r " .. msg)
+-- Twinmap's route API (Twinmap PR 724): Route gives back true when Twinmap has
+-- the word, nil and a reason when it is refused. Twinmap keeps a route the player
+-- made there, and calling Route again with the same stops changes nothing, so a
+-- route the player cleared in Twinmap stays cleared until the stops change.
+-- ClearRoute() then Route() puts the same route back; that is only for a route
+-- the player deliberately starts. What was sent is kept per character, so a
+-- reload or login does not send the same route again.
+local function routeSlot(create)
+    local db = QUESTMEISTER_DB
+    if type(db) ~= "table" then
+        return nil
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if not key then
+        return nil
+    end
+    if type(db.twinmapByChar) ~= "table" then
+        if not create then
+            return nil
+        end
+        db.twinmapByChar = {}
+    end
+    local slot = db.twinmapByChar[key]
+    if type(slot) ~= "table" then
+        if not create then
+            return nil
+        end
+        slot = {}
+        db.twinmapByChar[key] = slot
+    end
+    return slot
+end
+
+local function stopsSig(stops)
+    local parts = {}
+    for i, s in ipairs(stops) do
+        parts[i] = string.format("%s:%.4f:%.4f:%s", tostring(s.map), s.x, s.y, s.title)
+    end
+    return table.concat(parts, "|")
+end
+
+-- The route this character last sent to Twinmap: { sig, next, fresh }.
+-- fresh: Twinmap's addon has this route since the last reload, so it can step it.
+local function sentRoute()
+    local slot = routeSlot(false)
+    local sent = slot and slot.twinmapRoute
+    if type(sent) == "table" and type(sent.sig) == "string" then
+        return sent
+    end
+    return nil
+end
+
+local function rememberSent(sig, nextIdx, fresh)
+    local slot = routeSlot(true)
+    if slot then
+        slot.twinmapRoute = { sig = sig, next = nextIdx, fresh = fresh and true or nil }
     end
 end
 
--- The one place that sends the current owner's route to Twinmap.
--- Player route: the stops the game is guiding, with the current stop index.
--- Guide me: the Guide me trip. Otherwise: clear a route Questmeister owns.
-local function sendOwned(stops, nextIdx)
-    local ok = me:Route({ stops = stops, next = nextIdx or 1 })
-    if ok == false then
-        if not Bridge.routeBlockedSaid then
-            Bridge.routeBlockedSaid = true
-            sayRoute(ROUTE_BLOCKED)
-        end
-        return
+local function forgetSent()
+    local slot = routeSlot(false)
+    if slot then
+        slot.twinmapRoute = nil
     end
-    -- Twinmap leaves a route the player built in place and still returns true.
-    -- When the addon can see who owns the route, say so once.
-    if type(me.RouteOwner) == "function" then
-        local owner = me:RouteOwner()
-        if owner and owner ~= "" and owner ~= "Questmeister" then
-            if not Bridge.routeBlockedSaid then
-                Bridge.routeBlockedSaid = true
-                sayRoute(ROUTE_BLOCKED)
-            end
+end
+
+local function clearTwinmap()
+    if type(me.ClearRoute) == "function" then
+        return pcall(me.ClearRoute, me)
+    end
+    return pcall(me.Route, me)
+end
+
+-- Sends stops to Twinmap. deliberate: the player just asked for this route.
+local function sendOwned(stops, nextIdx, deliberate)
+    nextIdx = nextIdx or 1
+    local sig = stopsSig(stops)
+    local sent = sentRoute()
+    if deliberate then
+        clearTwinmap()
+        local ok = me:Route({ stops = stops, next = nextIdx })
+        if ok ~= true then
             return
         end
+        rememberSent(sig, nextIdx, true)
+        Bridge.routeOwned = true
+        return
+    end
+    if not sent then
+        -- Nothing of ours was sent before (or it was cleared by us): a new route.
+        local ok = me:Route({ stops = stops, next = nextIdx })
+        if ok ~= true then
+            return
+        end
+        rememberSent(sig, nextIdx, true)
+        Bridge.routeOwned = true
+        return
     end
     Bridge.routeOwned = true
-    Bridge.routeBlockedSaid = false
+    if sent.sig == sig then
+        local was = tonumber(sent.next) or 1
+        if nextIdx > was and sent.fresh and type(me.AdvanceRoute) ~= "function" then
+            -- An older route API without AdvanceRoute: say the stop.
+            local ok = me:Route({ stops = stops, next = nextIdx })
+            if ok == true then
+                rememberSent(sig, nextIdx, true)
+            end
+        elseif nextIdx > was and sent.fresh then
+            -- Step on without moving back a player who skipped ahead in Twinmap.
+            for _ = was + 1, nextIdx do
+                local ok = me:AdvanceRoute()
+                if ok ~= true then
+                    break
+                end
+            end
+            rememberSent(sig, nextIdx, true)
+        elseif nextIdx > was then
+            rememberSent(sig, nextIdx, sent.fresh)
+        end
+        -- Same stops and not further on: nothing to say. Sending them again
+        -- would be ignored anyway, and a Skip in Twinmap stays.
+        return
+    end
+    -- The stops changed. A route the player cleared may come back now, as the
+    -- API says: it stays away until the list changes.
+    local ok = me:Route({ stops = stops, next = nextIdx })
+    if ok ~= true then
+        return
+    end
+    rememberSent(sig, nextIdx, true)
 end
 
 local function clearOwned()
-    if not Bridge.routeOwned then
+    if not Bridge.routeOwned and not sentRoute() then
         return
     end
-    if type(me.ClearRoute) == "function" then
-        pcall(me.ClearRoute, me)
-    else
-        pcall(me.Route, me)
-    end
+    clearTwinmap()
     Bridge.routeOwned = false
+    forgetSent()
 end
 
 function Bridge.flushRoute()
@@ -3303,12 +3396,23 @@ function Bridge.flushRoute()
         return
     end
     Bridge.routeWant = nil
+    if not Bridge.routeSession then
+        -- First route word of this session: Twinmap's addon started anew, so a
+        -- route sent before the reload is not one it can step yet.
+        Bridge.routeSession = true
+        local sent = sentRoute()
+        if sent then
+            sent.fresh = nil
+        end
+    end
+    local deliberate = Bridge.routeDeliberate and true or false
+    Bridge.routeDeliberate = nil
     local nav = QM.NAV
     local GM = QM.GuideMe
     if nav and nav.owner == "player" and nav.G and nav.G.st then
         local stops, nextIdx = explicitStops()
         if stops then
-            sendOwned(stops, nextIdx)
+            sendOwned(stops, nextIdx, deliberate)
         end
         return
     end
@@ -3316,14 +3420,14 @@ function Bridge.flushRoute()
         -- An "auto" route (a merged trip, or a route left drawn after Guide me stopped) shows in Twinmap.
         local stops, nextIdx = explicitStops()
         if stops then
-            sendOwned(stops, nextIdx)
+            sendOwned(stops, nextIdx, deliberate)
         end
         return
     end
     if GM and GM.guiding and nav and nav.owner == "guide" then
         local stops = routeStops()
         if stops then
-            sendOwned(stops, 1)
+            sendOwned(stops, 1, deliberate)
             return
         end
     end
@@ -3377,6 +3481,135 @@ local function explicitStopsBody()
 end
 
 explicitStops = explicitStopsBody
+
+-- Routes the player asks for. Each of these marks the next route send as
+-- deliberate, so Twinmap shows it even if the player cleared the same route there.
+local function markDeliberate()
+    Bridge.routeDeliberate = true
+end
+
+do
+    local GM = QM.GuideMe
+    if GM and type(GM.start) == "function" then
+        local origStart = GM.start
+        GM.start = function(...)
+            local ok, why = origStart(...)
+            if ok == true then
+                -- Started: show it in Twinmap even if the player cleared the same
+                -- route there. A failed start puts back what was there, unchanged.
+                markDeliberate()
+                Bridge.pushRoute()
+            end
+            return ok, why
+        end
+    end
+    local nav = QM.NAV
+    if nav and type(nav.RouteCommit) == "function" then
+        local origCommit = nav.RouteCommit
+        nav.RouteCommit = function(from, started, ...)
+            if started and from == "player" then
+                markDeliberate()
+            end
+            return origCommit(from, started, ...)
+        end
+    end
+    if nav and type(nav.OnRowClick) == "function" then
+        local origClick = nav.OnRowClick
+        nav.OnRowClick = function(...)
+            markDeliberate()
+            local r = origClick(...)
+            if not Bridge.routeQueued and Bridge.routeDeliberate then
+                -- The click did not send a route: do not carry the mark over.
+                Bridge.routeDeliberate = nil
+            end
+            return r
+        end
+    end
+    if nav and type(nav.Recalc) == "function" then
+        -- A trip the player picks (a quest row, the best set, a turn-in picked in
+        -- Twinmap) recalculates with "select". Restoring the trip after Nearby
+        -- turn-ins is not a new start.
+        local origRecalc = nav.Recalc
+        nav.Recalc = function(reason, ...)
+            if reason == "select" and not Bridge.routeRestoring then
+                markDeliberate()
+            end
+            return origRecalc(reason, ...)
+        end
+    end
+    if type(Bridge.restoreTrip) == "function" then
+        local origRestore = Bridge.restoreTrip
+        Bridge.restoreTrip = function(...)
+            local prev = Bridge.routeRestoring
+            Bridge.routeRestoring = true
+            local ok, err = pcall(origRestore, ...)
+            Bridge.routeRestoring = prev
+            if not ok then
+                error(err, 0)
+            end
+        end
+    end
+    if nav and type(nav.RouteBestSet) == "function" then
+        local origBest = nav.RouteBestSet
+        nav.RouteBestSet = function(...)
+            markDeliberate()
+            return origBest(...)
+        end
+    end
+end
+
+-- After login or reload, Questmeister may have no route while Twinmap still
+-- shows one Questmeister sent before. Once startup has settled, take that
+-- leftover away. ClearRoute only removes a route Questmeister set, so a route
+-- the player made in Twinmap stays. Guide me's restore runs at bind, before this.
+local leftoverTries = 0
+local function leftoverRouteCheck()
+    Bridge.leftoverPending = false
+    if not routeReady() then
+        return
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    local GM = QM.GuideMe
+    if (not key or (GM and not GM.boundChar)) and leftoverTries < 10 then
+        leftoverTries = leftoverTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    if inCombat() then
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    if Bridge.routeQueued then
+        Bridge.flushRoute()
+    end
+    local nav = QM.NAV
+    local hasRoute = false
+    if nav and nav.owner == "player" and nav.G and nav.G.st then
+        hasRoute = true
+    elseif nav and nav.owner == "auto" and nav.G and nav.G.st and not (GM and GM.guiding) then
+        hasRoute = true
+    elseif GM and GM.guiding and nav and nav.owner == "guide" and routeStops() then
+        hasRoute = true
+    end
+    if hasRoute then
+        return
+    end
+    if sentRoute() or Bridge.routeOwned then
+        clearOwned()
+    end
+end
+
+function Bridge.scheduleLeftoverRouteCheck()
+    if Bridge.leftoverPending then
+        return
+    end
+    Bridge.leftoverPending = true
+    if C_Timer and type(C_Timer.After) == "function" then
+        C_Timer.After(2, leftoverRouteCheck)
+    else
+        leftoverRouteCheck()
+    end
+end
 
 function Bridge.pushRoute()
     if not routeReady() then
@@ -3600,6 +3833,7 @@ if type(CreateFrame) == "function" then
             local GM = QM.GuideMe
             -- PLAYER_ENTERING_WORLD shows whatever route the current owner has.
             Bridge.pushRoute()
+            Bridge.scheduleLeftoverRouteCheck()
             local ready, why = Bridge.sessionReady()
             Bridge.setSurfaces(ready, why)
             Bridge.flushNow()

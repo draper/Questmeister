@@ -130,10 +130,6 @@ local function mockApi(withRoute)
                         end
                         return true
                     end
-                    me.RouteOwner = function()
-                        if mock.playerRoute then return "player" end
-                        return mock.owner
-                    end
                 end
                 return me
             end,
@@ -196,7 +192,8 @@ local told = 0
 for _, line in ipairs(printed) do
     if line:find("Clear your Twinmap route first", 1, true) then told = told + 1 end
 end
-ok(told == 1, "a player route prints one line asking to clear Twinmap's route")
+-- Twinmap gives no way to see whose route it is, so no warning is printed.
+ok(told == 0, "a route the player made in Twinmap prints no warning")
 GM.clear()
 
 -- Combat queues the route and sends it after combat.
@@ -210,13 +207,15 @@ ok(#mock.calls == 0, "no route call goes out during combat")
 combat = false
 ok(type(regen) == "function", "the bridge listens for the end of combat")
 regen()
-ok(mock.calls[1] and mock.calls[1].op == "Route", "the queued route goes out after combat")
+ok(mock.calls[1] and mock.calls[1].op == "ClearRoute" and mock.calls[2] and mock.calls[2].op == "Route", "the queued route goes out after combat, cleared first because Guide me was started on purpose")
 
 -- Login republishes a kept Guide me route.
 mock.calls = {}
 GM.guiding = true
 bridge.publishGuideRoute()
-ok(mock.calls[1] and mock.calls[1].op == "Route", "login republishes the Guide me route")
+-- The same Guide me route was sent before; sending it again would bring back a
+-- route the player cleared in Twinmap, so login leaves it alone.
+ok(#mock.calls == 0, "login does not send the same Guide me route again")
 
 print = realPrint
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
