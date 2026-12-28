@@ -809,7 +809,7 @@ function NAV.Recalc(reason)
     if NAV.guideMeHoldRoute then
         -- Guide me rebuilds the trip here and starts the route itself, so the
         -- guide is replaced once and Next step is printed once.
-    elseif NAV.explicitNav and not (reason == "select" or reason == "reroute" or reason == "accept") then
+    elseif NAV.owner == "player" and not (reason == "select" or reason == "reroute" or reason == "accept") then
         -- An explicit player route stays until the player clears it or arrives.
     elseif #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
@@ -847,14 +847,20 @@ function NAV.sendRoute(stops, sig, reason)
             quest = s.questID, verb = verb,
         }
     end
-    NAV.tripRouteCall = true
+    local prevFrom = NAV.routeFrom
+    NAV.routeFrom = "auto"
     local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
-    NAV.tripRouteCall = nil
+    NAV.routeFrom = prevFrom
     if not tok then
         accepted, why = false, tostring(accepted)
     end
-    if accepted and NAV.explicitNav and (reason == "select" or reason == "reroute" or reason == "accept") and NAV.ExplicitNavDrop then
-        NAV.ExplicitNavDrop()
+    if NAV.RouteCommit then
+        NAV.RouteCommit("auto", accepted == true)
+    end
+    if accepted and (reason == "select" or reason == "reroute" or reason == "accept") and NAV.TripTookRoute then
+        NAV.TripTookRoute()
+    elseif accepted then
+        NAV.PushTwinmapRoute()
     end
     if accepted then
         local firstChanged = NAV.routedFirst ~= stops[1].title

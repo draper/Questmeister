@@ -3252,45 +3252,11 @@ local function sayRoute(msg)
     end
 end
 
-function Bridge.flushRoute()
-    Bridge.routeQueued = false
-    if not routeReady() then
-        return
-    end
-    if inCombat() then
-        Bridge.combatWait = true
-        Bridge.routeQueued = true
-        return
-    end
-    local want = Bridge.routeWant
-    Bridge.routeWant = nil
-    if want == "clear" then
-        if type(me.ClearRoute) == "function" then
-            pcall(me.ClearRoute, me)
-        else
-            pcall(me.Route, me)
-        end
-        Bridge.routeOwned = false
-        return
-    end
-    if want == "explicit" or (want == "set" and QM.NAV and QM.NAV.explicitNav) then
-        local estops = explicitStops()
-        if estops then
-            local eok = me:Route({ stops = estops, next = 1 })
-            if eok ~= false then
-                Bridge.routeOwned = true
-            end
-        end
-        return
-    end
-    if want ~= "set" then
-        return
-    end
-    local stops = routeStops()
-    if not stops then
-        return
-    end
-    local ok = me:Route({ stops = stops, next = 1 })
+-- The one place that sends the current owner's route to Twinmap.
+-- Player route: the stops the game is guiding, with the current stop index.
+-- Guide me: the Guide me trip. Otherwise: clear a route Questmeister owns.
+local function sendOwned(stops, nextIdx)
+    local ok = me:Route({ stops = stops, next = nextIdx or 1 })
     if ok == false then
         if not Bridge.routeBlockedSaid then
             Bridge.routeBlockedSaid = true
@@ -3314,11 +3280,51 @@ function Bridge.flushRoute()
     Bridge.routeBlockedSaid = false
 end
 
--- While an explicit player route is active, Twinmap shows that route, the same
--- one the game is guiding, instead of the Guide me trip.
+local function clearOwned()
+    if not Bridge.routeOwned then
+        return
+    end
+    if type(me.ClearRoute) == "function" then
+        pcall(me.ClearRoute, me)
+    else
+        pcall(me.Route, me)
+    end
+    Bridge.routeOwned = false
+end
+
+function Bridge.flushRoute()
+    Bridge.routeQueued = false
+    if not routeReady() then
+        return
+    end
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    Bridge.routeWant = nil
+    local nav = QM.NAV
+    local GM = QM.GuideMe
+    if nav and nav.owner == "player" and nav.G and nav.G.st then
+        local stops = explicitStops()
+        if stops then
+            sendOwned(stops, tonumber(nav.G.st.idx) or 1)
+        end
+        return
+    end
+    if GM and GM.guiding and nav and nav.owner == "guide" then
+        local stops = routeStops()
+        if stops then
+            sendOwned(stops, 1)
+            return
+        end
+    end
+    clearOwned()
+end
+
 local function explicitStopsBody()
     local nav = QM.NAV
-    if not (nav and nav.explicitNav and nav.G and nav.G.st) then
+    if not (nav and nav.G and nav.G.st) then
         return nil
     end
     local stops = {}
@@ -3349,11 +3355,11 @@ end
 
 explicitStops = explicitStopsBody
 
-function Bridge.publishExplicitRoute()
+function Bridge.pushRoute()
     if not routeReady() then
         return
     end
-    Bridge.routeWant = "explicit"
+    Bridge.routeWant = "push"
     if inCombat() then
         Bridge.combatWait = true
         Bridge.routeQueued = true
@@ -3363,29 +3369,17 @@ function Bridge.publishExplicitRoute()
 end
 
 function Bridge.publishGuideRoute()
-    if not routeReady() then
-        return
-    end
-    Bridge.routeWant = "set"
-    if inCombat() then
-        Bridge.combatWait = true
-        Bridge.routeQueued = true
-        return
-    end
-    Bridge.flushRoute()
+    Bridge.pushRoute()
+end
+
+function Bridge.publishExplicitRoute()
+    Bridge.pushRoute()
 end
 
 function Bridge.clearGuideRoute()
-    if not routeReady() then
-        return
-    end
-    Bridge.routeWant = "clear"
-    if inCombat() then
-        Bridge.combatWait = true
-        Bridge.routeQueued = true
-        return
-    end
-    Bridge.flushRoute()
+    -- Clearing goes through the same push: while the player owns the route,
+    -- Twinmap keeps showing it.
+    Bridge.pushRoute()
 end
 
 function Bridge.refreshAll()
@@ -3581,12 +3575,8 @@ if type(CreateFrame) == "function" then
         if event == "PLAYER_ENTERING_WORLD" then
             Bridge.bindCharacter()
             local GM = QM.GuideMe
-            if QM.NAV and QM.NAV.explicitNav then
-                -- Keep Twinmap on the explicit route the game is guiding.
-                Bridge.publishExplicitRoute()
-            elseif GM and GM.guiding then
-                Bridge.publishGuideRoute()
-            end
+            -- PLAYER_ENTERING_WORLD shows whatever route the current owner has.
+            Bridge.pushRoute()
             local ready, why = Bridge.sessionReady()
             Bridge.setSurfaces(ready, why)
             Bridge.flushNow()

@@ -216,80 +216,112 @@ function GM.clearLive()
     GM.guideDone = 0
 end
 
--- An explicit player route (/qm nav x y, RouteTo, a map pin or a picked route)
--- wins over Guide me until the player clears it or arrives. Rebuilds such as
--- PLAYER_ENTERING_WORLD, quest log changes and pick roll-off must not replace it.
--- Depth of explicit route calls in progress. Each caller restores the depth it
--- found, even when the route call raises, so a swallowed error cannot leave it set.
-function NAV.ExplicitNavBegin()
-    if not NAV then return end
-    NAV.explicitNavDepth = (NAV.explicitNavDepth or 0) + 1
+-- Route ownership is the single source of truth for the drawn route.
+-- NAV.owner is nil, "player", "guide" or "auto".
+-- "player": a route the player asked for (a quest row, a numbered pin, the
+--   picker's automatic first pick, a map pin, /qm nav, or RouteTo). It wins over
+--   Guide me until the player clears it or arrives.
+-- "guide": a route Guide me started.
+-- "auto": a merged-trip route, or an automatic quest step with no owner before it.
+-- An automatic quest step (PK.autoStep) keeps the owner the route already had,
+-- so it never turns a Guide me route into a player route.
+-- NAV.routeFrom names the entry point that is starting a route right now. Each
+-- entry point saves the previous value and restores it, even when the call errors.
+NAV.owner = NAV.owner or nil
+
+local function syncExplicit()
+    -- Mirror for older readers; NAV.owner is the source of truth.
+    NAV.explicitNav = (NAV.owner == "player") or nil
 end
 
-function NAV.ExplicitNavRestore(depth)
-    if not NAV then return end
-    NAV.explicitNavDepth = depth or 0
+function NAV.SetOwner(owner)
+    NAV.owner = owner
+    NAV.routeIndex = NAV.G and NAV.G.st and NAV.G.st.idx or nil
+    syncExplicit()
 end
 
-local function explicitRouteDrawn()
-    local G = NAV and NAV.G
-    return G ~= nil and G.st ~= nil
+function NAV.PlayerOwnsRoute()
+    return NAV ~= nil and NAV.owner == "player"
 end
 
--- Called after an explicit route call ends. started is true only when the new
--- route actually started. A failed attempt that already cleared the old route
--- leaves nothing drawn, so the explicit hold ends and the trip comes back.
-function NAV.ExplicitNavEnd(started)
-    if not NAV then return end
-    if started then
-        NAV.explicitNav = true
-        local bridge = QM.TwinmapBridge
-        if bridge and type(bridge.publishExplicitRoute) == "function" then
-            pcall(bridge.publishExplicitRoute)
-        end
-    elseif NAV.explicitNav and not explicitRouteDrawn() then
-        NAV.ExplicitNavRelease()
-    end
-end
-
-function NAV.ExplicitNavHeld()
-    return NAV ~= nil and NAV.explicitNav == true
-end
-
--- The explicit route is gone (cleared or arrived): Guide me takes over again.
-function NAV.ExplicitNavRelease()
-    if not NAV or not NAV.explicitNav then
-        return
-    end
-    if (NAV.explicitNavDepth or 0) > 0 or NAV.explicitNavResuming then
-        return
-    end
-    NAV.explicitNav = nil
+-- The one function that sends the current owner's route to Twinmap.
+function NAV.PushTwinmapRoute()
     local bridge = QM.TwinmapBridge
+    if bridge and type(bridge.pushRoute) == "function" then
+        pcall(bridge.pushRoute)
+    end
+end
+
+local function routeDrawn()
+    return NAV.G ~= nil and NAV.G.st ~= nil
+end
+
+local function ownerFor(from)
+    if from == "step" then
+        if NAV.owner == "player" then
+            return "player"
+        elseif GM.guiding then
+            return "guide"
+        end
+        return NAV.owner or "auto"
+    elseif from == "guide" then
+        return "guide"
+    elseif from == "auto" then
+        return "auto"
+    end
+    return "player"
+end
+
+-- Called by the outermost entry point after it starts (or fails to start) a route.
+function NAV.RouteCommit(from, started)
+    if started then
+        NAV.SetOwner(ownerFor(from))
+        NAV.PushTwinmapRoute()
+    elseif not routeDrawn() then
+        if NAV.owner == "player" then
+            NAV.ReleasePlayerRoute("failed")
+        else
+            NAV.SetOwner(nil)
+            NAV.PushTwinmapRoute()
+        end
+    end
+end
+
+-- The player's route is gone (cleared, arrived, stopped, or replaced by nothing).
+function NAV.ReleasePlayerRoute(why)
+    if NAV.owner ~= "player" then
+        return
+    end
+    if NAV.routeReplacing or NAV.routeResuming then
+        return
+    end
+    NAV.SetOwner(nil)
     if GM.guiding and GM.count() > 0 then
-        NAV.explicitNavResuming = true
+        NAV.routeResuming = true
         NAV.guideUserRoute = true
-        pcall(GM.applyTrip, true)
+        local ok, resumed = pcall(GM.applyTrip, true)
         NAV.guideUserRoute = nil
-        NAV.explicitNavResuming = nil
+        NAV.routeResuming = nil
+        if not (ok and resumed == true) and NAV.owner ~= "guide" then
+            -- The resume failed: show whatever is drawn now, or clear the dead route.
+            NAV.PushTwinmapRoute()
+        end
     else
         -- Guide me is off: let the merged trip send its route again.
         NAV.routedSig = nil
         if type(NAV.Recalc) == "function" then
             pcall(NAV.Recalc, "reroute")
         end
-        if bridge and type(bridge.clearGuideRoute) == "function" then
-            pcall(bridge.clearGuideRoute)
-        end
+        NAV.PushTwinmapRoute()
     end
 end
 
--- A trip route the player asked for (select, reroute, accept) replaced the
--- explicit route. Drop the hold without resuming anything over the new route.
-function NAV.ExplicitNavDrop()
-    if NAV then
-        NAV.explicitNav = nil
+-- A trip route replaced the player's route (select, reroute, accept).
+function NAV.TripTookRoute()
+    if NAV.owner == "player" then
+        NAV.SetOwner("auto")
     end
+    NAV.PushTwinmapRoute()
 end
 
 function GM.bind()
@@ -426,7 +458,7 @@ function GM.toggle(qid, title)
     if GM.guiding then
         -- A pick change by the player is a Guide me request.
         if NAV then
-            NAV.explicitNav = nil
+            NAV.SetOwner(nil)
         end
         GM.applyTrip(true)
     end
@@ -448,10 +480,12 @@ function GM.clear()
         end
     end
     GM.paint()
-    local bridge = QM.TwinmapBridge
-    if bridge and type(bridge.clearGuideRoute) == "function" then
-        pcall(bridge.clearGuideRoute)
+    -- Guide me clear stops the drawn route. If that route was the player's,
+    -- the player no longer owns anything; do not resume Guide me over the clear.
+    if NAV and NAV.owner == "player" and not (NAV.G and NAV.G.st) then
+        NAV.SetOwner(nil)
     end
+    NAV.PushTwinmapRoute()
     return true
 end
 
@@ -752,7 +786,7 @@ function GM.applyTrip(route)
     if route and (not Questmeister or type(Questmeister.RouteTo) ~= "function") then
         return false, "the route function is not ready"
     end
-    if route and NAV.explicitNav and not NAV.guideUserRoute then
+    if route and NAV.owner == "player" and not NAV.guideUserRoute then
         -- An explicit player route is active; Guide me waits until it ends.
         route = false
     end
@@ -772,9 +806,13 @@ function GM.applyTrip(route)
                 quest = stop.questID, verb = verb,
             }
         end
-        NAV.guideRouteCall = true
+        local prevFrom = NAV.routeFrom
+        NAV.routeFrom = "guide"
         local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
-        NAV.guideRouteCall = nil
+        NAV.routeFrom = prevFrom
+        if NAV.RouteCommit then
+            NAV.RouteCommit("guide", tok and accepted == true)
+        end
         if not tok then
             say("Guide me route failed: " .. tostring(accepted))
             return false, "Guide me route failed: " .. tostring(accepted)
@@ -806,8 +844,8 @@ function GM.applyTrip(route)
     GM.persist()
     GM.paint()
     local bridge = QM.TwinmapBridge
-    if route and bridge and type(bridge.publishGuideRoute) == "function" then
-        pcall(bridge.publishGuideRoute)
+    if route then
+        NAV.PushTwinmapRoute()
     end
     return true
 end
@@ -830,7 +868,7 @@ function GM.start()
     end
     -- The player asked for Guide me, so it replaces an explicit route.
     if NAV then
-        NAV.explicitNav = nil
+        NAV.SetOwner(nil)
     end
     GM.guiding = true
     GM.wasGuiding = true
@@ -1184,29 +1222,44 @@ end
 
 GM.bind()
 
--- When the player stops an explicit route, Guide me resumes if it is guiding.
+-- When the player's route ends, Guide me resumes if it is guiding.
+-- Release happens only on a real end: arrival, a loud stop, or a player clear.
+-- PK.ClearAll marks the clear as a replacement, so the route it is about to
+-- start decides the owner instead.
 if NAV and NAV.G and type(NAV.G.Start) == "function" then
     local G = NAV.G
     local origStop = G.Stop
     G.Stop = function(quiet, ...)
         local had = G.st ~= nil
         local r = origStop(quiet, ...)
-        -- "/qm nav stop" stops the guide out loud; a step change or a
-        -- replacement stops it quietly.
-        if had and quiet == false and NAV.explicitNav and (NAV.explicitNavDepth or 0) == 0 then
-            NAV.ExplicitNavRelease()
+        if had and quiet == false and NAV.owner == "player" and not NAV.routeReplacing then
+            NAV.ReleasePlayerRoute("stop")
         end
         return r
     end
     if type(G.Finish) == "function" then
         local origFinish = G.Finish
         G.Finish = function(...)
-            local was = NAV.explicitNav
+            local was = NAV.owner == "player"
             local a, b, c = origFinish(...)
-            if was then
-                NAV.ExplicitNavRelease()
+            if was and NAV.G.st == nil then
+                NAV.ReleasePlayerRoute("arrived")
             end
             return a, b, c
+        end
+    end
+    if type(G.refresh) == "function" then
+        local origRefresh = G.refresh
+        G.refresh = function(...)
+            local r = origRefresh(...)
+            local idx = G.st and G.st.idx or nil
+            if idx ~= NAV.routeIndex then
+                NAV.routeIndex = idx
+                if NAV.owner == "player" then
+                    NAV.PushTwinmapRoute()
+                end
+            end
+            return r
         end
     end
 end
@@ -1215,11 +1268,24 @@ if NAV and NAV.PK and type(NAV.PK.Clear) == "function" then
     local PK = NAV.PK
     local origClear = PK.Clear
     PK.Clear = function(...)
-        local was = NAV.explicitNav
+        local was = NAV.owner == "player"
         local a, b, c = origClear(...)
-        if was then
-            NAV.ExplicitNavRelease()
+        if was and not NAV.routeReplacing then
+            NAV.ReleasePlayerRoute("clear")
         end
         return a, b, c
+    end
+    if type(PK.ClearAll) == "function" then
+        local origClearAll = PK.ClearAll
+        PK.ClearAll = function(...)
+            local prev = NAV.routeReplacing
+            NAV.routeReplacing = true
+            local ok, a, b = pcall(origClearAll, ...)
+            NAV.routeReplacing = prev
+            if not ok then
+                error(a, 0)
+            end
+            return a, b
+        end
     end
 end

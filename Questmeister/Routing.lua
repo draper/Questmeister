@@ -216,24 +216,35 @@ QM.firstId = firstId
 QM.normalizePoint = normalizePoint
 QM.questGiverStop = questGiverStop
 
-function Questmeister.RouteTo(a, b, c, d)
-    local nav = QM.NAV
-    local own = nav ~= nil and not (nav.guideRouteCall or nav.tripRouteCall or (nav.explicitNavDepth or 0) > 0)
-    local depth = nav and (nav.explicitNavDepth or 0) or 0
-    if own and nav.ExplicitNavBegin then
-        nav.ExplicitNavBegin()
+-- Runs fn as the entry point named by from, unless an outer entry point is
+-- already running. Only the outermost entry point commits the owner.
+local function asEntry(nav, from, fn, ...)
+    if not nav then
+        return fn(...)
     end
-    local ok, started, why = pcall(routeToInner, a, b, c, d)
-    if nav and nav.ExplicitNavRestore then
-        nav.ExplicitNavRestore(depth)
+    local outer = nav.routeFrom
+    local mine = outer == nil
+    if mine then
+        nav.routeFrom = from
     end
-    if own and nav.ExplicitNavEnd then
-        nav.ExplicitNavEnd(ok and started == true)
+    local ok, a, b = pcall(fn, ...)
+    if mine then
+        nav.routeFrom = outer
+        if nav.RouteCommit then
+            nav.RouteCommit(from, ok and a == true)
+        end
     end
     if not ok then
-        error(started, 0)
+        error(a, 0)
     end
-    return started, why
+    return a, b
+end
+QM.asEntry = asEntry
+
+function Questmeister.RouteTo(a, b, c, d)
+    -- A direct call is the player asking for a route. Guide me and the merged
+    -- trip set routeFrom before they call, so their routes keep their owner.
+    return asEntry(QM.NAV, "player", routeToInner, a, b, c, d)
 end
 
 Questmeister.RouteToQuestGiver = Questmeister.RouteTo
