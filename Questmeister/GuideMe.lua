@@ -894,7 +894,14 @@ function GM.start()
     end
     -- The player asked for Guide me, so it replaces an explicit route.
     local prevOwner = NAV and NAV.owner or nil
+    local prevShape = NAV and NAV.RouteShape() or nil
+    local prevSel, prevGuideMe
     if NAV then
+        prevSel = {}
+        for qid, e in pairs(NAV.sel or {}) do
+            prevSel[qid] = e
+        end
+        prevGuideMe = NAV.guideMe
         NAV.SetOwner(nil)
     end
     GM.guiding = true
@@ -905,12 +912,33 @@ function GM.start()
     if not ok then
         GM.guiding = false
         if NAV then
-            if NAV.G and NAV.G.st then
-                -- Guide me did not start, and the earlier route is still drawn:
-                -- give it back to whoever owned it.
+            -- Guide me replaced the trip selection with its picks; undo that so
+            -- the player's own row selections come back and the failed picks
+            -- are not routed later with Guide me off.
+            NAV.sel = prevSel
+            NAV.guideMe = prevGuideMe
+            local shape = NAV.RouteShape()
+            if prevShape ~= nil and shape == prevShape then
+                -- The earlier route is still the one drawn: give it back to
+                -- whoever owned it.
                 NAV.SetOwner(prevOwner)
+            elseif shape ~= nil then
+                -- Guide me drew its own route before failing. It is not Guide
+                -- me's any more, so it becomes an "auto" route.
+                if NAV.owner ~= "guide" then
+                    NAV.SetOwner("guide")
+                end
+                NAV.GuideStopped()
             else
                 NAV.SetOwner(nil)
+            end
+            if type(NAV.Recalc) == "function" then
+                -- Rebuild the trip display from the restored selection without
+                -- routing or stopping the live route.
+                local held = NAV.guideMeHoldRoute
+                NAV.guideMeHoldRoute = true
+                pcall(NAV.Recalc, "log")
+                NAV.guideMeHoldRoute = held
             end
             NAV.PushTwinmapRoute()
         end
@@ -1271,16 +1299,14 @@ if NAV and NAV.G and type(NAV.G.Start) == "function" then
     G.Start = function(...)
         local prev = NAV.routeReplacing
         NAV.routeReplacing = true
-        local trace
         local args = { ... }
         local n = select("#", ...)
-        local ok, a, b = xpcall(function() return origStart(unpack(args, 1, n)) end, function(e)
-            trace = debugstack and debugstack(2, 12, 0) or (debug and debug.traceback and debug.traceback(tostring(e), 2)) or tostring(e)
-            return e
-        end)
+        local ok, a, b = pcall(function() return origStart(unpack(args, 1, n)) end)
         NAV.routeReplacing = prev
         if not ok then
-            error(tostring(a) .. (trace and ("\n" .. tostring(trace)) or ""), 0)
+            -- Re-raise the original error value unchanged; the caller's own
+            -- error handler adds the stack trace.
+            error(a, 0)
         end
         return a, b
     end

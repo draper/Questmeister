@@ -666,7 +666,103 @@ do
     local okc, err = xpcall(function() G.Start({ { map = 1443, x = 0.2, y = 0.8, title = "X" } }, {}) end, handler)
     PK.hookMap = oh
     ok(not okc and seen ~= nil and seen:find("forced start error", 1, true) ~= nil, "start error: the error reaches the caller (" .. tostring(seen) .. ")")
-    ok(seen ~= nil and (seen:find("stack traceback", 1, true) ~= nil or seen:find("Guide.lua", 1, true) ~= nil or seen:find("GuideMe.lua", 1, true) ~= nil), "start error: the stack trace is kept (" .. tostring(seen) .. ")")
+    -- Review 6: the wrapper re-raises the error unchanged; the caller's handler adds the one trace.
+end
+
+-- Review 6 findings.
+local function selKeys()
+    local t = {}
+    for k in pairs(qm.NAV.sel or {}) do t[#t + 1] = tostring(k) end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+
+-- R6-1a. Guide me draws its own route, then fails: that route is "auto", not the player's.
+fresh(twinRoute)
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+do
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    PK.hookMap = function() error("forced after draw", 0) end
+    local started = qm.GuideMe.start()
+    PK.hookMap = oh
+    ok(started == false, "replaced route: the real Guide me start fails after drawing")
+end
+ok(dest() == "MacKreel Moonshine", "replaced route: Guide me's route is the one drawn (dest " .. tostring(dest()) .. ")")
+ok(qm.NAV.owner == "auto", "replaced route: the newly drawn route is owned by auto, not the player (owner " .. tostring(qm.NAV.owner) .. ")")
+
+-- R6-1b. No earlier route, Guide me draws then fails: owner is auto, not nil.
+fresh(nil)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+do
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    PK.hookMap = function() error("forced after draw", 0) end
+    local started = qm.GuideMe.start()
+    PK.hookMap = oh
+    ok(started == false, "no earlier route: the real Guide me start fails after drawing")
+end
+ok(qm.NAV.G.st ~= nil and qm.NAV.owner == "auto", "no earlier route: the drawn route is owned by auto (owner " .. tostring(qm.NAV.owner) .. ")")
+
+-- R6-2. The route is refused: the earlier player route keeps its owner, and the
+-- Guide me picks do not stay in the trip selection.
+fresh(twinRoute)
+SlashCmdList.QUESTMEISTER("nav 21 81")
+advance(1, 3)
+qm.GuideMe.toggle(647, "MacKreel Moonshine")
+do
+    local G = qm.NAV.G
+    local orig = G.Start
+    G.Start = function() return false, "refused by test" end
+    local started, why = qm.GuideMe.start()
+    G.Start = orig
+    ok(started == false, "refused start: the real Guide me start is refused (" .. tostring(why) .. ")")
+end
+ok(isSpot() and qm.NAV.owner == "player", "refused start: the player route stays drawn and owned by the player (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+ok(selKeys() == "", "refused start: the failed Guide me picks are not left in the trip selection (sel " .. selKeys() .. ")")
+ok(qm.NAV.guideMe == nil, "refused start: Guide me is not left marked on the trip (guideMe " .. tostring(qm.NAV.guideMe) .. ")")
+ok(qm.NAV.trip and #qm.NAV.trip.stops == 0, "refused start: the trip display does not show the failed picks (stops " .. tostring(qm.NAV.trip and #qm.NAV.trip.stops) .. ")")
+
+-- R6-3. An error from G.Start reaches the caller as the same value, with no added trace.
+fresh(nil)
+do
+    local G = qm.NAV.G
+    local marker = { msg = "table error" }
+    local PK = qm.NAV.PK
+    local oh = PK.hookMap
+    PK.hookMap = function() error(marker, 0) end
+    local seen
+    local okc = xpcall(function() G.Start({ { map = 1443, x = 0.2, y = 0.8, title = "X" } }, {}) end, function(e) seen = e return e end)
+    PK.hookMap = oh
+    ok(not okc and seen == marker, "start error: a non-string error reaches the caller unchanged (type " .. type(seen) .. ")")
+    ok(qm.NAV.routeReplacing == nil or qm.NAV.routeReplacing == false, "start error: the replacement flag is restored after the error (flag " .. tostring(qm.NAV.routeReplacing) .. ")")
+    PK.hookMap = function() error("forced start error", 0) end
+    local text
+    xpcall(function() G.Start({ { map = 1443, x = 0.2, y = 0.8, title = "X" } }, {}) end, function(e) text = tostring(e) return e end)
+    PK.hookMap = oh
+    local _, count = tostring(text):gsub("stack traceback", "")
+    ok(text ~= nil and text:find("forced start error", 1, true) ~= nil and count == 0, "start error: the wrapper adds no stack trace of its own (traces " .. tostring(count) .. ")")
+end
+
+-- R6-2b. Player row selections survive a refused Guide me start, and ending the
+-- player route afterwards does not route the failed Guide me picks.
+fresh(nil)
+guideOn()
+advance(1, 3)
+do
+    SlashCmdList.QUESTMEISTER("nav 21 81")
+    advance(1, 3)
+    qm.NAV.sel = { [1443] = { seq = 1, title = "Player row" } }
+    local before = selKeys()
+    local G = qm.NAV.G
+    local orig = G.Start
+    G.Start = function() return false, "refused by test" end
+    local started = qm.GuideMe.start()
+    G.Start = orig
+    ok(started == false and isSpot() and qm.NAV.owner == "player", "row picks: the refused start leaves the player route (dest " .. tostring(dest()) .. ", owner " .. tostring(qm.NAV.owner) .. ")")
+    ok(before ~= "" and selKeys() == before, "row picks: the player's row selections are kept (before " .. before .. ", after " .. selKeys() .. ")")
 end
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end
