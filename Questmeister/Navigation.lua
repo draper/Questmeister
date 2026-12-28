@@ -35,6 +35,9 @@ NAV.arrGen = 0
 NAV.QM_MAP_ICON = "Interface\\AddOns\\Questmeister\\qm-icon-64"
 -- Alias kept so any leftover use gets the same art.
 NAV.ICON = NAV.QM_MAP_ICON
+-- Minimap button: the standard Questmeister crest, the same art as the AddOn List
+-- (toc IconTexture). 64x64 32-bit TGA with alpha, path has no extension.
+NAV.QM_MINIMAP_ICON = "Interface\\AddOns\\Questmeister\\qm-crest-64"
 NAV.STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:14:14|t"
 -- Classic XP to next level, used only for the ratio when "target two levels"
 -- estimates the next cap (Forever's own table is not exposed; marked estimated).
