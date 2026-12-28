@@ -300,6 +300,33 @@ local function forgetOrder(qid)
     GM.order = kept
 end
 
+function GM.allowed(qid)
+    qid = num(qid)
+    local Own = QM.Data and QM.Data.Own
+    local facts = qid and Own and Own.Facts and Own.Facts(qid) or nil
+    if not facts then
+        return true
+    end
+    local ZF = QM.ZF
+    local faction, race, class
+    if ZF and type(ZF.zoneFeedPlayerIdentity) == "function" then
+        faction, race, class = ZF.zoneFeedPlayerIdentity()
+    end
+    local Eligible = QM.Logic and QM.Logic.Eligible
+    if Eligible and Eligible.Check then
+        local ok = Eligible.Check(
+            { id = qid, minLevel = facts.requiredLevel, faction = facts.faction, races = facts.races, classes = facts.classes, available = facts.available },
+            { level = 60, faction = faction, race = race, class = class },
+            { inLog = false }
+        )
+        return ok and true or false
+    end
+    if facts.faction and faction and facts.faction ~= faction then
+        return false
+    end
+    return true
+end
+
 function GM.toggle(qid, title)
     qid = num(qid)
     if not qid then
@@ -309,6 +336,9 @@ function GM.toggle(qid, title)
         GM.picks[qid] = nil
         forgetOrder(qid)
     else
+        if not GM.allowed(qid) then
+            return false
+        end
         GM.picks[qid] = { qid = qid, title = title }
         rememberOrder(qid)
     end
@@ -543,7 +573,7 @@ end
 function GM.orderedStops()
     local stops = {}
     for _, rec in ipairs(GM.list()) do
-        if not questDone(rec.qid) then
+        if not questDone(rec.qid) and GM.allowed(rec.qid) then
             local stop = GM.stopFor(rec.qid, rec.title)
             if stop then
                 stops[#stops + 1] = stop

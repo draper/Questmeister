@@ -917,6 +917,15 @@ def build_records(caps, overrides, refs=None, xp_map=None):
             r["turnInZone"] = r["turnin"][0]
         if r["questZone"] is None:
             r["questZone"] = r["turnInZone"] or r["giverZone"]
+        capital = {1453: "A", 1455: "A", 1457: "A", 1454: "H", 1456: "H", 1458: "H"}
+        side_races = {
+            "A": ["Human", "Dwarf", "NightElf", "Gnome"],
+            "H": ["Orc", "Scourge", "Tauren", "Troll"],
+        }
+        if not r["faction"] and r.get("giverZone") in capital:
+            r["faction"] = capital[r["giverZone"]]
+        if r["faction"] in side_races and not r["races"]:
+            r["races"] = list(side_races[r["faction"]])
         if r["levelBand"] is None:
             band = r["level"] if r["level"] else r.get("reqLevelSeen")
             r["levelBand"] = band

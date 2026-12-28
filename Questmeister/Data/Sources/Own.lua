@@ -167,6 +167,36 @@ function Own.Decode(questId, raw)
         tag = str(f[20]),
         source = "own",
     }
+    -- Some Forever rows were compiled with empty faction and race fields.
+    -- A giver in a faction capital, or a one-sided race list, fills those masks
+    -- so the other faction is not offered the quest.
+    local capital = {
+        [1453] = "A", [1455] = "A", [1457] = "A",
+        [1454] = "H", [1456] = "H", [1458] = "H",
+    }
+    local sideRaces = {
+        A = { "Human", "Dwarf", "NightElf", "Gnome" },
+        H = { "Orc", "Scourge", "Tauren", "Troll" },
+    }
+    if not facts.faction and facts.races then
+        local side
+        for _, race in ipairs(facts.races) do
+            local raceSide = (race == "Human" or race == "Dwarf" or race == "NightElf" or race == "Gnome") and "A"
+                or ((race == "Orc" or race == "Scourge" or race == "Tauren" or race == "Troll") and "H" or nil)
+            if raceSide and side and side ~= raceSide then
+                side = nil
+                break
+            end
+            side = raceSide or side
+        end
+        facts.faction = side
+    end
+    if not facts.faction and facts.giver and capital[facts.giver.uiMapId] then
+        facts.faction = capital[facts.giver.uiMapId]
+    end
+    if facts.faction and not facts.races and sideRaces[facts.faction] then
+        facts.races = sideRaces[facts.faction]
+    end
     -- Item-started / mob-drop quests: no stationary giver. sourceItemId 0 means the ID is unknown.
     local starts = QM.Data and QM.Data.ItemStarts
     local startItem = starts and starts[questId]
