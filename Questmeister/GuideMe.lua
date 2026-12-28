@@ -12,6 +12,8 @@ local GM = {
     picks = {},
     order = {},
     guiding = false,
+    guideTotal = 0,
+    guideDone = 0,
     boundChar = nil,
     pending = nil,
 }
@@ -23,9 +25,11 @@ GM.STYLE = {
     clearLabel = "Clear picks",
     twinmapTone = "accent",
     twinmapNote = "Picked",
-    nativeWash = { 0.53, 0.80, 1.0, 0.28 },
-    nativeInset = { 0.53, 0.80, 1.0, 1 },
-    nativeText = { 0.53, 0.80, 1.0 },
+    -- #56B4FF. Picks are a light tint with a 1 px edge. The current stop uses the full colour.
+    pick = { 86 / 255, 180 / 255, 255 / 255 },
+    nativeWash = { 86 / 255, 180 / 255, 255 / 255, 0.18 },
+    nativeInset = { 86 / 255, 180 / 255, 255 / 255, 1 },
+    nativeText = { 86 / 255, 180 / 255, 255 / 255 },
     hint = "Shift-click a quest to pick it. Guide me routes the picks from here.",
 }
 
@@ -208,6 +212,8 @@ function GM.clearLive()
     GM.picks = {}
     GM.order = {}
     GM.guiding = false
+    GM.guideTotal = 0
+    GM.guideDone = 0
 end
 
 function GM.bind()
@@ -664,12 +670,26 @@ function GM.applyTrip(route)
     return true
 end
 
+function GM.routeProgress()
+    local total = GM.guideTotal or 0
+    if total < 1 then
+        total = GM.count()
+    end
+    local index = (GM.guideDone or 0) + 1
+    if total > 0 and index > total then
+        index = total
+    end
+    return index, total
+end
+
 function GM.start()
     if GM.count() == 0 then
         return false, "Pick quests first."
     end
     GM.guiding = true
     GM.wasGuiding = true
+    GM.guideTotal = GM.count()
+    GM.guideDone = 0
     local ok, why = GM.applyTrip(true)
     if not ok then
         GM.guiding = false
@@ -693,6 +713,9 @@ function GM.dropFinished()
         if drop then
             GM.picks[qid] = nil
             forgetOrder(qid)
+            if GM.guiding then
+                GM.guideDone = (GM.guideDone or 0) + 1
+            end
             if NAV and NAV.sel then
                 NAV.sel[qid] = nil
             end
@@ -713,6 +736,9 @@ function GM.advance(qid)
     if qid and GM.picks[qid] then
         GM.picks[qid] = nil
         forgetOrder(qid)
+        if GM.guiding then
+            GM.guideDone = (GM.guideDone or 0) + 1
+        end
         if NAV and NAV.sel then
             NAV.sel[qid] = nil
         end
@@ -728,6 +754,8 @@ function GM.advance(qid)
     if GM.guiding then
         if GM.count() == 0 then
             GM.guiding = false
+            GM.guideTotal = 0
+            GM.guideDone = 0
             GM.persist()
             if NAV then
                 NAV.sel = {}
@@ -814,16 +842,28 @@ function GM.paintButtons(frame)
         return
     end
     local n = GM.count()
+    local guideText = n > 0 and (GM.STYLE.buttonLabel .. " (" .. n .. ")") or GM.STYLE.buttonLabel
+    local clearText = n > 0 and (GM.STYLE.clearLabel .. " (" .. n .. ")") or GM.STYLE.clearLabel
     if frame.guideMe and frame.guideMe.SetText then
-        frame.guideMe:SetText(GM.STYLE.buttonLabel)
+        frame.guideMe:SetText(guideText)
         if frame.guideMe.SetAlpha then
-            frame.guideMe:SetAlpha(n > 0 and 1 or 0.55)
+            frame.guideMe:SetAlpha(n > 0 and 1 or 0.45)
+        end
+        if n > 0 and frame.guideMe.Enable then
+            frame.guideMe:Enable()
+        elseif n == 0 and frame.guideMe.Disable then
+            frame.guideMe:Disable()
         end
     end
     if frame.guideClear and frame.guideClear.SetText then
-        frame.guideClear:SetText(n > 0 and (GM.STYLE.clearLabel .. " (" .. n .. ")") or GM.STYLE.clearLabel)
+        frame.guideClear:SetText(clearText)
         if frame.guideClear.SetAlpha then
-            frame.guideClear:SetAlpha(n > 0 and 1 or 0.55)
+            frame.guideClear:SetAlpha(n > 0 and 1 or 0.45)
+        end
+        if n > 0 and frame.guideClear.Enable then
+            frame.guideClear:Enable()
+        elseif n == 0 and frame.guideClear.Disable then
+            frame.guideClear:Disable()
         end
     end
 end
@@ -837,7 +877,7 @@ function GM.ensureButtons(frame, anchor)
     end
     local style = GM.STYLE
     local guide = CreateFrame("Button", "QuestmeisterGuideMeButton", frame, "UIPanelButtonTemplate")
-    guide:SetWidth(78)
+    guide:SetWidth(108)
     guide:SetHeight(20)
     if anchor then
         guide:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
@@ -879,7 +919,7 @@ function GM.ensureButtons(frame, anchor)
     frame.guideMe = guide
 
     local clear = CreateFrame("Button", "QuestmeisterGuideClearButton", frame, "UIPanelButtonTemplate")
-    clear:SetWidth(96)
+    clear:SetWidth(108)
     clear:SetHeight(20)
     clear:SetPoint("LEFT", guide, "RIGHT", 4, 0)
     clear:SetText(style.clearLabel)
@@ -920,11 +960,37 @@ function GM.markRow(row)
     if row.inset then
         local inset = GM.STYLE.nativeInset
         if row.inset.SetVertexColor then
-            row.inset:SetVertexColor(inset[1], inset[2], inset[3], inset[4])
+            row.inset:SetVertexColor(inset[1], inset[2], inset[3], 1)
         end
         row.inset:Show()
     end
     return true
+end
+
+-- Full-strength #56B4FF bar on the current guided stop, beside the red arrow.
+-- A row can be both a pick and the current stop.
+function GM.markCurrent(row, current)
+    if not row then
+        return
+    end
+    if current and not row.guideBar and row.CreateTexture then
+        row.guideBar = row:CreateTexture(nil, "OVERLAY")
+        row.guideBar:SetWidth(2)
+        row.guideBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+        row.guideBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+    end
+    if not row.guideBar then
+        return
+    end
+    if current then
+        local c = GM.STYLE.pick
+        if row.guideBar.SetColorTexture then
+            row.guideBar:SetColorTexture(c[1], c[2], c[3], 1)
+        end
+        row.guideBar:Show()
+    else
+        row.guideBar:Hide()
+    end
 end
 
 if NAV and type(NAV.Recalc) == "function" then

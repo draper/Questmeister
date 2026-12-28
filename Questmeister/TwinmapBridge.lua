@@ -1039,6 +1039,8 @@ local function withRate(note, xp, rate)
     return text
 end
 
+local markPickText
+
 local function starBestRate(sections, rates)
     local bestKey, bestRate
     for _, sec in ipairs(sections or {}) do
@@ -1049,13 +1051,19 @@ local function starBestRate(sections, rates)
             end
         end
     end
-    if not bestKey or BEST_STAR == "" then
-        return
+    if bestKey and BEST_STAR ~= "" then
+        for _, sec in ipairs(sections or {}) do
+            for _, row in ipairs(sec.rows or {}) do
+                if row.key == bestKey and row.what and type(row.what.text) == "string" then
+                    row.what.text = BEST_STAR .. row.what.text
+                end
+            end
+        end
     end
     for _, sec in ipairs(sections or {}) do
         for _, row in ipairs(sec.rows or {}) do
-            if row.key == bestKey and row.what and type(row.what.text) == "string" then
-                row.what.text = BEST_STAR .. row.what.text
+            if row.what and type(row.what.text) == "string" then
+                row.what.text = markPickText(row.what.quest or row.key, row.what.text)
             end
         end
     end
@@ -1371,7 +1379,15 @@ function Bridge.panelLevelBlocks()
         idx = gst.idx or 1
     end
     local tripValue, tripNote, tripTone = "None", nil, nil
-    if #stops > 0 then
+    local GM = QM.GuideMe
+    if GM and GM.guiding and type(GM.routeProgress) == "function" then
+        local index, total = GM.routeProgress()
+        if total and total > 0 then
+            tripValue = "Stop " .. tostring(index) .. " of " .. tostring(total)
+            tripNote = clip((GM.order[1] and GM.picks[GM.order[1]] and GM.picks[GM.order[1]].title) or "", TITLE_MAX)
+            tripTone = "accent"
+        end
+    elseif #stops > 0 then
         tripValue = "Stop " .. tostring(idx) .. " of " .. tostring(#stops)
         tripNote = clip(stopTitle(stops[idx], idx), TITLE_MAX)
         tripTone = "accent"
@@ -1459,10 +1475,6 @@ local function guidePicked(qid)
 end
 
 local function rowTone(qid, elite, place)
-    if guidePicked(qid) then
-        -- Placeholder pick mark. Twinmap has no blue tone; accent is the nearest.
-        return (QM.GuideMe and QM.GuideMe.STYLE and QM.GuideMe.STYLE.twinmapTone) or "accent"
-    end
     if not place then
         return "dim"
     end
@@ -1477,14 +1489,20 @@ local function rowTone(qid, elite, place)
 end
 
 local function pickedNote(qid, note)
-    if not guidePicked(qid) then
-        return note
+    return note
+end
+
+function markPickText(qid, text)
+    local GM = QM.GuideMe
+    if not (GM and GM.STYLE) then
+        return text
     end
-    local mark = (QM.GuideMe and QM.GuideMe.STYLE and QM.GuideMe.STYLE.twinmapNote) or "Picked"
-    if note and note ~= "" then
-        return noteClip(mark .. DOT .. note)
+    text = tostring(text or "")
+    local mark = guidePicked(qid) and "[x] " or "[ ] "
+    if text:sub(1, 4) == "[x] " or text:sub(1, 4) == "[ ] " then
+        return text
     end
-    return mark
+    return mark .. text
 end
 
 function Bridge.panelTurnList()
@@ -1580,10 +1598,7 @@ function Bridge.panelTurnList()
                 end
                 local rate = Bridge.xpPerMin(qid, it.xp)
                 note = withRate(note, it.xp, rate)
-                if guidePicked(qid) then
-                    tone = rowTone(qid, row.isElite, place)
-                    note = pickedNote(qid, note)
-                end
+                note = pickedNote(qid, note)
                 zoneRows[#zoneRows + 1] = {
                     key = qid,
                     what = { quest = qid, text = clip(it.title or row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -2422,14 +2437,17 @@ function Bridge.act(key, on)
         if not (GM and type(GM.start) == "function") then
             return false, "Guide me is not ready"
         end
+        if GM.count() == 0 then
+            return false, "Pick quests first."
+        end
         local ok, why = GM.start()
         if not ok then
-            return false, why or "Select quests first"
+            return false, why or "Pick quests first."
         end
         Bridge.flushNow()
         return true
     end
-    if key == "guide-clear" then
+    if key == "guide-clear" or key == "clear-picks" then
         local GM = QM.GuideMe
         if not (GM and type(GM.clear) == "function") then
             return false, "Guide me is not ready"
@@ -2805,6 +2823,13 @@ local function nextStepBlocks()
         }
     else
         local note = step.action .. " · " .. tostring(step.zone or "Unknown zone")
+        local GM = QM.GuideMe
+        if GM and GM.guiding and type(GM.routeProgress) == "function" then
+            local index, total = GM.routeProgress()
+            if total and total > 0 then
+                note = note .. " · Picked " .. tostring(index) .. " of " .. tostring(total)
+            end
+        end
         blocks[#blocks + 1] = {
             type = "list",
             key = "next-step",
@@ -2838,10 +2863,14 @@ end
 local function guidePickCountText()
     local GM = QM.GuideMe
     local n = (GM and type(GM.count) == "function") and GM.count() or 0
-    if n == 1 then
-        return "1 quest picked"
+    if n == 0 then
+        return "Shift-click quests to pick them", "dim"
     end
-    return tostring(n) .. " quests picked"
+    local text = tostring(n) .. " picked"
+    if GM.guiding then
+        text = text .. " · guiding nearest first"
+    end
+    return text, "accent"
 end
 
 -- v7: selection count, then Guide me and Clear picks. Two extra blocks.
@@ -2850,13 +2879,17 @@ local function guideMeBlocks()
     if not (GM and GM.STYLE) then
         return {}
     end
+    local text, tone = guidePickCountText()
+    local n = GM.count()
+    local guideLabel = n > 0 and ("Guide me (" .. tostring(n) .. ")") or "Guide me"
+    local clearLabel = n > 0 and ("Clear picks (" .. tostring(n) .. ")") or "Clear picks"
     return {
-        { type = "text", text = guidePickCountText(), tone = "accent" },
+        { type = "text", text = text, tone = tone },
         {
             type = "actions",
             items = {
-                { key = "guide-me", label = GM.STYLE.buttonLabel },
-                { key = "guide-clear", label = GM.STYLE.clearLabel },
+                { key = "guide-me", label = guideLabel },
+                { key = "clear-picks", label = clearLabel },
             },
         },
     }

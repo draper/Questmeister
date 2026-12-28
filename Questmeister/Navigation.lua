@@ -1473,7 +1473,8 @@ function NAV.paintCheck(c, qid)
         if manual then
             tex:SetVertexColor(1, 0.82, 0)
         else
-            tex:SetVertexColor(1, 0.15, 0.15)
+            -- Best-set checks stay green so they are not read as a Guide me pick.
+            tex:SetVertexColor(0.35, 0.85, 0.45)
         end
     end
     local o = c.qmOutline
@@ -1485,7 +1486,7 @@ function NAV.paintCheck(c, qid)
         if manual then
             pcall(o.SetColorTexture, o, 1, 0.82, 0, 0.9)
         else
-            pcall(o.SetColorTexture, o, 1, 0.15, 0.15, on and 0.6 or 0.25)
+            pcall(o.SetColorTexture, o, 0.35, 0.85, 0.45, on and 0.6 or 0.25)
         end
     end
 end

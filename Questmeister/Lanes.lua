@@ -11,8 +11,8 @@ local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuest
 -- Zone Feed and NAV. No new main-chunk locals.
 NAV.TL = {
     W = 860, H = 570, COLW = 270, GAP = 11, TOP = -118, FOOT = 54,
-    HINT_H = 36, HINT_Y = 12,   -- two 10 px lines, 12 px above the frame edge (6+ px above the rim)
-    FOOT_HELP = 54, H_OPEN = 570,   -- help text visible
+    HINT_H = 36, HINT_Y = 28,   -- help sits above the minimap button
+    FOOT_HELP = 70, H_OPEN = 586,   -- help text visible, with room under the minimap button
     FOOT_ROUTE = 12, H_ROUTE = 528, -- help hidden while a route is on (same lane area, shorter frame)
     tab = "zones", open = {}, pools = {}, heads = {},
     GOLD = { 0.90, 0.76, 0.36 }, -- kept only as a fallback; chrome no longer uses gold
@@ -948,24 +948,22 @@ function NAV.TL.showRowChrome(r, mode)
     if r.inset and r.inset.SetVertexColor then
         r.inset:SetVertexColor(0.53, 0.80, 1.0, 1)
     end
-    local selected = NAV.TL.rowIsSelected(r)
-    if QM.GuideMe and QM.GuideMe.markRow(r) then
-        -- Picked rows keep the Guide me mark from GuideMe.STYLE.
-    elseif selected or mode == "selected" then
-        r.wash:Show()
-        if r.inset then
-            r.inset:Show()
+    local picked = QM.GuideMe and QM.GuideMe.markRow and QM.GuideMe.markRow(r)
+    if not picked then
+        if mode == "hover" then
+            r.wash:Show()
+            if r.inset then
+                r.inset:Hide()
+            end
+        else
+            r.wash:Hide()
+            if r.inset then
+                r.inset:Hide()
+            end
         end
-    elseif mode == "hover" then
-        r.wash:Show()
-        if r.inset then
-            r.inset:Hide()
-        end
-    else
-        r.wash:Hide()
-        if r.inset then
-            r.inset:Hide()
-        end
+    end
+    if QM.GuideMe and QM.GuideMe.markCurrent then
+        QM.GuideMe.markCurrent(r, NAV.TL.selMarkOn(r))
     end
 end
 

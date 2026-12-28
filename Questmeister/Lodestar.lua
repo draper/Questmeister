@@ -868,8 +868,15 @@ function LS.paintRowState(r)
         cr, cg, cb = LS.laneColor(e.lane)
     end
     local selected = e and LS.chosen == e.qid and lanesOpen()
+    local picked = e and QM.GuideMe and QM.GuideMe.isPicked and QM.GuideMe.isPicked(e.qid)
     local hot = (LS.hover == r)
-    if hot or selected then
+    local blue = QM.GuideMe and QM.GuideMe.STYLE and QM.GuideMe.STYLE.pick
+    if picked and blue then
+        if r.wash.SetColorTexture then
+            r.wash:SetColorTexture(blue[1], blue[2], blue[3], 0.18)
+        end
+        r.wash:Show()
+    elseif hot or selected then
         if r.wash.SetColorTexture then
             -- Lane-colour wash: stronger at the left, fading across the row.
             r.wash:SetColorTexture(cr, cg, cb, selected and 0.16 or 0.12)
@@ -878,7 +885,12 @@ function LS.paintRowState(r)
     else
         r.wash:Hide()
     end
-    if selected then
+    if selected and blue then
+        if r.accent.SetColorTexture then
+            r.accent:SetColorTexture(blue[1], blue[2], blue[3], 1)
+        end
+        r.accent:Show()
+    elseif selected then
         if r.accent.SetColorTexture then
             r.accent:SetColorTexture(cr, cg, cb, 1)
         end

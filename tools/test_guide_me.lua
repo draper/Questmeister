@@ -339,16 +339,16 @@ local goItems = blocks[3] and blocks[3].items or {}
 ok(goItems[1] and goItems[1].key == "go-next" and goItems[2] == nil, "Go stays alone on the Next step button row")
 local countBlock, guideBlock
 for i, block in ipairs(blocks) do
-    if block.type == "text" and type(block.text) == "string" and block.text:find("quests picked", 1, true) then
+    if block.type == "text" and type(block.text) == "string" and block.text:find("picked", 1, true) then
         countBlock = block
     end
     if block.type == "actions" and block.items and block.items[1] and block.items[1].key == "guide-me" then
         guideBlock = block
     end
 end
-ok(countBlock and countBlock.tone == "accent" and countBlock.text == "2 quests picked",
+ok(countBlock and countBlock.tone == "accent" and countBlock.text == "2 picked",
     "the selection count is its own accent text block")
-ok(guideBlock and guideBlock.items[1].label == "Guide me" and guideBlock.items[2] and guideBlock.items[2].key == "guide-clear",
+ok(guideBlock and guideBlock.items[1].label == "Guide me (2)" and guideBlock.items[2] and guideBlock.items[2].label == "Clear picks (2)",
     "Guide me and Clear picks share their own actions block")
 local turnLabel
 for _, block in ipairs(blocks) do
@@ -387,8 +387,7 @@ end
 pdef.act("lane-quest")
 local questBlocks = pdef.build()
 local picked = findRow(questBlocks, 7)
-ok(picked and picked.tone == "accent", "a picked Twinmap row uses the placeholder accent tone")
-ok(picked and type(picked.note) == "string" and picked.note:find("Picked", 1, true), "a picked Twinmap row says Picked")
+ok(picked and picked.what and picked.what.text:sub(1, 4) == "[x] ", "a picked Twinmap row starts with [x]")
 
 local none, noneWhy = pdef.act("guide-clear")
 ok(none ~= false, "Clear picks from the Twinmap panel succeeds")
@@ -399,6 +398,22 @@ GM.toggle(33, "Wolves Across the Border")
 local guided, guideWhy = pdef.act("guide-me")
 ok(guided == true, "Guide me on the Twinmap panel starts the trip (" .. tostring(guideWhy) .. ")")
 ok(NAV.trip.stops[1] ~= nil, "Guide me fills the trip that the Trip Guide publishes")
+local guidedBlocks = pdef.build()
+local nextNote, tripValue
+for _, block in ipairs(guidedBlocks) do
+    if block.type == "list" and block.key == "next-step" and block.rows and block.rows[1] then
+        nextNote = block.rows[1].note
+    end
+    if block.type == "stats" then
+        for _, item in ipairs(block.items or {}) do
+            if item.label == "Trip" then
+                tripValue = item.value
+            end
+        end
+    end
+end
+ok(type(nextNote) == "string" and nextNote:find("Picked 1 of 2", 1, true), "Next step says Picked 1 of 2 while guiding")
+ok(tripValue == "Stop 1 of 2", "Trip says Stop 1 of 2 while guiding")
 
 local manyQuestGroups = {}
 for i = 1, 21 do
@@ -478,6 +493,12 @@ local lanesSrc = lanes:read("*a")
 lanes:close()
 ok(lanesSrc:find("f.guideMe, f.guideClear", 1, true) ~= nil,
     "Guide me and Clear picks sit above the header drag band")
+ok(lanesSrc:find("HINT_Y = 28", 1, true) ~= nil, "the help line sits above the minimap button")
+local styleFile = io.open(REPO .. "/Questmeister/GuideMe.lua", "rb")
+local styleSrc = styleFile:read("*a")
+styleFile:close()
+ok(styleSrc:find("86 / 255, 180 / 255, 255 / 255", 1, true) ~= nil, "picks use #56B4FF")
+ok(styleSrc:find("guideBar", 1, true) ~= nil, "the current stop gets a full-strength guide bar")
 
 local guideSrcFile = io.open(REPO .. "/Questmeister/Guide.lua", "rb")
 local guideSrc = guideSrcFile:read("*a")
