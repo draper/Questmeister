@@ -3251,30 +3251,20 @@ end
 -- ClearRoute() then Route() puts the same route back; that is only for a route
 -- the player deliberately starts. What was sent is kept per character, so a
 -- reload or login does not send the same route again.
+-- Reading never creates a slot. Writing goes through choiceStore, so the one-time
+-- move of the account-wide choices still happens.
 local function routeSlot(create)
-    local db = QUESTMEISTER_DB
-    if type(db) ~= "table" then
-        return nil
-    end
     local key = Bridge.charKey and Bridge.charKey() or nil
     if not key then
         return nil
     end
-    if type(db.twinmapByChar) ~= "table" then
-        if not create then
-            return nil
-        end
-        db.twinmapByChar = {}
+    if create then
+        return choiceStore()
     end
-    local slot = db.twinmapByChar[key]
-    if type(slot) ~= "table" then
-        if not create then
-            return nil
-        end
-        slot = {}
-        db.twinmapByChar[key] = slot
-    end
-    return slot
+    local db = QUESTMEISTER_DB
+    local all = type(db) == "table" and db.twinmapByChar
+    local slot = type(all) == "table" and all[key]
+    return type(slot) == "table" and slot or nil
 end
 
 local function stopsSig(stops)
@@ -3285,9 +3275,14 @@ local function stopsSig(stops)
     return table.concat(parts, "|")
 end
 
--- The route this character last sent to Twinmap: { sig, next, fresh }.
--- fresh: Twinmap's addon has this route since the last reload, so it can step it.
+-- The route this character last sent to Twinmap: { sig, next }.
+-- Whether Twinmap's addon holds that route in this session is kept in memory
+-- only (Bridge.routeLive), so it never outlives a reload.
 local function sentRoute()
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if not key then
+        return Bridge.routeLoose
+    end
     local slot = routeSlot(false)
     local sent = slot and slot.twinmapRoute
     if type(sent) == "table" and type(sent.sig) == "string" then
@@ -3296,11 +3291,26 @@ local function sentRoute()
     return nil
 end
 
-local function rememberSent(sig, nextIdx, fresh)
-    local slot = routeSlot(true)
-    if slot then
-        slot.twinmapRoute = { sig = sig, next = nextIdx, fresh = fresh and true or nil }
+local function rememberSent(sig, nextIdx, live)
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    local record = { sig = sig, next = nextIdx }
+    if key then
+        local slot = routeSlot(true)
+        if slot then
+            slot.twinmapRoute = record
+        end
+    else
+        Bridge.routeLoose = record
     end
+    if live then
+        Bridge.routeLive = { key = key, sig = sig }
+    end
+end
+
+local function isLive(sig)
+    local live = Bridge.routeLive
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    return live ~= nil and live.sig == sig and live.key == key
 end
 
 local function forgetSent()
@@ -3308,9 +3318,12 @@ local function forgetSent()
     if slot then
         slot.twinmapRoute = nil
     end
+    Bridge.routeLoose = nil
+    Bridge.routeLive = nil
 end
 
 local function clearTwinmap()
+    Bridge.routeLive = nil
     if type(me.ClearRoute) == "function" then
         return pcall(me.ClearRoute, me)
     end
@@ -3324,56 +3337,59 @@ local function sendOwned(stops, nextIdx, deliberate)
     local sent = sentRoute()
     if deliberate then
         clearTwinmap()
-        local ok = me:Route({ stops = stops, next = nextIdx })
-        if ok ~= true then
+        -- The clear went out: forget what was sent before, even if this Route is refused.
+        forgetSent()
+        Bridge.routeOwned = false
+    elseif sent and sent.sig == sig then
+        Bridge.routeOwned = true
+        local was = tonumber(sent.next) or 1
+        if nextIdx <= was then
+            -- Same stops and not further on: nothing to say, so a Skip in Twinmap stays.
             return
         end
+        if not isLive(sig) then
+            -- Sent before a reload: Twinmap's addon cannot step it, and sending
+            -- the route again would bring back one the player cleared.
+            rememberSent(sig, nextIdx, false)
+            return
+        end
+        if type(me.AdvanceRoute) ~= "function" then
+            -- An older route API without AdvanceRoute: say the stop.
+            if me:Route({ stops = stops, next = nextIdx }) == true then
+                rememberSent(sig, nextIdx, true)
+            end
+            return
+        end
+        -- Step on without moving back a player who skipped ahead in Twinmap.
+        for _ = was + 1, nextIdx do
+            if me:AdvanceRoute() ~= true then
+                break
+            end
+        end
         rememberSent(sig, nextIdx, true)
-        Bridge.routeOwned = true
         return
     end
-    if not sent then
-        -- Nothing of ours was sent before (or it was cleared by us): a new route.
-        local ok = me:Route({ stops = stops, next = nextIdx })
-        if ok ~= true then
-            return
-        end
-        rememberSent(sig, nextIdx, true)
-        Bridge.routeOwned = true
+    -- A new route, or stops that changed: a route the player cleared may come
+    -- back now, as the API says it stays away only until the list changes.
+    if me:Route({ stops = stops, next = nextIdx }) ~= true then
         return
     end
     Bridge.routeOwned = true
-    if sent.sig == sig then
-        local was = tonumber(sent.next) or 1
-        if nextIdx > was and sent.fresh and type(me.AdvanceRoute) ~= "function" then
-            -- An older route API without AdvanceRoute: say the stop.
-            local ok = me:Route({ stops = stops, next = nextIdx })
-            if ok == true then
-                rememberSent(sig, nextIdx, true)
-            end
-        elseif nextIdx > was and sent.fresh then
-            -- Step on without moving back a player who skipped ahead in Twinmap.
-            for _ = was + 1, nextIdx do
-                local ok = me:AdvanceRoute()
-                if ok ~= true then
-                    break
-                end
-            end
-            rememberSent(sig, nextIdx, true)
-        elseif nextIdx > was then
-            rememberSent(sig, nextIdx, sent.fresh)
-        end
-        -- Same stops and not further on: nothing to say. Sending them again
-        -- would be ignored anyway, and a Skip in Twinmap stays.
-        return
-    end
-    -- The stops changed. A route the player cleared may come back now, as the
-    -- API says: it stays away until the list changes.
-    local ok = me:Route({ stops = stops, next = nextIdx })
-    if ok ~= true then
-        return
-    end
     rememberSent(sig, nextIdx, true)
+end
+
+-- After login or reload with Nearby turn-ins on, that route comes back only when
+-- Twinmap asks for the panel. Until then, keep the record of what was sent.
+local function nearbyAwaited()
+    if Bridge.nearbySession or Bridge.routeOwned then
+        return false
+    end
+    local GM = QM.GuideMe
+    if GM and GM.guiding then
+        return false
+    end
+    local slot = routeSlot(false)
+    return slot ~= nil and slot.nearby == true and type(slot.twinmapRoute) == "table"
 end
 
 local function clearOwned()
@@ -3388,6 +3404,7 @@ end
 function Bridge.flushRoute()
     Bridge.routeQueued = false
     if not routeReady() then
+        Bridge.routeQueuedDeliberate = nil
         return
     end
     if inCombat() then
@@ -3396,17 +3413,11 @@ function Bridge.flushRoute()
         return
     end
     Bridge.routeWant = nil
-    if not Bridge.routeSession then
-        -- First route word of this session: Twinmap's addon started anew, so a
-        -- route sent before the reload is not one it can step yet.
-        Bridge.routeSession = true
-        local sent = sentRoute()
-        if sent then
-            sent.fresh = nil
-        end
+    local deliberate = (Bridge.routeScope ~= nil and not Bridge.routeRestoring) or Bridge.routeQueuedDeliberate == true
+    Bridge.routeQueuedDeliberate = nil
+    if Bridge.routeScope then
+        Bridge.routeScope.sent = true
     end
-    local deliberate = Bridge.routeDeliberate and true or false
-    Bridge.routeDeliberate = nil
     local nav = QM.NAV
     local GM = QM.GuideMe
     if nav and nav.owner == "player" and nav.G and nav.G.st then
@@ -3430,6 +3441,9 @@ function Bridge.flushRoute()
             sendOwned(stops, 1, deliberate)
             return
         end
+    end
+    if not deliberate and nearbyAwaited() then
+        return
     end
     clearOwned()
 end
@@ -3482,10 +3496,40 @@ end
 
 explicitStops = explicitStopsBody
 
--- Routes the player asks for. Each of these marks the next route send as
--- deliberate, so Twinmap shows it even if the player cleared the same route there.
-local function markDeliberate()
-    Bridge.routeDeliberate = true
+-- Routes the player asks for. A deliberate send only happens while that action
+-- runs, so Twinmap shows the route even if the player cleared the same one
+-- there, and no later automatic update inherits it.
+local function inScope(fn, ...)
+    local prev = Bridge.routeScope
+    local scope = { sent = false }
+    Bridge.routeScope = scope
+    local ok, a, b, c = pcall(fn, ...)
+    Bridge.routeScope = prev
+    if prev and scope.sent then
+        prev.sent = true
+    end
+    if not ok then
+        error(a, 0)
+    end
+    return a, b, c, scope
+end
+
+-- A route put back on its own is never a deliberate start.
+local function asRestore(fn)
+    return function(...)
+        local prev = Bridge.routeRestoring
+        Bridge.routeRestoring = true
+        local ok, a, b, c = pcall(fn, ...)
+        Bridge.routeRestoring = prev
+        if not ok then
+            error(a, 0)
+        end
+        return a, b, c
+    end
+end
+
+local function sendDeliberate()
+    inScope(Bridge.pushRoute)
 end
 
 do
@@ -3497,63 +3541,78 @@ do
             if ok == true then
                 -- Started: show it in Twinmap even if the player cleared the same
                 -- route there. A failed start puts back what was there, unchanged.
-                markDeliberate()
-                Bridge.pushRoute()
+                sendDeliberate()
             end
             return ok, why
         end
     end
     local nav = QM.NAV
     if nav and type(nav.RouteCommit) == "function" then
+        -- Quest rows, map pins, /qm nav and Go all commit as "player".
         local origCommit = nav.RouteCommit
         nav.RouteCommit = function(from, started, ...)
             if started and from == "player" then
-                markDeliberate()
+                local a, b, c = inScope(origCommit, from, started, ...)
+                return a, b, c
             end
             return origCommit(from, started, ...)
         end
     end
-    if nav and type(nav.OnRowClick) == "function" then
-        local origClick = nav.OnRowClick
-        nav.OnRowClick = function(...)
-            markDeliberate()
-            local r = origClick(...)
-            if not Bridge.routeQueued and Bridge.routeDeliberate then
-                -- The click did not send a route: do not carry the mark over.
-                Bridge.routeDeliberate = nil
+    if nav and type(nav.Recalc) == "function" then
+        -- A trip the player picks (a quest row, the best set, Nearby turn-ins
+        -- turned on) recalculates with "select".
+        local origRecalc = nav.Recalc
+        local origSend = nav.sendRoute
+        if type(origSend) == "function" then
+            nav.sendRoute = function(...)
+                if Bridge.routeScope then
+                    Bridge.routeScope.tried = true
+                end
+                return origSend(...)
             end
-            return r
+        end
+        nav.Recalc = function(reason, ...)
+            if reason ~= "select" or Bridge.routeRestoring then
+                return origRecalc(reason, ...)
+            end
+            local a, b, c, scope = inScope(origRecalc, reason, ...)
+            -- The same trip again: Recalc does not route it anew, but the player
+            -- asked for it, so Twinmap shows it once more.
+            local st = nav.G and nav.G.st
+            if not scope.sent and not scope.tried and not nav.guideMeHoldRoute
+                and nav.owner == "auto" and st and nav.routedSig then
+                sendDeliberate()
+            end
+            return a, b, c
         end
     end
-    if nav and type(nav.Recalc) == "function" then
-        -- A trip the player picks (a quest row, the best set, a turn-in picked in
-        -- Twinmap) recalculates with "select". Restoring the trip after Nearby
-        -- turn-ins is not a new start.
-        local origRecalc = nav.Recalc
-        nav.Recalc = function(reason, ...)
-            if reason == "select" and not Bridge.routeRestoring then
-                markDeliberate()
+    if nav and type(nav.OnRowClick) == "function" then
+        -- Taking a quest off the trip picks nothing; a changed list goes out as usual.
+        local origClick = nav.OnRowClick
+        local removing = asRestore(origClick)
+        nav.OnRowClick = function(btn, mouseButton, ...)
+            local qid = type(btn) == "table" and type(btn.questRow) == "table" and tonumber(btn.questRow.questID) or nil
+            local onAnchor = qid ~= nil and nav.anchorQid == qid and type(nav.sel) == "table" and nav.sel[qid] ~= nil
+            if mouseButton == "RightButton" or onAnchor then
+                return removing(btn, mouseButton, ...)
             end
-            return origRecalc(reason, ...)
+            return origClick(btn, mouseButton, ...)
         end
     end
     if type(Bridge.restoreTrip) == "function" then
-        local origRestore = Bridge.restoreTrip
-        Bridge.restoreTrip = function(...)
-            local prev = Bridge.routeRestoring
-            Bridge.routeRestoring = true
-            local ok, err = pcall(origRestore, ...)
-            Bridge.routeRestoring = prev
-            if not ok then
-                error(err, 0)
-            end
-        end
+        Bridge.restoreTrip = asRestore(Bridge.restoreTrip)
     end
-    if nav and type(nav.RouteBestSet) == "function" then
-        local origBest = nav.RouteBestSet
-        nav.RouteBestSet = function(...)
-            markDeliberate()
-            return origBest(...)
+    if type(Bridge.resumeNearby) == "function" then
+        -- Nearby turn-ins picked up again after login or reload.
+        local resume = asRestore(Bridge.resumeNearby)
+        Bridge.resumeNearby = function(...)
+            local waiting = nearbyAwaited()
+            local a, b, c = resume(...)
+            if waiting and Bridge.nearbySession then
+                -- Resumed with no turn-in to route: take the leftover away now.
+                Bridge.scheduleLeftoverRouteCheck()
+            end
+            return a, b, c
         end
     end
 end
@@ -3594,7 +3653,7 @@ local function leftoverRouteCheck()
     if hasRoute then
         return
     end
-    if sentRoute() or Bridge.routeOwned then
+    if (sentRoute() or Bridge.routeOwned) and not nearbyAwaited() then
         clearOwned()
     end
 end
@@ -3619,6 +3678,10 @@ function Bridge.pushRoute()
     if inCombat() then
         Bridge.combatWait = true
         Bridge.routeQueued = true
+        if Bridge.routeScope and not Bridge.routeRestoring then
+            Bridge.routeScope.sent = true
+            Bridge.routeQueuedDeliberate = true
+        end
         return
     end
     Bridge.flushRoute()
