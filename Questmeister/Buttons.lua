@@ -166,7 +166,7 @@ function NAV.StyleBrandButton(b)
     if ic then
         ic:ClearAllPoints()
         ic:SetAllPoints(b)
-        ic:SetTexture(NAV.QM_MAP_ICON)
+        ic:SetTexture(NAV.QM_MINIMAP_ICON)
         if ic.SetTexCoord then
             ic:SetTexCoord(0, 1, 0, 1)
         end
@@ -237,7 +237,7 @@ function NAV.SetupMinimap()
         local obj = pcallVal(ldb.NewDataObject, ldb, "Questmeister", {
             type = "launcher",
             text = "Questmeister",
-            icon = NAV.QM_MAP_ICON,
+            icon = NAV.QM_MINIMAP_ICON,
             OnClick = function(_, button)
                 NAV.MinimapClick(button)
             end,
@@ -281,7 +281,7 @@ function NAV.SetupMinimap()
     -- double up. The icon fills the 31 px button, same treatment as the world map.
     local ic = b:CreateTexture(nil, "ARTWORK")
     ic:SetAllPoints(b)
-    ic:SetTexture(NAV.QM_MAP_ICON)
+    ic:SetTexture(NAV.QM_MINIMAP_ICON)
     b:SetScript("OnClick", function(_, button)
         NAV.MinimapClick(button)
     end)
