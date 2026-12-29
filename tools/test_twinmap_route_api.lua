@@ -417,6 +417,84 @@ do
     ok(qm.NAV.G.st == nil and sent() == "clear", "nearby: with no turn-in left after reload the leftover is cleared (sent " .. sent() .. ")")
 end
 
+
+-- /qm trip reroute is a deliberate start; the automatic reroute after a player route is not.
+do
+    fresh(twin(true))
+    SlashCmdList.QUESTMEISTER("picker off")
+    qm.NAV.OnRowClick(ROW, "LeftButton")
+    advance(1, 3)
+    log = {}
+    SlashCmdList.QUESTMEISTER("trip reroute")
+    advance(1, 3)
+    ok(sent() == "clear ;; set:Wolves Across the Border (objective 1)@1", "reroute: /qm trip reroute clears, then sets the same trip (sent " .. sent() .. ")")
+    log = {}
+    qm.TwinmapBridge.pushRoute()
+    fire("QUEST_LOG_UPDATE")
+    advance(2, 5)
+    ok(sent() == "", "reroute: an automatic update after it sends nothing (sent " .. sent() .. ")")
+
+    Questmeister.RouteTo(PTS)
+    advance(1, 3)
+    log = {}
+    qm.NAV.G.Stop(false)
+    advance(1, 3)
+    ok(qm.NAV.owner == "auto" and sent() == "set:Wolves Across the Border (objective 1)@1", "reroute: the trip coming back after a player route ends is not deliberate (sent " .. sent() .. ")")
+    reset()
+
+
+    SlashCmdList.QUESTMEISTER("picker off")
+    qm.NAV.OnRowClick(ROW, "LeftButton")
+    advance(1, 3)
+    local fighting = true
+    InCombatLockdown = function() return fighting end
+    log = {}
+    SlashCmdList.QUESTMEISTER("trip reroute")
+    advance(1, 3)
+    ok(sent() == "", "reroute: in combat the reroute waits (sent " .. sent() .. ")")
+    fighting = false
+    fire("PLAYER_REGEN_ENABLED")
+    advance(1, 3)
+    ok(sent() == "clear ;; set:Wolves Across the Border (objective 1)@1", "reroute: after combat it is sent deliberately (sent " .. sent() .. ")")
+    InCombatLockdown = function() return false end
+    SlashCmdList.QUESTMEISTER("picker on")
+    reset()
+
+    fresh(twin(true))
+    Questmeister.RouteTo(PTS)
+    advance(1, 3)
+    log = {}
+    SlashCmdList.QUESTMEISTER("trip reroute")
+    advance(1, 3)
+    ok(qm.NAV.owner == "player" and sent() == "", "reroute: with no trip, the player route is not resent deliberately (sent " .. sent() .. ")")
+end
+
+-- A crash can lose the saved record while Twinmap still holds the route.
+do
+    fresh(twin(true))
+    Questmeister.RouteTo(PTS)
+    advance(1, 3)
+    local db = QUESTMEISTER_DB
+    db.twinmapByChar["Knore-"].twinmapRoute = nil
+    log = {}
+    login(db)
+    advance(3, 8)
+    ok(sent() == "clear", "lost record: login clears a leftover Questmeister route with no saved record (sent " .. sent() .. ")")
+    log = {}
+    fire("PLAYER_ENTERING_WORLD", false, false)
+    advance(3, 8)
+    ok(sent() == "", "lost record: a later loading screen does not clear again (sent " .. sent() .. ")")
+
+    fresh(twin(true), true)
+    guideOn()
+    db = QUESTMEISTER_DB
+    if db.twinmapByChar["Knore-"] then db.twinmapByChar["Knore-"].twinmapRoute = nil end
+    log = {}
+    login(db)
+    advance(3, 8)
+    ok(qm.GuideMe.guiding and qm.NAV.owner == "guide" and not sent():find("clear"), "lost record: Guide me's restored route is not cleared at login (sent " .. sent() .. ")")
+end
+
 fresh(twin(false))
 guideOn()
 Questmeister.RouteTo(PTS)

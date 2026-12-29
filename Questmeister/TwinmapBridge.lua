@@ -3324,6 +3324,8 @@ end
 
 local function clearTwinmap()
     Bridge.routeLive = nil
+    Bridge.routeClearedAt = Bridge.routeClearedAt or 0
+    Bridge.routeClearedAt = Bridge.routeClearedAt + 1
     if type(me.ClearRoute) == "function" then
         return pcall(me.ClearRoute, me)
     end
@@ -3604,6 +3606,20 @@ do
             return origClick(btn, mouseButton, ...)
         end
     end
+    if type(SlashCmdList) == "table" and type(SlashCmdList.QUESTMEISTER) == "function" then
+        -- /qm trip reroute is the player asking for the trip again. Other
+        -- "reroute" recalculations, such as the one after a player route ends,
+        -- are automatic and stay as they are.
+        local origSlash = SlashCmdList.QUESTMEISTER
+        SlashCmdList.QUESTMEISTER = function(msg, ...)
+            local cmd = string.lower(strtrim(msg or ""))
+            if cmd ~= "trip reroute" or not nav or type(nav.sel) ~= "table" or next(nav.sel) == nil then
+                return origSlash(msg, ...)
+            end
+            local a, b, c = inScope(origSlash, msg, ...)
+            return a, b, c
+        end
+    end
     if type(Bridge.restoreTrip) == "function" then
         Bridge.restoreTrip = asRestore(Bridge.restoreTrip)
     end
@@ -3628,6 +3644,11 @@ end
 -- the player made in Twinmap stays. Guide me's restore runs at bind, before this.
 local leftoverTries = 0
 local nearbyTries = 0
+local guideTries = 0
+-- The first settled check of this login or reload may clear a Questmeister
+-- route even when no record of it was saved (a crash loses SavedVariables).
+-- Later loading screens do not.
+local startupLeftoverDone = false
 local function leftoverRouteCheck()
     Bridge.leftoverPending = false
     if not routeReady() then
@@ -3635,7 +3656,8 @@ local function leftoverRouteCheck()
     end
     local key = Bridge.charKey and Bridge.charKey() or nil
     local GM = QM.GuideMe
-    if (not key or (GM and not GM.boundChar)) and leftoverTries < 10 then
+    local unbound = not key or (GM and not GM.boundChar)
+    if unbound and leftoverTries < 10 then
         leftoverTries = leftoverTries + 1
         Bridge.scheduleLeftoverRouteCheck()
         return
@@ -3675,13 +3697,28 @@ local function leftoverRouteCheck()
         hasRoute = true
     end
     if hasRoute then
+        startupLeftoverDone = true
+        return
+    end
+    -- Guide me is on but its route is not drawn yet, or not owned by it yet:
+    -- give it time before taking anything away.
+    if GM and GM.guiding and guideTries < 10 then
+        guideTries = guideTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
         return
     end
     -- Nothing is drawn now: take the leftover away, also when Nearby turn-ins
     -- never came back.
     if sentRoute() or Bridge.routeOwned then
         clearOwned()
+    elseif not startupLeftoverDone and not unbound and not (GM and GM.guiding)
+        and not Bridge.routeClearedAt then
+        -- No saved record, but Twinmap may still hold a Questmeister route.
+        -- ClearRoute only removes a route Questmeister set.
+        clearTwinmap()
+        Bridge.routeOwned = false
     end
+    startupLeftoverDone = true
 end
 
 function Bridge.scheduleLeftoverRouteCheck()
