@@ -959,32 +959,10 @@ function G.Check(reason)
             local off = segYards(here, st.path[st.pi - 1], target)
             if off and off > G.STRAY_YARDS then
                 G.planLeg()
-                G.strayNotice()
             end
         end
     end
     G.refresh()
-end
-
--- Chat notice after an off-route replan: one short line with the next step (which names the
--- destination). Nothing else is printed for a replan. The same text is not printed again
--- until it changes, so a player who keeps straying while walking gets it once, not on each
--- reroute. Errors ("guide error", "live update stopped after an error") are not touched.
-function G.strayNotice()
-    local st = G.st
-    if not st then
-        return
-    end
-    local stop = st.stops[st.idx]
-    if not stop then
-        return
-    end
-    local msg = "Off route, new route from here. Next step: " .. G.stepLine(st, stop) .. "."
-    if st.straySaid == msg then
-        return
-    end
-    st.straySaid = msg
-    P(msg)
 end
 
 -- Flights (Flight.lua). When the stop at idx is in another zone on this continent and a flight
