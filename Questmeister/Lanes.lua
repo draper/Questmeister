@@ -1744,18 +1744,24 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
         r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
         if rec.available and rec.questID == 635 and not rec.giver then
-            r.tlTip = fh .. "\n" .. fr .. "\nUse the Pendant of Myzrael from your bags to start this quest. Right-click: details · Ctrl-Shift-click: hide"
+            r.tlTip = fh .. "\n" .. fr .. "\nUse the Pendant of Myzrael from your bags to start this quest. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
         end
         if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) then
             local qn = QM.QuestNotes.Get(rec.questID, "pick", T.giverPoint(rec))
             if qn then
                 local original = tostring(r.info:GetText() or "")
-                local xp = asNumber(rec.xp) or 0
-                local head = (rec.xpSource == "level estimate" and "~" or "") .. tostring(math.floor(xp)) .. " XP"
-                r.info:SetText(head .. " " .. T.DOT .. " " .. (qn.row or qn.text))
-                local okw, w = pcall(r.info.GetStringWidth, r.info)
-                -- Leave room for the level badge and the Guide me check box.
-                if okw and type(w) == "number" and w > T.COLW - 90 then
+                -- Keep the usual XP and rate; add a short note only when both fit.
+                local fitted = false
+                for _, short in ipairs({ qn.row or qn.text, (qn.compact and qn.compact[#qn.compact]) or qn.text }) do
+                    r.info:SetText(original .. " " .. T.DOT .. " " .. short)
+                    local okw, w = pcall(r.info.GetStringWidth, r.info)
+                    -- Leave room for the level badge and the Guide me check box.
+                    if okw and type(w) == "number" and w <= T.COLW - 90 then
+                        fitted = true
+                        break
+                    end
+                end
+                if not fitted then
                     r.info:SetText(original)
                 end
                 r.tlTip = fh .. "\n" .. fr .. "\n\n" .. qn.text .. (qn.detail and ("\n" .. qn.detail) or "") ..

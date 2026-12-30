@@ -176,7 +176,7 @@ T.tab = "zones"
 local rec = pickup()
 T.paintPick(groups(rec), nil, {}, true)
 local r = laneRow("pick")
-check(r and plain(r.info:GetText()) == "2750 XP · Wait for caravan", "Pick Up row shows the short note", r and r.info:GetText())
+check(r and plain(r.info:GetText()) == "2750 XP · 138/min · Wait for caravan", "Pick Up row keeps XP and rate beside the short note", r and r.info:GetText())
 check(r and has(r.tlTip, SHORT) and has(r.tlTip, DETAIL), "Pick Up row tooltip has the full note", r and r.tlTip)
 T.paintPick(groups(second), nil, {}, true)
 local leaked = false
@@ -202,7 +202,7 @@ for _, b in ipairs(panel) do
         end
     end
 end
-check(pickRow and pickRow.note == "Wait for the caravan · 388 XP/min", "Twinmap Pick Up row shows the short note", pickRow and pickRow.note)
+check(pickRow and pickRow.note == "Active stop · #1 · ~20 min · 388 XP/min", "Twinmap Pick Up row keeps its stop, rank, time and rate", pickRow and pickRow.note)
 check(#panel <= 30, "Twinmap panel stays within its block limit")
 
 local g = B.buildGuide()
@@ -250,8 +250,59 @@ do
             if type(x.what) == "table" and x.what.quest == 5821 then found = x end
         end
     end
-    check(found and has(found.note, "Wait for the caravan"), "Twinmap Questing row shows the escort-start note", found and found.note)
+    check(found and found.note == "Escort the Gizelt... · no location", "Twinmap Questing row keeps the escort objective", found and found.note)
 end
+
+local function questingNote(row)
+    for _, sec in ipairs(B.panelQuestList(groups(nil, { row }))) do
+        for _, x in ipairs(sec.rows or {}) do
+            if type(x.what) == "table" and x.what.quest == 5821 then return x end
+        end
+    end
+end
+
+do
+    local withXP = logRow(false)
+    withXP.xp = 2750
+    for _, row in ipairs({ active, withXP }) do
+        local noted = questingNote(row)
+        local saved = qm.QuestNotes.list[5821]
+        qm.QuestNotes.list[5821] = nil
+        local ok, before = pcall(questingNote, row)
+        qm.QuestNotes.list[5821] = saved
+        assert(ok, before)
+        check(noted and before and noted.note == before.note and noted.value == before.value,
+            "Twinmap Questing row matches the row without a quest note", noted and noted.note)
+    end
+    local rated = questingNote(withXP)
+    check(rated and has(rated.note, "XP/min"), "Twinmap Questing row keeps the XP rate", rated and rated.note)
+
+    B.act("lane-quest", true)
+    local questPanel = B.buildPanel()
+    check(B.lane == "quest", "Twinmap panel is showing the Questing lane")
+    local full = "Bodyguard for Hire: " .. SHORT .. " " .. DETAIL
+    local shown = false
+    for _, b in ipairs(questPanel) do
+        if b.type == "text" and b.text == full then shown = true end
+    end
+    check(shown and noteCount(questPanel) == 1, "Twinmap Questing panel shows the full note once for the accepted quest")
+    local guide = B.buildGuide()
+    local gs = guide and guide.steps[1]
+    check(gs and gs.lines[2] and gs.lines[2].text == SHORT and gs.lines[3] and gs.lines[3].text == DETAIL,
+        "Twinmap guide shows the full note for the accepted quest")
+end
+
+-- Accepted quest is listed while another quest is the next step.
+do
+    local original = B.nextStep
+    B.nextStep = function() return { qid = 5943, action = "Pick up", title = "Gizelton Caravan" } end
+    local ok, questPanel = pcall(B.buildPanel)
+    B.nextStep = original
+    check(ok and noteCount(questPanel) == 1, "Twinmap Questing panel shows the full note when the accepted quest is only in its list",
+        not ok and questPanel or nil)
+    B.act("lane-pick", true)
+end
+
 B.lane = "pick"
 panel = B.buildPanel()
 check(noteCount(panel) == 1, "Twinmap panel shows the escort-start note")

@@ -197,6 +197,20 @@ do
     check(n and n.qid == 5821, "another saved pick becomes Next step ahead of the stale pendant pickup")
     local stale = QUESTMEISTER_DB.twinmapByChar["Knore-"].twinmapRoute
     check(not stale or not stale.sig:find("1443:0.7020", 1, true), "another pick replaces the previously sent route")
+
+    GM.order = { 635, 5821 }
+    local oldStrip = qm.NAV.stripState
+    qm.NAV.stripState = oldStrip or {}
+    local function tripNote()
+        for _, b in ipairs(B.panelLevelBlocks()) do
+            for _, item in ipairs(b.items or {}) do
+                if item.label == "Trip" then return item.note, true end
+            end
+        end
+    end
+    local tn, found = tripNote()
+    qm.NAV.stripState = oldStrip
+    check(found and tn == "Bodyguard for Hire", "Twinmap trip status skips the stale pendant pickup", tn)
 end
 
 for _, state in ipairs({ "active", "turn" }) do
