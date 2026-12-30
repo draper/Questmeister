@@ -17,6 +17,7 @@ QM.Data.ItemStarts = {
     [417] = 3117, -- A Pilot's Revenge
     [485] = 8704, -- Find OOX-09/HL!
     [594] = 6307, -- Message in a Bottle
+    [635] = 4614, -- Pendant of Myzrael
     [637] = 4432, -- Sully Balloo's Letter
     [770] = 4854, -- The Demon Scarred Cloak
     [830] = 0, -- The Admiral's Orders

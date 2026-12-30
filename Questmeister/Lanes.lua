@@ -1743,6 +1743,9 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
         r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+        if rec.available and rec.questID == 635 and not rec.giver then
+            r.tlTip = fh .. "\n" .. fr .. "\nUse the Pendant of Myzrael from your bags to start this quest. Right-click: details · Ctrl-Shift-click: hide"
+        end
         if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) then
             local qn = QM.QuestNotes.Get(rec.questID, "pick", T.giverPoint(rec))
             if qn then

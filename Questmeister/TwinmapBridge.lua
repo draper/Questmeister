@@ -2693,6 +2693,26 @@ function guideMeNext()
     end
     local qid = GM.order and GM.order[1]
     local rec = qid and GM.picks and GM.picks[qid]
+    -- An older save may still select Crystal in the Mountains before it is accepted.
+    -- It starts from a bag item; keep the pick for later, but do not block other steps.
+    if qid == 635 and rec and not (NAV and NAV.byID and NAV.byID[635])
+        and not (type(GM.stopFor) == "function" and GM.stopFor(635, rec.title)) then
+        local inLog = false
+        local rows = QM.readLiveQuestLog and QM.readLiveQuestLog() or {}
+        for _, row in ipairs(type(rows) == "table" and rows or {}) do
+            if tonumber(row.questID) == 635 then inLog = true end
+        end
+        if not inLog then
+            qid, rec = nil, nil
+            for i = 2, #GM.order do
+                local id = GM.order[i]
+                if GM.picks and GM.picks[id] then
+                    qid, rec = id, GM.picks[id]
+                    break
+                end
+            end
+        end
+    end
     if not (qid and rec) then
         return nil
     end
