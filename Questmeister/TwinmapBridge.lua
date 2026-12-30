@@ -1471,6 +1471,12 @@ function Bridge.panelLevelBlocks()
         if total and total > 0 then
             tripValue = "Stop " .. tostring(index) .. " of " .. tostring(total)
             tripNote = clip((GM.order[1] and GM.picks[GM.order[1]] and GM.picks[GM.order[1]].title) or "", TITLE_MAX)
+            if GM.order[1] == 635 and GM.picks[635] and guideMeNext then
+                local step = guideMeNext()
+                if not step or step.qid ~= 635 then
+                    tripNote = step and clip(tostring(step.title or ""), TITLE_MAX) or nil
+                end
+            end
             tripTone = "accent"
         end
     elseif #stops > 0 then
@@ -1737,10 +1743,6 @@ local function addQuestRow(rows, seen, row)
     local rate = Bridge.xpPerMin(qid, xp)
     note = withRate(note ~= "" and note or nil, xp, rate)
     note = pickedNote(qid, note)
-    if QM.QuestNotes and QM.QuestNotes.Has(qid) then
-        local qn = Bridge.logRowQuestNote(row, place)
-        if qn then note = qn.compact and qn.compact[1] or noteClip(qn.text) end
-    end
     rows[#rows + 1] = {
         key = qid,
         what = { quest = qid, text = clip(row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1895,10 +1897,6 @@ function Bridge.panelPickList(groups)
         note = prefixNote(rec.questID, note)
         if not place then
             note = noteClip(note .. " · no location")
-        end
-        if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) then
-            local qn = QM.QuestNotes.Get(rec.questID, "pick", place)
-            if qn then note = qn.compact and qn.compact[1] or noteClip(qn.text) end
         end
         local estimated = rec.xpSource == "level estimate"
         local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
