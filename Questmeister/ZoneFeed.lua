@@ -389,13 +389,87 @@ function ZF.zoneFeedGrayLevel(playerLevel)
     return playerLevel - cut
 end
 
+-- Race-to-faction mapping lives in Data/Races.lua (QM.Data.Races).
+
+-- Rebuild the catalog now. A catalog built while faction was unknown stored the
+-- compiled Undercity zone on both-faction books, and the next compute must not reuse it.
+function ZF.zoneFeedRebuildCatalog()
+    local c = ZF.zoneFeedCache
+    local Own = QM.Data and QM.Data.Own
+    if not c or not (Own and Own.HasData and Own.HasData()) then
+        return
+    end
+    local ids = Own.AllQuestIds and Own.AllQuestIds() or nil
+    if type(ids) ~= "table" then
+        return
+    end
+    local draft = {}
+    for _, qid in ipairs(ids) do
+        local f = Own.Facts(qid)
+        if f then
+            local giverMap = f.giver and f.giver.uiMapId or nil
+            local map = giverMap or f.questZone or (f.turnIn and f.turnIn.uiMapId) or nil
+            draft[#draft + 1] = {
+                id = qid,
+                zone = map,
+                uiMapId = map,
+                req = f.requiredLevel or 0,
+                lvl = f.level or f.requiredLevel or 0,
+                max = 0,
+                available = f.available,
+            }
+        end
+    end
+    c.catalog = draft
+    c.catalogDraft = nil
+    c.buildIDs = nil
+    c.building = false
+    c.signature = nil
+    c.result = nil
+    c.finish = {}
+end
+
+-- Drop ranked pickups, turn-in stops, and class picks when the player side changes.
+function ZF.zoneFeedForgetFaction()
+    if ZF.zoneFeedCache then
+        ZF.zoneFeedCache.signature = nil
+        ZF.zoneFeedCache.result = nil
+        ZF.zoneFeedCache.finish = {}
+    end
+    -- Rebuild only a catalog that is already built. A catalog still loading
+    -- picks up the current faction when its own build finishes.
+    if ZF.zoneFeedCache and ZF.zoneFeedCache.catalog and ZF.zoneFeedRebuildCatalog then
+        ZF.zoneFeedRebuildCatalog()
+    end
+    local NAV = QM.NAV
+    if NAV then
+        NAV.finCache = {}
+        NAV.whoCache = {}
+        if NAV.TL then
+            NAV.TL.classCache = nil
+        end
+    end
+end
+
 -- The player's faction ("A"/"H"), race token and class token, for eligibility.
+-- Faction comes from UnitFactionGroup, then from the race token. Unknown stays unknown.
 function ZF.zoneFeedPlayerIdentity()
     local fac = UnitFactionGroup and public(pcallVal(UnitFactionGroup, "player")) or nil
+    local race = UnitRace and public(select(2, pcallVal(UnitRace, "player"))) or nil
+    local class = UnitClass and public(select(2, pcallVal(UnitClass, "player"))) or nil
     local faction = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
-    local race = UnitRace and select(2, pcallVal(UnitRace, "player")) or nil
-    local class = UnitClass and select(2, pcallVal(UnitClass, "player")) or nil
-    return faction, public(race), public(class)
+    if not faction and QM.Data and QM.Data.Races and QM.Data.Races.sideOf then
+        faction = QM.Data.Races.sideOf(race)
+    end
+    local Own = QM.Data and QM.Data.Own
+    if Own and faction and Own.playerSide ~= faction then
+        Own.playerSide = faction
+        if Own.Reset then
+            Own.Reset()
+        end
+        ZF.zoneFeedForgetFaction()
+    end
+    return faction, race, class
 end
 
 -- How many of a starter item the player holds. ctx.bags wins in tests; otherwise GetItemCount.
@@ -465,10 +539,17 @@ function ZF.zoneFeedEligible(entry, ctx)
     local lvl = ctx.level or 1
     local req = entry.req or (f and f.requiredLevel) or 0
     local Eligible = QM.Logic and QM.Logic.Eligible
+    local faction, race, class = ctx.faction, ctx.race, ctx.class
+    if faction == nil or race == nil or class == nil then
+        local liveFaction, liveRace, liveClass = ZF.zoneFeedPlayerIdentity()
+        faction = faction or liveFaction
+        race = race or liveRace
+        class = class or liveClass
+    end
     if Eligible and Eligible.Check then
         local okE, whyE = Eligible.Check(
             { id = qid, minLevel = req, faction = f and f.faction, races = f and f.races, classes = f and f.classes },
-            { level = lvl, completed = ctx.completed, faction = ctx.faction, race = ctx.race, class = ctx.class },
+            { level = lvl, completed = ctx.completed, faction = faction, race = race, class = class },
             { inLog = false }
         )
         if not okE then
@@ -756,6 +837,8 @@ function ZF.zoneFeedCompute(logRows)
         level, completedCount, table.concat(logSig, ","), tostring(zoneArea), tostring(uiMap), spot, goal, tostring(goalFaction),
         tostring(dungeonQuestsIncluded()), tostring(gearSafeForElites()), tostring(NAV.QT and NAV.QT.rev or 0),
         ZF.starterItemSignature(), tostring(QM.TravelTime and QM.TravelTime.rev or 0),
+        tostring(select(1, ZF.zoneFeedPlayerIdentity())), tostring(select(2, ZF.zoneFeedPlayerIdentity())),
+        tostring(select(3, ZF.zoneFeedPlayerIdentity())),
     }, "|")
     if c.result and c.signature == sig then
         ZF.heldStarterSig = ZF.starterItemSignature()
@@ -1194,7 +1277,7 @@ end
 
 -- Forget the ranked result when something that changes it happens.
 ZF.zoneFeedEvents = CreateFrame("Frame")
-for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE_DELAYED" }) do
+for _, eventName in ipairs({ "PLAYER_LEVEL_UP", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "UPDATE_FACTION", "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGIN" }) do
     pcall(ZF.zoneFeedEvents.RegisterEvent, ZF.zoneFeedEvents, eventName)
 end
 -- ItemStarts.lua loads after this file, so the held-starter snapshot is taken

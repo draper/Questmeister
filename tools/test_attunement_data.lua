@@ -35,7 +35,7 @@ for q, e in pairs(T) do
         if not f then
             bad[#bad + 1] = q .. " missing from Data/Gen"
         else
-            local want = (e.faction ~= "B") and e.faction or nil
+            local want = (e.faction == "B") and "AH" or e.faction
             if f.faction ~= want then
                 bad[#bad + 1] = q .. " faction " .. tostring(f.faction) .. " vs " .. tostring(e.faction)
             end
@@ -91,7 +91,7 @@ ok(Rules.Check(facts(97287), rstate(30, { [96984] = true }), Rules.defaults) == 
 -- Seal of Ascension: one giver and turn-in NPC in the compiled data, no map spot (instance quest).
 for _, q in ipairs({ 4742, 4743 }) do
     local f = facts(q)
-    ok(f and f.faction == nil and f.level == 60 and f.requiredLevel == 57, q .. " Seal of Ascension: both factions, level 60, minimum 57")
+    ok(f and f.faction == "AH" and f.level == 60 and f.requiredLevel == 57, q .. " Seal of Ascension: both factions, level 60, minimum 57")
 end
 ok(prereqs(4743) == "4742" and prereqs(4742) == "", "Seal of Ascension: 4743 follows 4742")
 

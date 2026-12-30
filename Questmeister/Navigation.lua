@@ -550,7 +550,15 @@ function NAV.StripCompute(rows, here)
             end
         end
     end
-    st.best, st.bestXP, st.note = NAV.bestSet(st.items, st.target)
+    -- A ready quest with no turn-in location stays listed, and is not starred.
+    local located = {}
+    for _, it in ipairs(st.items) do
+        local stop = NAV.turnInStop(it.qid, it.title)
+        if stop and stop.map and stop.x and stop.y then
+            located[#located + 1] = it
+        end
+    end
+    st.best, st.bestXP, st.note = NAV.bestSet(located, st.target)
     for _, it in ipairs(st.best) do
         st.inBest[it.qid] = true
     end
@@ -798,7 +806,12 @@ function NAV.Recalc(reason)
         parts[#parts + 1] = string.format("%s@%s:%.3f,%.3f", table.concat(s.quests or {}, "+"), tostring(s.map), s.x or 0, s.y or 0)
     end
     local sig = table.concat(parts, ">")
-    if #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
+    if NAV.guideMeHoldRoute then
+        -- Guide me rebuilds the trip here and starts the route itself, so the
+        -- guide is replaced once and Next step is printed once.
+    elseif NAV.owner == "player" and not (reason == "select" or reason == "reroute") then
+        -- An explicit player route stays until the player clears it or arrives.
+    elseif #stops > 0 and (sig ~= NAV.routedSig or reason == "reroute") then
         NAV.sendRoute(stops, sig, reason)
     elseif #stops == 0 then
         if NAV.routedSig and NAV.G and NAV.G.Stop then
@@ -822,9 +835,28 @@ function NAV.sendRoute(stops, sig, reason)
     local userAsked = (reason == "select" or reason == "reroute" or reason == "accept")
     local pts = {}
     for _, s in ipairs(stops) do
-        pts[#pts + 1] = { map = s.map, x = s.x, y = s.y, title = s.title, kind = s.kind or "quest" }
+        local verb = s.verb
+        if not verb and s.kind2 == "pick" then
+            verb = "pickup"
+        elseif not verb and s.kind2 == "turn" then
+            verb = "turnin"
+        end
+        pts[#pts + 1] = {
+            map = s.map, x = s.x, y = s.y, title = s.title,
+            kind = s.kind2 or s.kind or "quest",
+            quest = s.questID, verb = verb,
+        }
     end
-    local accepted, why = Questmeister.RouteTo(pts)
+    local prevFrom = NAV.routeFrom
+    NAV.routeFrom = "auto"
+    local tok, accepted, why = pcall(Questmeister.RouteTo, pts)
+    NAV.routeFrom = prevFrom
+    if not tok then
+        accepted, why = false, tostring(accepted)
+    end
+    if NAV.RouteCommit then
+        NAV.RouteCommit("auto", accepted == true)
+    end
     if accepted then
         local firstChanged = NAV.routedFirst ~= stops[1].title
         NAV.routedSig = sig
@@ -1463,7 +1495,8 @@ function NAV.paintCheck(c, qid)
         if manual then
             tex:SetVertexColor(1, 0.82, 0)
         else
-            tex:SetVertexColor(1, 0.15, 0.15)
+            -- Best-set checks stay green so they are not read as a Guide me pick.
+            tex:SetVertexColor(0.35, 0.85, 0.45)
         end
     end
     local o = c.qmOutline
@@ -1475,7 +1508,7 @@ function NAV.paintCheck(c, qid)
         if manual then
             pcall(o.SetColorTexture, o, 1, 0.82, 0, 0.9)
         else
-            pcall(o.SetColorTexture, o, 1, 0.15, 0.15, on and 0.6 or 0.25)
+            pcall(o.SetColorTexture, o, 0.35, 0.85, 0.45, on and 0.6 or 0.25)
         end
     end
 end

@@ -84,7 +84,7 @@ for _, d in ipairs(DD.list) do
             ok(f.name == q.name, tag .. " name matches (" .. tostring(f.name) .. ")")
             ok(f.level == q.lvl and f.requiredLevel == q.req, tag .. " levels match")
             local fac = f.faction
-            ok((fac == nil and q.f == "B") or fac == q.f, tag .. " faction matches (" .. tostring(fac) .. " vs " .. q.f .. ")")
+            ok((fac == "AH" and q.f == "B") or fac == q.f, tag .. " faction matches (" .. tostring(fac) .. " vs " .. q.f .. ")")
             local npc = f.giver and f.giver.actor and tonumber(f.giver.actor:match("^npc:(%d+)$"))
             ok(npc ~= nil and npc == q.npc, tag .. " giver NPC id matches")
             ok(f.giver and f.giver.uiMapId == q.map, tag .. " giver map matches")

@@ -1,8 +1,9 @@
 -- Optional runtime bridge to Twinmap Forever. Calls TwinmapAPI.v1 only; copies no
 -- Twinmap files. When Twinmap is absent this file returns at once and Questmeister
--- runs as usual. Twinmap's 3D map draws its gold road-following Journey line to
--- the game's native map pin (or a third-party waypoint addon), so the active
--- Questmeister stop is mirrored there while this bridge is running.
+-- runs as usual. While this bridge is running, Twinmap draws the trip, so the
+-- game map pin and any waypoint-addon pin are left off the current step. Pins
+-- the player set stay as they are. Questmeister's own in-game route drawing
+-- is unchanged.
 local _, QM = ...
 
 local api = TwinmapAPI and TwinmapAPI.v1
@@ -32,6 +33,12 @@ local Bridge = {
     combatWait = false,
 }
 QM.TwinmapBridge = Bridge
+
+function Bridge.notePush(kind, signature)
+    Bridge.lastPushAt = type(time) == "function" and time() or (GetTime and GetTime()) or 0
+    Bridge.lastPushSig = tostring(kind or "push") .. ":" .. tostring(signature or "")
+    Bridge.lastPushChar = Bridge.charKey and Bridge.charKey() or Bridge.lastPushChar
+end
 
 local PANEL_KEY = "three-lanes"
 local GUIDE_KEY = "trip"
@@ -131,16 +138,43 @@ local function guideState()
     return NAV and NAV.G and NAV.G.st or nil
 end
 
+local function stopBelongsHere(stop, st)
+    if not stop then
+        return false
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if Bridge.boundChar and key and Bridge.boundChar ~= key then
+        return false
+    end
+    local owner = stop.character or (st and st.character) or (NAV and NAV.trip and NAV.trip.character)
+    if owner and key and owner ~= key then
+        return false
+    end
+    return true
+end
+
+local guideMeNext
+
 function Bridge.activeStop()
+    local GM = QM.GuideMe
+    if GM and GM.guiding and guideMeNext then
+        local step = guideMeNext()
+        if step and step.stop then
+            return step.stop, nil
+        end
+    end
     local st = guideState()
     if st and type(st.stops) == "table" then
         local stop = st.stops[st.idx or 1]
-        if stop then
+        if stop and stopBelongsHere(stop, st) then
             return stop, st
         end
     end
     local stops = tripStops()
-    return stops[1], nil
+    if stops[1] and stopBelongsHere(stops[1], nil) then
+        return stops[1], nil
+    end
+    return nil, nil
 end
 
 local function stopKind(stop, st)
@@ -160,13 +194,46 @@ local function stopTitle(stop, index)
     return clip(stop.qtitle or stop.title or ("Stop " .. tostring(index or 1)), GUIDE_TITLE_MAX)
 end
 
+local function guideMeStops()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding and type(GM.order) == "table") then
+        return nil
+    end
+    if type(GM.dropFinished) == "function" then
+        GM.dropFinished()
+    end
+    local stops = {}
+    for _, qid in ipairs(GM.order) do
+        local rec = GM.picks and GM.picks[qid]
+        if rec then
+            local stop = type(GM.stopFor) == "function" and GM.stopFor(qid, rec.title) or nil
+            if stop then
+                stop.qtitle = rec.title or stop.qtitle
+                stops[#stops + 1] = stop
+            end
+        end
+    end
+    if #stops == 0 then
+        return nil
+    end
+    return stops
+end
+
 local function guideSteps()
     local st = guideState()
-    local stops
-    if st and type(st.stops) == "table" and #st.stops > 0 then
-        stops = st.stops
+    local stops = guideMeStops()
+    if not stops then
+        if st and type(st.stops) == "table" and #st.stops > 0 then
+            stops = st.stops
+        else
+            stops = tripStops()
+        end
     else
-        stops = tripStops()
+        st = nil
+    end
+    local currentStop = stops[st and (st.idx or 1) or 1]
+    if currentStop and not stopBelongsHere(currentStop, st) then
+        return {}, {}, nil
     end
     local steps = {}
     for i, stop in ipairs(stops) do
@@ -198,8 +265,11 @@ local function guideSteps()
 end
 
 function Bridge.guideSig()
+    if not Bridge.sessionReady() then
+        return "off:" .. tostring(Bridge.charKey() or "")
+    end
     local steps = guideSteps()
-    local parts = {}
+    local parts = { tostring(Bridge.charKey() or "") }
     for i, step in ipairs(steps) do
         local p = step.place or {}
         local sign = step.lines and step.lines[1] and step.lines[1].kind or ""
@@ -226,6 +296,12 @@ function Bridge.liveSig()
 end
 
 function Bridge.buildGuide()
+    if not Bridge.sessionReady() then
+        return nil
+    end
+    if Bridge.resumeNearby then
+        Bridge.resumeNearby()
+    end
     local steps, stops = guideSteps()
     if #steps == 0 then
         return nil
@@ -237,15 +313,21 @@ function Bridge.buildGuide()
     elseif stops[1] then
         title = clip(stopTitle(stops[1], 1), GUIDE_TITLE_MAX)
     end
+    local who = Bridge.charKey() or "unknown"
+    Bridge.notePush("guide", who .. ":" .. tostring(#steps))
     return {
-        id = "questmeister-trip",
+        id = "questmeister-trip:" .. who,
         title = title,
         group = "Quests",
         steps = steps,
+        character = who,
     }
 end
 
 function Bridge.buildLive()
+    if not Bridge.sessionReady() then
+        return nil
+    end
     local steps, stops, st = guideSteps()
     if #steps == 0 then
         return nil
@@ -300,7 +382,8 @@ function Bridge.buildLive()
         states = states,
         lines = lines,
         target = target,
-        id = "questmeister-trip",
+        id = "questmeister-trip:" .. tostring(Bridge.charKey() or "unknown"),
+        character = Bridge.charKey(),
     }
 end
 
@@ -343,82 +426,94 @@ function Bridge.clearPin()
     Bridge.pinKey = nil
 end
 
-local function setNativePin(map, x, y)
-    if not (C_Map and type(C_Map.SetUserWaypoint) == "function") then
+local function questmeisterWaypoint(wp)
+    if type(wp) ~= "table" then
         return false
     end
-    local point
-    if UiMapPoint and type(UiMapPoint.CreateFromCoordinates) == "function" then
-        local ok, created = pcall(UiMapPoint.CreateFromCoordinates, map, x, y)
-        if ok then
-            point = created
-        end
-    end
-    if not point then
-        point = { uiMapID = map, position = { x = x, y = y } }
-    end
-    local ok = pcall(C_Map.SetUserWaypoint, point)
-    if not ok then
-        return false
-    end
-    if C_SuperTrack and type(C_SuperTrack.SetSuperTrackedUserWaypoint) == "function" then
-        pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
-    end
-    return true
+    return wp.source == "Questmeister" or wp.from == "Questmeister"
 end
 
-local function setAddonPin(map, x, y, title)
+function Bridge.dropLeftoverPins()
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    local db = QUESTMEISTER_DB
+    local otherOwner = type(db) == "table" and db.twinmapPinChar and key and db.twinmapPinChar ~= key
     local tt = waypointAddon()
-    if type(tt) ~= "table" or type(tt.AddWaypoint) ~= "function" then
-        return false
-    end
-    clearAddonPin()
-    -- Public waypoint API: AddWaypoint returns a uid, and SetCrazyArrow points
-    -- the arrow at that uid. Coordinates are 0..1.
-    local ok, uid = pcall(tt.AddWaypoint, tt, map, x, y, {
-        title = title,
-        source = "Questmeister",
-        from = "Questmeister",
-        persistent = false,
-        silent = true,
-    })
-    if ok and uid then
-        Bridge.addonUid = uid
-        if type(tt.SetCrazyArrow) == "function" then
-            local aimed = pcall(tt.SetCrazyArrow, tt, uid, 15, title)
-            Bridge.addonArrow = aimed and true or nil
-        elseif type(tt.SetClosestWaypoint) == "function" then
-            pcall(tt.SetClosestWaypoint, tt, false)
+    if type(tt) == "table" then
+        local lists = {}
+        if type(tt.waypoints) == "table" then
+            lists[#lists + 1] = tt.waypoints
         end
-        return true
+        if type(tt.waypointDB) == "table" then
+            lists[#lists + 1] = tt.waypointDB
+        end
+        for _, list in ipairs(lists) do
+            for _, wp in pairs(list) do
+                if questmeisterWaypoint(wp) and wp.uid and type(tt.RemoveWaypoint) == "function" then
+                    pcall(tt.RemoveWaypoint, tt, wp.uid)
+                end
+            end
+        end
+        if otherOwner and type(tt.ClearCrazyArrow) == "function" then
+            pcall(tt.ClearCrazyArrow, tt)
+        end
     end
-    return false
+    if otherOwner then
+        clearNativePin()
+        db.twinmapPinChar = nil
+    end
+end
+
+function Bridge.bindCharacter()
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if Bridge.boundChar and key and Bridge.boundChar ~= key and NAV then
+        if type(NAV.trip) == "table" then
+            NAV.trip.stops = {}
+        end
+        if NAV.G then
+            NAV.G.st = nil
+        end
+        NAV.sel = {}
+        NAV.anchorQid = nil
+        NAV.stripState = nil
+        Bridge.nearbySession = nil
+        Bridge.nearbySaved = nil
+    end
+    Bridge.dropLeftoverPins()
+    if Bridge.boundChar and key and Bridge.boundChar ~= key then
+        local Own = QM.Data and QM.Data.Own
+        if Own then
+            Own.playerSide = nil
+            if Own.Reset then
+                Own.Reset()
+            end
+        end
+        if ZF and ZF.zoneFeedForgetFaction then
+            ZF.zoneFeedForgetFaction()
+        end
+        local Game = QM.Data and QM.Data.Game
+        if Game and Game.RefreshFaction then
+            pcall(Game.RefreshFaction)
+        end
+    end
+    Bridge.boundChar = key or Bridge.boundChar
+    Bridge.halted = false
+    Bridge.loadChoices()
+    if QM.GuideMe and type(QM.GuideMe.bind) == "function" then
+        pcall(QM.GuideMe.bind)
+    end
 end
 
 function Bridge.syncPin()
     if not Bridge.active then
         return
     end
-    local stop = Bridge.activeStop()
-    if not stop then
+    -- Twinmap hides the blue guide line when the gold journey line already
+    -- leads to the current step, which happens when the game map pin sits
+    -- there. Keep that pin, and any waypoint-addon pin, off the step while
+    -- this bridge is active. Clear a pin we placed earlier. Leave a pin the
+    -- player set.
+    if Bridge.pinOwned then
         Bridge.clearPin()
-        return
-    end
-    local place = Bridge.place(stop.map, stop.x, stop.y, false)
-    if not place then
-        Bridge.clearPin()
-        return
-    end
-    local key = string.format("%s:%.4f:%.4f:%s", tostring(place.map), place.x, place.y, tostring(stop.title or stop.qtitle or ""))
-    if key == Bridge.pinKey then
-        return
-    end
-    local native = setNativePin(place.map, place.x, place.y)
-    local addon = setAddonPin(place.map, place.x, place.y, stopTitle(stop, 1))
-    if native or addon then
-        Bridge.pinOwned = true
-        Bridge.pinKey = key
-        Bridge.pinSets = (Bridge.pinSets or 0) + 1
     end
 end
 
@@ -450,16 +545,17 @@ end
 function Bridge.marksFor(map, kind)
     map = num(map)
     local marks = {}
-    if not map then
+    if not map or not Bridge.sessionReady() then
         return marks
     end
+    local who = Bridge.charKey() or "unknown"
     if kind ~= "picks" then
         for i, stop in ipairs(tripStops()) do
-            if num(stop.map) == map then
+            if stopBelongsHere(stop, nil) and num(stop.map) == map then
                 local place = Bridge.place(stop.map, stop.x, stop.y, false)
                 if place then
                     marks[#marks + 1] = {
-                        key = "trip:" .. tostring(i) .. ":" .. tostring(stop.questID or stop.title or i),
+                        key = who .. ":trip:" .. tostring(i) .. ":" .. tostring(stop.questID or stop.title or i),
                         x = place.x,
                         y = place.y,
                         title = clip(stopTitle(stop, i), TITLE_MAX),
@@ -471,11 +567,11 @@ function Bridge.marksFor(map, kind)
         local st = guideState()
         if st and type(st.stops) == "table" then
             for i, stop in ipairs(st.stops) do
-                if num(stop.map) == map then
+                if stopBelongsHere(stop, st) and num(stop.map) == map then
                     local place = Bridge.place(stop.map, stop.x, stop.y, false)
                     if place then
                         marks[#marks + 1] = {
-                            key = "guide:" .. tostring(i),
+                            key = who .. ":guide:" .. tostring(i),
                             x = place.x,
                             y = place.y,
                             title = clip(stopTitle(stop, i), TITLE_MAX),
@@ -497,7 +593,7 @@ function Bridge.marksFor(map, kind)
                     local place = Bridge.place(gmap, g.x, g.y, true)
                     if place then
                         marks[#marks + 1] = {
-                            key = "pick:" .. tostring(rec.questID),
+                            key = who .. ":pick:" .. tostring(rec.questID),
                             x = place.x,
                             y = place.y,
                             title = clip(rec.title or ("Quest " .. tostring(rec.questID)), TITLE_MAX),
@@ -525,12 +621,13 @@ local function plainText(s)
     return s
 end
 
-local function noteClip(s)
+local function noteClip(s, n)
     s = plainText(s)
+    n = n or NOTE_MAX
     if ZF and ZF.truncate then
-        return ZF.truncate(s, NOTE_MAX)
+        return ZF.truncate(s, n)
     end
-    return clip(s, NOTE_MAX)
+    return clip(s, n)
 end
 
 local function comma(n)
@@ -547,47 +644,510 @@ local function xpValue(xp, estimated)
     return (estimated and "~+" or "+") .. comma(xp) .. " XP"
 end
 
-local ACTIVE_MARK = "\226\128\162 "
+-- Active plain-button markers. Twinmap's button font has [ and ], not arrow glyphs.
+local LANE_MARK = { left = "[ ", right = " ]" }
+-- Prefix for the single best XP-per-minute row in the current lane. Clear this
+-- constant to drop the star if a client draws it as a box.
+local BEST_STAR = "\226\152\133 "
 local DOT = " \194\183 "
 local LANE_OK = { turn = true, quest = true, pick = true }
 local SCOPE_OK = { zone = true, global = true }
 
-function Bridge.loadChoices()
-    local lane, global = "turn", false
+local function realmPending()
+    if Bridge.charKey and Bridge.charKey() then
+        return false
+    end
+    if type(UnitName) ~= "function" then
+        return false
+    end
+    local ok, name = pcall(UnitName, "player")
+    return ok and type(name) == "string" and name ~= ""
+end
+
+local function choiceStore()
     local db = QUESTMEISTER_DB
-    if type(db) == "table" then
-        if LANE_OK[db.twinmapLane] then
-            lane = db.twinmapLane
+    if type(db) ~= "table" then
+        return nil
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if not key then
+        -- The player is known, but the realm is not. Do not read or write the
+        -- old account-wide Twinmap choices while that key is still missing.
+        if realmPending() then
+            return nil
         end
-        if SCOPE_OK[db.twinmapScope] then
-            global = db.twinmapScope == "global"
+        return db
+    end
+    if type(db.twinmapByChar) ~= "table" then
+        db.twinmapByChar = {}
+    end
+    if type(db.twinmapByChar[key]) ~= "table" then
+        -- Older builds saved the Twinmap choices once for the whole account.
+        -- Copy that once onto the first character that loads, then keep each
+        -- character apart. A later character starts from the defaults.
+        local seeded = false
+        for _ in pairs(db.twinmapByChar) do
+            seeded = true
+            break
+        end
+        if seeded then
+            db.twinmapByChar[key] = {}
+        else
+            db.twinmapByChar[key] = {
+                lane = db.twinmapLane,
+                scope = db.twinmapScope,
+                nearby = db.twinmapNearby,
+            }
+        end
+    end
+    return db.twinmapByChar[key]
+end
+
+function Bridge.loadChoices()
+    if realmPending() then
+        return
+    end
+    local pending = Bridge.choicesPending
+    local pendingLane, pendingGlobal, pendingNearby = Bridge.lane, Bridge.global, Bridge.nearbyTurnIns
+    local lane, global, nearby = "turn", false, false
+    local db = choiceStore()
+    if type(db) == "table" then
+        if LANE_OK[db.lane or db.twinmapLane] then
+            lane = db.lane or db.twinmapLane
+        end
+        local scope = db.scope or db.twinmapScope
+        if SCOPE_OK[scope] then
+            global = scope == "global"
+        end
+        if db.nearby == true or db.twinmapNearby == true then
+            nearby = true
         end
     end
     Bridge.lane = lane
     Bridge.global = global
     Bridge.scope = global and "global" or "zone"
-    if Bridge.nearbyTurnIns == nil then
-        Bridge.nearbyTurnIns = false
+    Bridge.nearbyTurnIns = nearby
+    Bridge.syncScopeFromGame()
+    if pending then
+        -- Keep a click made before the realm name arrived, and leave the
+        -- other saved choices as they were.
+        Bridge.choicesPending = nil
+        if LANE_OK[pendingLane] then
+            Bridge.lane = pendingLane
+        end
+        if pendingGlobal ~= nil then
+            Bridge.global = pendingGlobal and true or false
+            Bridge.scope = Bridge.global and "global" or "zone"
+        end
+        if pendingNearby ~= nil then
+            Bridge.nearbyTurnIns = pendingNearby and true or false
+        end
+        if Bridge.persistChoices then
+            Bridge.persistChoices()
+        end
     end
 end
 
 local function saveChoices()
-    if type(QUESTMEISTER_DB) == "table" then
-        QUESTMEISTER_DB.twinmapLane = Bridge.lane
-        QUESTMEISTER_DB.twinmapScope = Bridge.global and "global" or "zone"
+    if realmPending() then
+        Bridge.choicesPending = true
+        return
     end
+    local db = choiceStore()
+    if type(db) ~= "table" then
+        return
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if key then
+        db.lane = Bridge.lane
+        db.scope = Bridge.global and "global" or "zone"
+        db.nearby = Bridge.nearbyTurnIns and true or false
+    else
+        db.twinmapLane = Bridge.lane
+        db.twinmapScope = Bridge.global and "global" or "zone"
+        db.twinmapNearby = Bridge.nearbyTurnIns and true or false
+    end
+end
+
+function Bridge.persistChoices()
+    saveChoices()
+end
+
+-- The in-game Zones and Global tabs are the scope. A saved Twinmap checkbox
+-- does not override the tab the player already has selected.
+function Bridge.syncScopeFromGame()
+    local tab = NAV and NAV.TL and NAV.TL.tab
+    if tab == "global" then
+        Bridge.global = true
+        Bridge.scope = "global"
+    elseif tab == "zones" then
+        Bridge.global = false
+        Bridge.scope = "zone"
+    end
+end
+
+local function pickSupported()
+    if type(api.Has) ~= "function" then
+        return false
+    end
+    local ok, has = pcall(api.Has, "pick")
+    return ok and has and true or false
+end
+
+function Bridge.charKey()
+    if QM.characterKey then
+        local ok, key = pcall(QM.characterKey)
+        if ok and type(key) == "string" and key ~= "" then
+            return key
+        end
+        -- A blank realm is not a character key. Wait until Name-Realm is ready.
+        return nil
+    end
+    local name, realm
+    if type(UnitName) == "function" then
+        local ok, value = pcall(UnitName, "player")
+        if ok and type(value) == "string" and value ~= "" then
+            name = value
+        end
+    end
+    if type(GetRealmName) == "function" then
+        local ok, value = pcall(GetRealmName)
+        if ok and type(value) == "string" and value ~= "" then
+            realm = value
+        end
+    end
+    if name and realm then
+        return name .. "-" .. realm
+    end
+    return nil
+end
+
+local function playerName()
+    if type(UnitName) == "function" then
+        local ok, name = pcall(UnitName, "player")
+        if ok and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
+    return "this character"
+end
+
+local function addonEnabledForCharacter()
+    local character = playerName()
+    if character == "this character" then
+        character = nil
+    end
+    local function disabled(state)
+        return state == 0
+    end
+    -- Forever uses C_AddOns.GetAddOnEnableState(addon, character). The older
+    -- global uses the opposite order. An unknown addon name returns 0, so the
+    -- character name must never be passed as the addon.
+    if C_AddOns and type(C_AddOns.GetAddOnEnableState) == "function" then
+        local ok, state = pcall(C_AddOns.GetAddOnEnableState, "Questmeister", character)
+        if ok and disabled(state) then
+            return false
+        end
+        return true
+    end
+    if type(GetAddOnEnableState) == "function" and character then
+        local ok, state = pcall(GetAddOnEnableState, character, "Questmeister")
+        if ok and disabled(state) then
+            return false
+        end
+    end
+    return true
+end
+
+function Bridge.notRunningLines()
+    local name = playerName()
+    return {
+        { type = "text", text = "Questmeister isn't running on " .. name, tone = "dim" },
+        { type = "text", text = "Enable it and type /reload", tone = "dim" },
+    }
+end
+
+function Bridge.sessionReady()
+    if Bridge.halted then
+        return false, "Questmeister isn't running on " .. playerName()
+    end
+    if type(UnitIsConnected) == "function" then
+        local ok, connected = pcall(UnitIsConnected, "player")
+        if ok and not connected then
+            return false, "The game is not connected."
+        end
+    end
+    if not addonEnabledForCharacter() then
+        return false, "Questmeister isn't running on " .. playerName()
+    end
+    if not NAV then
+        return false, "Questmeister isn't running on " .. playerName()
+    end
+    local key = Bridge.charKey()
+    if Bridge.boundChar and key and Bridge.boundChar ~= key then
+        return false, "Questmeister isn't running on " .. playerName()
+    end
+    return true
 end
 
 local function buttonLabel(active, text)
     if active then
-        return ACTIVE_MARK .. text
+        return LANE_MARK.left .. text .. LANE_MARK.right
     end
     return text
+end
+
+local function laneName(lane)
+    if lane == "pick" then
+        return "Pick Up"
+    end
+    if lane == "quest" then
+        return "Questing"
+    end
+    return "Turn In"
+end
+
+local function laneRowCount(sections)
+    local n = 0
+    for _, sec in ipairs(sections or {}) do
+        n = n + #(sec.rows or {})
+    end
+    return n
+end
+
+function Bridge.laneModeLine(lane, count)
+    count = tonumber(count) or 0
+    local noun = count == 1 and "quest" or "quests"
+    return "Showing " .. laneName(lane) .. DOT .. tostring(count) .. " " .. noun
+end
+
+local function estimatePosition()
+    if not (NAV and type(NAV.playerPos) == "function") then
+        return nil
+    end
+    local ok, here = pcall(NAV.playerPos)
+    if not ok or type(here) ~= "table" then
+        return nil
+    end
+    local map = num(here.uiMapId or here.map)
+    local x, y = num(here.x), num(here.y)
+    if not (map and x and y) then
+        return nil
+    end
+    return { uiMapId = map, map = map, x = x, y = y }
+end
+
+local function objectiveHave(obj)
+    if type(obj) ~= "table" then
+        return tonumber(obj) or 0
+    end
+    local have = tonumber(obj.have) or tonumber(obj.fulfilled) or tonumber(obj.numFulfilled)
+    if have then
+        return have
+    end
+    if obj.finished then
+        return tonumber(obj.need) or tonumber(obj.required) or 1
+    end
+    return 0
+end
+
+-- Estimate.Work looks progress up by the quest objective number, which can skip.
+-- The live list is in that same order, so a missing number is taken from the facts.
+local function objectiveProgress(row, facts)
+    local have = {}
+    local live = type(row) == "table" and row.objectives or nil
+    if type(live) ~= "table" then
+        return have
+    end
+    local factObjs = facts and facts.objectives or {}
+    for i, obj in ipairs(live) do
+        local key
+        if type(obj) == "table" then
+            key = tonumber(obj.n) or tonumber(obj.objNo)
+        end
+        if not key and type(factObjs[i]) == "table" then
+            key = tonumber(factObjs[i].n)
+        end
+        if not key and type(obj) == "table" then
+            key = tonumber(obj.index)
+        end
+        have[key or i] = objectiveHave(obj)
+    end
+    return have
+end
+
+local function estimateRows()
+    if QM.readLiveQuestLog then
+        local ok, rows = pcall(QM.readLiveQuestLog)
+        if ok and type(rows) == "table" then
+            return rows
+        end
+    end
+    local rows = {}
+    if NAV and type(NAV.byID) == "table" then
+        for _, row in pairs(NAV.byID) do
+            rows[#rows + 1] = row
+        end
+    end
+    return rows
+end
+
+local function estimateContext()
+    local level = NAV and NAV.stripState and NAV.stripState.level or 1
+    if type(UnitLevel) == "function" then
+        local ok, live = pcall(UnitLevel, "player")
+        if ok and tonumber(live) then
+            level = tonumber(live)
+        end
+    end
+    local inLog, complete, progress = {}, {}, {}
+    for _, row in ipairs(estimateRows()) do
+        local id = type(row) == "table" and num(row.questID or row.id)
+        if id then
+            inLog[id] = true
+            if row.isComplete or row.complete then
+                complete[id] = true
+            end
+            if type(row.objectives) == "table" then
+                progress[id] = objectiveProgress(row, nil)
+            end
+        end
+    end
+    local pos = estimatePosition()
+    return {
+        level = level,
+        inLog = inLog,
+        complete = complete,
+        progress = progress,
+        position = pos,
+        uiMapId = pos and pos.uiMapId or nil,
+        cells = {},
+        facts = {},
+        favor = {},
+        legCache = {},
+    }
+end
+
+function Bridge.xpPerMin(qid, xp, minutes)
+    if xp == nil then
+        return nil
+    end
+    qid = num(qid)
+    local Estimate = QM.Logic and QM.Logic.Estimate
+    local Own = QM.Data and QM.Data.Own
+    if qid and Estimate and type(Estimate.Quest) == "function" and Own and type(Own.Facts) == "function" then
+        local okF, facts = pcall(Own.Facts, qid)
+        if okF and type(facts) == "table" then
+            local ctx = estimateContext()
+            ctx.facts[qid] = facts
+            for _, row in ipairs(estimateRows()) do
+                local id = type(row) == "table" and num(row.questID or row.id)
+                if id == qid then
+                    ctx.progress[qid] = objectiveProgress(row, facts)
+                    break
+                end
+            end
+            local okS, score = pcall(Estimate.Quest, facts, ctx)
+            if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
+                return score.xpPerMin
+            end
+        end
+    end
+    minutes = tonumber(minutes)
+    if minutes and minutes > 0 then
+        return xp / minutes
+    end
+    return nil
+end
+
+local function rateText(rate)
+    if type(rate) ~= "number" or rate <= 0 then
+        return nil
+    end
+    return string.format("%d XP/min", math.floor(rate + 0.5))
+end
+
+local function withRate(note, xp, rate)
+    if xp == nil then
+        return note
+    end
+    local text = rateText(rate)
+    if not text then
+        return note
+    end
+    if note and note ~= "" then
+        local suffix = DOT .. text
+        local room = NOTE_MAX - #suffix
+        if room < 1 then
+            return text
+        end
+        local prefix = note
+        if #prefix > room then
+            prefix = noteClip(prefix, room)
+        end
+        if prefix == "" then
+            return text
+        end
+        return prefix .. suffix
+    end
+    return text
+end
+
+local markPickText
+
+local function starBestRate(sections, rates)
+    local bestKey, bestRate
+    for _, sec in ipairs(sections or {}) do
+        for _, row in ipairs(sec.rows or {}) do
+            local rate = rates[row.key]
+            if rate and (not bestRate or rate > bestRate or (rate == bestRate and tostring(row.key) < tostring(bestKey))) then
+                bestKey, bestRate = row.key, rate
+            end
+        end
+    end
+    if bestKey and BEST_STAR ~= "" then
+        for _, sec in ipairs(sections or {}) do
+            for _, row in ipairs(sec.rows or {}) do
+                if row.key == bestKey and row.what and type(row.what.text) == "string" then
+                    row.what.text = BEST_STAR .. row.what.text
+                end
+            end
+        end
+    end
+    for _, sec in ipairs(sections or {}) do
+        for _, row in ipairs(sec.rows or {}) do
+            if row.what and type(row.what.text) == "string" then
+                row.what.text = markPickText(row.what.quest or row.key, row.what.text)
+            end
+        end
+    end
+end
+
+local function finishLane(sections)
+    local rates = {}
+    for _, sec in ipairs(sections or {}) do
+        for _, row in ipairs(sec.rows or {}) do
+            if row.rate then
+                rates[row.key] = row.rate
+            end
+            row.rate = nil
+        end
+    end
+    starBestRate(sections, rates)
+    return sections
 end
 
 Bridge.loadChoices()
 
 local function currentZoneName()
+    -- GetZoneText is the zone. GetRealZoneText is often the subzone, such as
+    -- a tavern inside the zone, and must not be the lane scope name.
+    if type(GetZoneText) == "function" then
+        local ok, name = pcall(GetZoneText)
+        if ok and type(name) == "string" and name ~= "" then
+            return name
+        end
+    end
     if QM.currentZoneCandidates then
         local ok, _, label = pcall(QM.currentZoneCandidates)
         if ok and type(label) == "string" and label ~= "" then
@@ -647,18 +1207,9 @@ local function playerInDungeon()
     return false
 end
 
-local function zoneEmptyText()
-    local name = currentZoneName()
-    if name then
-        return "Nothing here in " .. name .. ". Check All zones to see every zone."
-    end
-    return "Nothing here in this zone. Check All zones to see every zone."
-end
-
 local function laneEmptyText(lane)
-    if not Bridge.global then
-        return zoneEmptyText()
-    end
+    -- Turn In and Questing list every zone, the same as the in-game lanes.
+    -- Pick Up on the Zones tab lists every zone that has a pickup.
     if lane == "quest" then
         return "No active quests."
     end
@@ -827,6 +1378,28 @@ local function zoneOf(row)
     return "Unknown zone"
 end
 
+local function stopZone(stop, row, fallback)
+    if stop and QM.TurnGroups and type(QM.TurnGroups.zoneOfPoint) == "function" then
+        local ok, name = pcall(QM.TurnGroups.zoneOfPoint, stop)
+        if ok and type(name) == "string" and name ~= "" then
+            return clip(name, TITLE_MAX)
+        end
+    end
+    if stop and stop.map and ZF and type(ZF.mapName) == "function" then
+        local ok, name = pcall(ZF.mapName, stop.map)
+        if ok and type(name) == "string" and name ~= "" then
+            return clip(name, TITLE_MAX)
+        end
+    end
+    if type(fallback) == "string" and fallback ~= "" then
+        return clip(fallback, TITLE_MAX)
+    end
+    if row then
+        return zoneOf(row)
+    end
+    return currentZoneName() or "Unknown zone"
+end
+
 local function bestSetNote(st)
     if not st or not st.items then
         return nil
@@ -853,10 +1426,24 @@ function Bridge.panelLevelBlocks()
         return blocks
     end
     local stops = tripStops()
+    local idx = 1
+    local gst = guideState()
+    if gst and type(gst.stops) == "table" and #gst.stops > 0 and stopBelongsHere(gst.stops[gst.idx or 1], gst) then
+        stops = gst.stops
+        idx = gst.idx or 1
+    end
     local tripValue, tripNote, tripTone = "None", nil, nil
-    if #stops > 0 then
-        tripValue = "Stop 1 of " .. tostring(#stops)
-        tripNote = clip(stopTitle(stops[1], 1), TITLE_MAX)
+    local GM = QM.GuideMe
+    if GM and GM.guiding and type(GM.routeProgress) == "function" then
+        local index, total = GM.routeProgress()
+        if total and total > 0 then
+            tripValue = "Stop " .. tostring(index) .. " of " .. tostring(total)
+            tripNote = clip((GM.order[1] and GM.picks[GM.order[1]] and GM.picks[GM.order[1]].title) or "", TITLE_MAX)
+            tripTone = "accent"
+        end
+    elseif #stops > 0 then
+        tripValue = "Stop " .. tostring(idx) .. " of " .. tostring(#stops)
+        tripNote = clip(stopTitle(stops[idx], idx), TITLE_MAX)
         tripTone = "accent"
     end
     if st.status == "max" then
@@ -936,6 +1523,11 @@ local function giverPlace(rec)
     return nil
 end
 
+local function guidePicked(qid)
+    local GM = QM.GuideMe
+    return GM and type(GM.isPicked) == "function" and GM.isPicked(qid)
+end
+
 local function rowTone(qid, elite, place)
     if not place then
         return "dim"
@@ -948,6 +1540,23 @@ local function rowTone(qid, elite, place)
         return "warn"
     end
     return nil
+end
+
+local function pickedNote(qid, note)
+    return note
+end
+
+function markPickText(qid, text)
+    local GM = QM.GuideMe
+    if not (GM and GM.STYLE) then
+        return text
+    end
+    text = tostring(text or "")
+    local mark = guidePicked(qid) and "[x] " or "[ ] "
+    if text:sub(1, 4) == "[x] " or text:sub(1, 4) == "[ ] " then
+        return text
+    end
+    return mark .. text
 end
 
 function Bridge.panelTurnList()
@@ -1006,11 +1615,10 @@ function Bridge.panelTurnList()
         end)
         groups = order
     end
-    local zoneOnly = not Bridge.global
+    -- The in-game Turn In lane lists every ready turn-in, on both tabs.
     local sections, used = {}, {}
     local total = 0
     for _, g in ipairs(groups) do
-        if not zoneOnly or g.here then
             local zoneRows = {}
             for _, e in ipairs(g.rows or {}) do
                 if total >= MAX_ROWS then
@@ -1029,6 +1637,7 @@ function Bridge.panelTurnList()
                     tone = "dim"
                     note = "No location"
                 elseif isActive then
+                    -- Twinmap has no blue tone. accent is the nearest native tone.
                     tone = "accent"
                     if best then
                         note = "Best set"
@@ -1038,7 +1647,12 @@ function Bridge.panelTurnList()
                     note = "Best set"
                 elseif row.isElite then
                     tone = "warn"
+                else
+                    tone = "good"
                 end
+                local rate = Bridge.xpPerMin(qid, it.xp)
+                note = withRate(note, it.xp, rate)
+                note = pickedNote(qid, note)
                 zoneRows[#zoneRows + 1] = {
                     key = qid,
                     what = { quest = qid, text = clip(it.title or row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1046,6 +1660,7 @@ function Bridge.panelTurnList()
                     note = note,
                     tone = tone,
                     place = place,
+                    rate = rate,
                 }
                 total = total + 1
             end
@@ -1058,9 +1673,8 @@ function Bridge.panelTurnList()
                     rows = zoneRows,
                 }
             end
-        end
     end
-    return sections
+    return finishLane(sections)
 end
 
 local function addQuestRow(rows, seen, row)
@@ -1075,6 +1689,10 @@ local function addQuestRow(rows, seen, row)
     if not place then
         note = noteClip((note ~= "" and (note .. " · ") or "") .. "no location")
     end
+    local xp = row.xp
+    local rate = Bridge.xpPerMin(qid, xp)
+    note = withRate(note ~= "" and note or nil, xp, rate)
+    note = pickedNote(qid, note)
     rows[#rows + 1] = {
         key = qid,
         what = { quest = qid, text = clip(row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1082,6 +1700,7 @@ local function addQuestRow(rows, seen, row)
         note = note ~= "" and note or nil,
         tone = rowTone(qid, row.isElite, place),
         place = place,
+        rate = rate,
     }
     return true
 end
@@ -1138,7 +1757,7 @@ function Bridge.panelQuestList(groups)
                     end
                 end
             end
-            local showDungeonGroup = Bridge.global or playerInDungeon()
+            local showDungeonGroup = true
             if showDungeonGroup then
                 for _, group in ipairs(res.groups or {}) do
                     for _, item in ipairs(group.questRows or {}) do
@@ -1169,8 +1788,7 @@ function Bridge.panelQuestList(groups)
             end
         end
     end
-    local zoneOnly = not Bridge.global
-    local hideDungeonIds = dgQids and (Bridge.global or playerInDungeon())
+    local hideDungeonIds = dgQids
     local ordered = {}
     for _, g in ipairs(groups or {}) do
         ordered[#ordered + 1] = g
@@ -1182,12 +1800,10 @@ function Bridge.panelQuestList(groups)
         return false
     end)
     for _, g in ipairs(ordered) do
-        if not zoneOnly or g.current then
-            for _, row in ipairs(g.rows or {}) do
-                local qid = row.questID
-                if qid and not (hideDungeonIds and dgQids[qid]) and not (readyFn and readyFn(row)) then
-                    addTo(g.zone or zoneOf(row), row)
-                end
+        for _, row in ipairs(g.rows or {}) do
+            local qid = row.questID
+            if qid and not (hideDungeonIds and dgQids[qid]) and not (readyFn and readyFn(row)) then
+                addTo(g.zone or zoneOf(row), row)
             end
         end
     end
@@ -1197,7 +1813,7 @@ function Bridge.panelQuestList(groups)
             kept[#kept + 1] = sec
         end
     end
-    return kept
+    return finishLane(kept)
 end
 
 function Bridge.panelPickList(groups)
@@ -1233,12 +1849,16 @@ function Bridge.panelPickList(groups)
             note = noteClip(note .. " · no location")
         end
         local estimated = rec.xpSource == "level estimate"
+        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
+        note = withRate(note, rec.xp, rate)
+        note = pickedNote(rec.questID, note)
         local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
         sec.rows[#sec.rows + 1] = {
             key = rec.questID or rec.title,
             what = { quest = rec.questID, text = clip(rec.title or ("Quest " .. tostring(rec.questID)), NOTE_HARD) },
             value = xpValue(rec.xp, estimated),
             note = note,
+            rate = rate,
             tone = rowTone(rec.questID, rec.isElite, place),
             place = place,
         }
@@ -1247,18 +1867,20 @@ function Bridge.panelPickList(groups)
     end
     local feedLoading = false
     if zoneOnly then
-        local cap = (ZF and ZF.ZONE_FEED_TOP_CURRENT) or 8
-        local shown = 0
+        -- The in-game Zones tab lists every zone that has a pickup, current zone first.
+        local ordered = {}
         for _, g in ipairs(groups or {}) do
-            if g.current then
-                for _, rec in ipairs(g.recs or {}) do
-                    if shown >= cap then
-                        break
-                    end
-                    if addPick(rec, g.zone or "Pick Up") then
-                        shown = shown + 1
-                    end
-                end
+            ordered[#ordered + 1] = g
+        end
+        table.sort(ordered, function(a, b)
+            if a.current ~= b.current then
+                return a.current and true or false
+            end
+            return false
+        end)
+        for _, g in ipairs(ordered) do
+            for _, rec in ipairs(g.recs or {}) do
+                addPick(rec, g.zone or "Pick Up")
             end
         end
     else
@@ -1326,7 +1948,7 @@ function Bridge.panelPickList(groups)
             end
         end
     end
-    local showDungeons = (not zoneOnly) or playerInDungeon()
+    local showDungeons = true
     if Bridge.globalPickMsg then
         showDungeons = false
     end
@@ -1366,11 +1988,13 @@ function Bridge.panelPickList(groups)
                         end
                     end
                     local sec = sectionBucket(sections, index, used, "z-pick-", "Dungeons")
+                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.minutes)
                     sec.rows[#sec.rows + 1] = {
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
                         value = xpValue(rec.xp, rec.xpSource == "level estimate"),
-                        note = prefixNote(qid, rec.isElite and "Elite" or rec.town),
+                        note = pickedNote(qid, withRate(prefixNote(qid, rec.isElite and "Elite" or rec.town), rec.xp, rate)),
+                        rate = rate,
                         tone = rowTone(qid, rec.isElite, place),
                         place = place,
                     }
@@ -1395,7 +2019,7 @@ function Bridge.panelPickList(groups)
             kept[#kept + 1] = sec
         end
     end
-    return kept, empty, feedLoading
+    return finishLane(kept), empty, feedLoading
 end
 
 local function payloadSize(value, seen)
@@ -1451,7 +2075,7 @@ function Bridge.enforceCaps(blocks)
                 buttons = buttons + 1
                 keep[#keep + 1] = item
             end
-            block = { type = "actions", items = keep }
+            block = { type = "actions", items = keep, pick = block.pick }
         end
         out[#out + 1] = block
     end
@@ -1768,8 +2392,63 @@ local function wantOn(current, on)
     return on and true or false
 end
 
-function Bridge.act(key, on)
+local function liveQuestLog()
+    if not QM.readLiveQuestLog then
+        return nil, false
+    end
+    local ok, rows = pcall(QM.readLiveQuestLog)
+    if ok and type(rows) == "table" then
+        return rows, true
+    end
+    return nil, false
+end
+
+function Bridge.resumeNearby()
+    if Bridge.nearbySession then
+        return
+    end
+    if realmPending() then
+        return
+    end
+    local ready = Bridge.sessionReady()
+    if not ready then
+        return
+    end
     Bridge.loadChoices()
+    if not Bridge.nearbyTurnIns then
+        Bridge.nearbySession = true
+        return
+    end
+    local rows, logReady = liveQuestLog()
+    if QM.readLiveQuestLog and not logReady then
+        -- The first guide or panel build can run before the quest log is ready.
+        return
+    end
+    -- After a reload the earlier trip is gone, so the snapshot is whatever is
+    -- selected now. Turning Nearby turn-ins off can still restore that trip.
+    if not Bridge.nearbySaved then
+        Bridge.nearbySaved = Bridge.snapshotTrip()
+    end
+    local routed = Bridge.routeNearestTurnIn()
+    if routed then
+        Bridge.nearbySession = true
+        return
+    end
+    Bridge.nearbySaved = nil
+    -- An empty log at login is not a finished answer. Try again on the next refresh.
+    if logReady and #rows == 0 then
+        return
+    end
+    Bridge.nearbySession = true
+end
+
+function Bridge.act(key, on)
+    local ready, why = Bridge.sessionReady()
+    if not ready then
+        return false, why
+    end
+    Bridge.loadChoices()
+    Bridge.resumeNearby()
     local laneFor = { ["lane-turn"] = "turn", ["lane-quest"] = "quest", ["lane-pick"] = "pick" }
     if laneFor[key] then
         if Bridge.lane ~= laneFor[key] then
@@ -1779,34 +2458,85 @@ function Bridge.act(key, on)
         end
         return true
     end
-    if key == "scope-global" then
-        local nextGlobal = wantOn(Bridge.global, on)
+    if key == "scope-zone" or key == "scope-global" then
+        local nextGlobal
+        if key == "scope-zone" then
+            nextGlobal = false
+        elseif on == nil then
+            -- A pick button click names the choice. A checkbox sends on.
+            nextGlobal = true
+        else
+            nextGlobal = wantOn(Bridge.global, on)
+        end
         if Bridge.global ~= nextGlobal then
             Bridge.global = nextGlobal
             Bridge.scope = nextGlobal and "global" or "zone"
+            if NAV and NAV.TL and type(NAV.TL.setTab) == "function" then
+                pcall(NAV.TL.setTab, nextGlobal and "global" or "zones")
+            end
             saveChoices()
             Bridge.flushNow()
         end
         return true
     end
+    if key == "go-next" or key == "next-go" then
+        local routed, why = Bridge.routeNextStep()
+        if not routed then
+            return false, why or "Nothing to do next"
+        end
+        return true
+    end
+    if key == "guide-me" then
+        local GM = QM.GuideMe
+        if not (GM and type(GM.start) == "function") then
+            return false, "Guide me is not ready"
+        end
+        if GM.count() == 0 then
+            return false, "Pick quests first."
+        end
+        local ok, why = GM.start()
+        if not ok then
+            return false, why or "Pick quests first."
+        end
+        Bridge.flushNow()
+        return true
+    end
+    if key == "guide-clear" or key == "clear-picks" then
+        local GM = QM.GuideMe
+        if not (GM and type(GM.clear) == "function") then
+            return false, "Guide me is not ready"
+        end
+        GM.clear()
+        Bridge.flushNow()
+        return true
+    end
     if key == "nearby-turnins" then
         local nextNearby = wantOn(Bridge.nearbyTurnIns, on)
         if nextNearby and not Bridge.nearbyTurnIns then
+            Bridge.nearbySession = true
             Bridge.nearbySaved = Bridge.snapshotTrip()
-            local ok, why = Bridge.routeNearestTurnIn()
-            if not ok then
-                Bridge.nearbySaved = nil
-                return false, why
-            end
+            local routed = Bridge.routeNearestTurnIn()
             Bridge.nearbyTurnIns = true
+            saveChoices()
+            if not routed then
+                -- Keep the box on when nothing ready is nearby. Twinmap
+                -- reverts a checkbox when act returns false.
+                Bridge.nearbySaved = nil
+            end
             Bridge.flushNow()
             return true
         end
         if (not nextNearby) and Bridge.nearbyTurnIns then
+            Bridge.nearbySession = true
             Bridge.nearbyTurnIns = false
+            saveChoices()
             local saved = Bridge.nearbySaved
             Bridge.nearbySaved = nil
-            Bridge.restoreTrip(saved)
+            if saved then
+                Bridge.restoreTrip(saved)
+            else
+                Bridge.flushNow()
+            end
             return true
         end
         return true
@@ -1814,7 +2544,9 @@ function Bridge.act(key, on)
     return false, "Unknown button"
 end
 
-local function appendSections(blocks, sections, maxSections, emptyKey, emptyText)
+local ZONE_CAP = 22
+
+local function appendZones(blocks, sections, maxSections, emptyKey, emptyText)
     local shown = 0
     for _, sec in ipairs(sections or {}) do
         if shown >= maxSections then
@@ -1822,13 +2554,11 @@ local function appendSections(blocks, sections, maxSections, emptyKey, emptyText
         end
         if sec.rows and #sec.rows > 0 then
             shown = shown + 1
-            blocks[#blocks + 1] = {
-                type = "heading",
-                text = sec.heading or headingText(sec.name),
-            }
+            -- A titled list folds, and Twinmap remembers the fold by this key.
             blocks[#blocks + 1] = {
                 type = "list",
                 key = sec.key,
+                title = clip(sec.heading or headingText(sec.name), TITLE_MAX),
                 empty = emptyText,
                 rows = sec.rows,
             }
@@ -1844,21 +2574,472 @@ local function appendSections(blocks, sections, maxSections, emptyKey, emptyText
     end
 end
 
-function Bridge.buildPanel()
-    Bridge.loadChoices()
-    local lane = Bridge.lane or "turn"
+local function actionWord(kind)
+    kind = string.lower(tostring(kind or ""))
+    if kind == "turn" or kind == "turnin" then
+        return "Turn in"
+    end
+    if kind == "pick" or kind == "pickup" then
+        return "Pick up"
+    end
+    if kind == "obj" or kind == "quest" or kind == "questing" or kind == "go" then
+        return "Quest"
+    end
+    return "Go"
+end
+
+local function xpForQuest(qid)
+    qid = num(qid)
+    local st = NAV and NAV.stripState or {}
+    for _, it in ipairs(st.items or {}) do
+        if num(it.qid) == qid then
+            return it.xp
+        end
+    end
+    return nil
+end
+
+function Bridge.lodestarLead()
+    local LS = NAV and NAV.LS
+    if not (LS and type(LS.collect) == "function") then
+        return nil
+    end
+    local ok, list = pcall(LS.collect)
+    local entry = ok and type(list) == "table" and list[1] or nil
+    if type(entry) ~= "table" or not entry.qid then
+        return nil
+    end
+    local action = "Quest"
+    if entry.lane == "turn" then
+        action = "Turn in"
+    elseif entry.lane == "pick" then
+        action = "Pick up"
+    end
+    local row = entry.row or (NAV.byID and NAV.byID[entry.qid]) or { questID = entry.qid, title = entry.title }
+    local dest = entry.dest
+    local place = dest and Bridge.place(dest.map, dest.x, dest.y, false) or nil
+    return {
+        qid = entry.qid,
+        title = entry.title or row.title or ("Quest " .. tostring(entry.qid)),
+        action = action,
+        zone = entry.place or zoneOf(row),
+        xp = xpForQuest(entry.qid),
+        place = place,
+        stop = dest,
+        row = row,
+        source = "lodestar",
+    }
+end
+
+function guideMeNext()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding) then
+        return nil
+    end
+    if type(GM.dropFinished) == "function" then
+        GM.dropFinished()
+    end
+    local qid = GM.order and GM.order[1]
+    local rec = qid and GM.picks and GM.picks[qid]
+    if not (qid and rec) then
+        return nil
+    end
+    local stop = type(GM.stopFor) == "function" and GM.stopFor(qid, rec.title) or nil
+    local row = NAV and NAV.byID and NAV.byID[qid] or nil
+    local kind = stop and (stop.kind2 or stop.verb) or (row and "obj" or "pick")
+    return {
+        qid = qid,
+        title = rec.title or (stop and (stop.qtitle or stop.title)) or ("Quest " .. tostring(qid)),
+        action = actionWord(kind),
+        zone = stopZone(stop, row),
+        xp = xpForQuest(qid),
+        place = stop and Bridge.place(stop.map, stop.x, stop.y, false) or nil,
+        stop = stop,
+        row = row,
+        source = "guide-me",
+    }
+end
+
+function Bridge.nextStep()
+    if not Bridge.sessionReady() then
+        return nil
+    end
+    -- While Guide me is on, the first remaining pick is Next step. A completed
+    -- step, the Lodestar lead, and the optimizer do not override it.
+    local guided = guideMeNext()
+    if guided then
+        return guided
+    end
+    -- Next step comes from this character's live trip, guide, turn-ins, log,
+    -- and pickups. A leftover map pin or waypoint-addon pin is never a source.
+    local stop, st = Bridge.activeStop()
+    if stop then
+        local qid = num(stop.questID) or (st and num(st.qid))
+        local kind = st and st.stage or stop.kind2 or stop.verb
+        local row = qid and NAV and NAV.byID and NAV.byID[qid] or nil
+        return {
+            qid = qid,
+            title = stopTitle(stop, st and st.idx or 1),
+            action = actionWord(kind),
+            zone = stopZone(stop, row),
+            xp = xpForQuest(qid),
+            place = Bridge.place(stop.map, stop.x, stop.y, false),
+            stop = stop,
+            row = row,
+            source = "trip",
+        }
+    end
+    -- With no active trip, the in-game tracker is Lodestar. Use its lead row.
+    local lead = Bridge.lodestarLead()
+    if lead then
+        return lead
+    end
+    local strip = NAV and NAV.stripState or {}
+    local best = strip.best and strip.best[1]
+    if best and best.qid then
+        local row = best.row or (NAV.byID and NAV.byID[best.qid]) or { questID = best.qid, title = best.title }
+        local turnStop = turnInStopOf(best.qid, best.title or row.title)
+        return {
+            qid = best.qid,
+            title = best.title or row.title or ("Quest " .. tostring(best.qid)),
+            action = "Turn in",
+            zone = stopZone(turnStop, row),
+            xp = best.xp or xpForQuest(best.qid),
+            place = turnStop and Bridge.place(turnStop.map, turnStop.x, turnStop.y, false) or questPlace(row, true),
+            stop = turnStop,
+            row = row,
+            source = "best",
+        }
+    end
+    local near = Bridge.nearestTurnIn()
+    if near then
+        return {
+            qid = near.qid,
+            title = near.title,
+            action = "Turn in",
+            zone = stopZone(near.stop, near.row),
+            xp = xpForQuest(near.qid),
+            place = near.stop and Bridge.place(near.stop.map, near.stop.x, near.stop.y, false) or nil,
+            stop = near.stop,
+            row = near.row,
+            source = "turn",
+        }
+    end
     local groups = liveGroups()
+    local readyFn = QM.questReadyForTurnIn
+    for _, g in ipairs(groups or {}) do
+        if Bridge.global or g.current then
+            for _, row in ipairs(g.rows or {}) do
+                if row.questID and not (readyFn and readyFn(row)) then
+                    local place = questPlace(row, false)
+                    return {
+                        qid = row.questID,
+                        title = row.title,
+                        action = "Quest",
+                        zone = g.zone or zoneOf(row),
+                        xp = nil,
+                        place = place,
+                        row = row,
+                        source = "quest",
+                    }
+                end
+            end
+        end
+    end
+    for _, rec in ipairs(picksFromGroups(groups)) do
+        if rec.questID and (Bridge.global or true) then
+            local zoneOk = Bridge.global
+            if not zoneOk then
+                for _, g in ipairs(groups or {}) do
+                    if g.current then
+                        for _, grec in ipairs(g.recs or {}) do
+                            if grec.questID == rec.questID then
+                                zoneOk = true
+                            end
+                        end
+                    end
+                end
+            end
+            if zoneOk then
+                return {
+                    qid = rec.questID,
+                    title = rec.title,
+                    action = "Pick up",
+                    zone = rec.zone or "Unknown zone",
+                    xp = rec.xp,
+                    place = giverPlace(rec),
+                    rec = rec,
+                    source = "pick",
+                }
+            end
+        end
+    end
+    return nil
+end
+
+local function rememberNextQuest(step)
+    if not (NAV and step and step.qid) then
+        return
+    end
+    NAV.sel = NAV.sel or {}
+    NAV.seq = (num(NAV.seq) or 0) + 1
+    local entry = NAV.sel[step.qid]
+    if type(entry) ~= "table" then
+        entry = {}
+        NAV.sel[step.qid] = entry
+    end
+    entry.seq = NAV.seq
+    entry.title = step.title or entry.title
+    NAV.anchorQid = step.qid
+end
+
+local function stampNextGuide(step)
+    local st = NAV and NAV.G and NAV.G.st
+    if not (st and step) then
+        return
+    end
+    if step.qid then
+        st.qid = step.qid
+    end
+    if step.action == "Pick up" then
+        st.stage = "pickup"
+    elseif step.action == "Turn in" then
+        st.stage = "turnin"
+    elseif step.action == "Quest" then
+        st.stage = "questing"
+    end
+    local stop = type(st.stops) == "table" and st.stops[st.idx or 1] or nil
+    if stop and step.qid then
+        stop.questID = step.qid
+    end
+end
+
+local function routableStop(stop)
+    if type(stop) ~= "table" then
+        return nil
+    end
+    if not Bridge.place(stop.map, stop.x, stop.y, false) then
+        return nil
+    end
+    return stop
+end
+
+-- A step with no place still has to go to the action on the panel. The quest-log
+-- route can send an unfinished quest to the giver, which is the wrong stop.
+local function actionStop(step)
+    if not step then
+        return nil
+    end
+    if step.action == "Turn in" and step.qid and NAV and type(NAV.turnInStop) == "function" then
+        local ok, stop = pcall(NAV.turnInStop, step.qid, step.title)
+        if ok then
+            return routableStop(stop)
+        end
+        return nil
+    end
+    if step.action == "Quest" and step.row and NAV and type(NAV.objectiveStop) == "function" then
+        local here = NAV.playerPos and NAV.playerPos() or nil
+        local ok, stop = pcall(NAV.objectiveStop, step.row, here)
+        if ok then
+            return routableStop(stop)
+        end
+        return nil
+    end
+    if step.action == "Pick up" and step.qid and NAV and type(NAV.pickupStop) == "function" then
+        local ok, stop = pcall(NAV.pickupStop, step.qid, step.title)
+        if ok then
+            return routableStop(stop)
+        end
+    end
+    return nil
+end
+
+local function routeShownStop(step)
+    if not (Questmeister and type(Questmeister.RouteTo) == "function") then
+        return false
+    end
+    local target = step.stop
+    if not target and step.place then
+        target = {
+            map = step.place.map,
+            x = step.place.x,
+            y = step.place.y,
+            title = step.title,
+            questID = step.qid,
+        }
+    end
+    if not target then
+        return false
+    end
+    local ok, accepted = pcall(Questmeister.RouteTo, target)
+    return ok and accepted and true or false
+end
+
+function Bridge.routeNextStep()
+    local step = Bridge.nextStep()
+    if not step then
+        return false, "Nothing to do next"
+    end
+    -- Go routes the place shown on the panel. When that place is missing, the
+    -- fallback stays on the same action: objective, turn-in, or pickup.
+    local routed = routeShownStop(step)
+    if not routed and not step.place then
+        local stop = actionStop(step)
+        if stop and Questmeister and type(Questmeister.RouteTo) == "function" then
+            local ok, accepted = pcall(Questmeister.RouteTo, stop)
+            routed = ok and accepted and true or false
+        end
+    end
+    if not routed then
+        return false, "Could not start that route"
+    end
+    rememberNextQuest(step)
+    stampNextGuide(step)
+    Bridge.flushNow()
+    return true
+end
+
+local function nextStepBlocks()
     local blocks = {}
-    for _, block in ipairs(Bridge.panelLevelBlocks()) do
-        blocks[#blocks + 1] = block
+    blocks[#blocks + 1] = { type = "heading", text = "Next step · Dynamic route" }
+    local step = Bridge.nextStep()
+    if not step then
+        blocks[#blocks + 1] = {
+            type = "list",
+            key = "next-step",
+            empty = "Nothing to do next.",
+            rows = {},
+        }
+    else
+        local note = step.action .. " · " .. tostring(step.zone or "Unknown zone")
+        local GM = QM.GuideMe
+        if GM and GM.guiding and type(GM.routeProgress) == "function" then
+            local index, total = GM.routeProgress()
+            if total and total > 0 then
+                note = note .. " · Picked " .. tostring(index) .. " of " .. tostring(total)
+            end
+        end
+        blocks[#blocks + 1] = {
+            type = "list",
+            key = "next-step",
+            rows = {
+                {
+                    key = "next",
+                    what = { quest = step.qid, text = clip(step.title or "Next step", NOTE_HARD) },
+                    value = xpValue(step.xp, false),
+                    note = noteClip(note),
+                    -- No Twinmap tone is blue. accent is the nearest native tone.
+                    tone = "accent",
+                    place = step.place,
+                },
+            },
+        }
     end
     blocks[#blocks + 1] = {
         type = "actions",
         items = {
-            { key = "lane-pick", label = buttonLabel(lane == "pick", "Pick Up") },
-            { key = "lane-quest", label = buttonLabel(lane == "quest", "Questing") },
-            { key = "lane-turn", label = buttonLabel(lane == "turn", "Turn In") },
+            { key = "go-next", label = "Go" },
         },
+    }
+    return blocks
+end
+
+local function guideMePresent()
+    local GM = QM.GuideMe
+    return GM and GM.STYLE and true or false
+end
+
+local function guidePickCountText()
+    local GM = QM.GuideMe
+    local n = (GM and type(GM.count) == "function") and GM.count() or 0
+    if n == 0 then
+        return "Shift-click quests to pick them", "dim"
+    end
+    local text = tostring(n) .. " picked"
+    if GM.guiding then
+        text = text .. " · guiding nearest first"
+    end
+    return text, "accent"
+end
+
+-- v7: selection count, then Guide me and Clear picks. Two extra blocks.
+local function guideMeBlocks()
+    local GM = QM.GuideMe
+    if not (GM and GM.STYLE) then
+        return {}
+    end
+    local text, tone = guidePickCountText()
+    local n = GM.count()
+    local guideLabel = n > 0 and ("Guide me (" .. tostring(n) .. ")") or "Guide me"
+    local clearLabel = n > 0 and ("Clear picks (" .. tostring(n) .. ")") or "Clear picks"
+    return {
+        { type = "text", text = text, tone = tone },
+        {
+            type = "actions",
+            items = {
+                { key = "guide-me", label = guideLabel },
+                { key = "clear-picks", label = clearLabel },
+            },
+        },
+    }
+end
+
+function Bridge.buildPanel()
+    local ready, why = Bridge.sessionReady()
+    if not ready then
+        Bridge.notePush("panel", "off:" .. tostring(why or ""))
+        if why == "The game is not connected." then
+            return { { type = "text", text = why, tone = "dim" } }
+        end
+        return Bridge.notRunningLines()
+    end
+    Bridge.loadChoices()
+    Bridge.resumeNearby()
+    local lane = Bridge.lane or "turn"
+    local groups = liveGroups()
+    local blocks = {}
+    for _, block in ipairs(nextStepBlocks()) do
+        blocks[#blocks + 1] = block
+    end
+    for _, block in ipairs(Bridge.panelLevelBlocks()) do
+        blocks[#blocks + 1] = block
+    end
+    if pickSupported() then
+        blocks[#blocks + 1] = {
+            type = "actions",
+            pick = true,
+            items = {
+                { key = "lane-pick", label = "Pick Up", on = lane == "pick" },
+                { key = "lane-quest", label = "Questing", on = lane == "quest" },
+                { key = "lane-turn", label = "Turn In", on = lane == "turn" },
+            },
+        }
+    else
+        blocks[#blocks + 1] = {
+            type = "actions",
+            items = {
+                { key = "lane-pick", label = buttonLabel(lane == "pick", "Pick Up") },
+                { key = "lane-quest", label = buttonLabel(lane == "quest", "Questing") },
+                { key = "lane-turn", label = buttonLabel(lane == "turn", "Turn In") },
+            },
+        }
+    end
+    local sections, emptyKey, emptyText
+    if lane == "quest" then
+        sections = Bridge.panelQuestList(groups)
+        emptyKey, emptyText = "z-quest-empty", laneEmptyText("quest")
+    elseif lane == "pick" then
+        local pickEmpty
+        sections, pickEmpty = Bridge.panelPickList(groups)
+        emptyKey, emptyText = "z-pick-empty", pickEmpty or laneEmptyText("pick")
+    else
+        sections = Bridge.panelTurnList()
+        emptyKey, emptyText = "z-turn-empty", laneEmptyText("turn")
+    end
+    blocks[#blocks + 1] = {
+        type = "text",
+        text = Bridge.laneModeLine(lane, laneRowCount(sections)),
+        tone = "accent",
     }
     blocks[#blocks + 1] = {
         type = "actions",
@@ -1867,15 +3048,25 @@ function Bridge.buildPanel()
             { key = "nearby-turnins", label = "Nearby turn-ins", check = true, on = Bridge.nearbyTurnIns and true or false },
         },
     }
-    local emptyText = laneEmptyText(lane)
-    if lane == "quest" then
-        appendSections(blocks, Bridge.panelQuestList(groups), MAX_ZONES, "z-quest-empty", emptyText)
-    elseif lane == "pick" then
-        local sections, pickEmpty = Bridge.panelPickList(groups)
-        appendSections(blocks, sections, MAX_ZONES, "z-pick-empty", pickEmpty or emptyText)
-    else
-        appendSections(blocks, Bridge.panelTurnList(), MAX_ZONES, "z-turn-empty", emptyText)
+    if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
+        blocks[#blocks + 1] = { type = "text", text = "Nothing ready nearby" }
     end
+    for _, block in ipairs(guideMeBlocks()) do
+        blocks[#blocks + 1] = block
+    end
+    -- 8 fixed blocks, plus an optional nearby note. 22 zone lists fit the
+    -- 30-block cap; the note drops the cap by one. Guide me adds two blocks,
+    -- so the zone cap drops from 22 to 20 while those blocks are present.
+    local zoneCap = ZONE_CAP
+    if guideMePresent() then
+        zoneCap = ZONE_CAP - 2
+    end
+    if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
+        zoneCap = zoneCap - 1
+    end
+    appendZones(blocks, sections, zoneCap, emptyKey, emptyText)
+    local step = Bridge.nextStep()
+    Bridge.notePush("panel", tostring(Bridge.charKey() or "") .. ":" .. tostring(step and step.qid or "none") .. ":" .. tostring(step and step.title or ""))
     return Bridge.enforceCaps(blocks)
 end
 
@@ -1892,6 +3083,44 @@ local function later(fn)
 end
 
 local panel, guide, marksTrip, marksPicks
+
+function Bridge.setSurfaces(on, why)
+    for _, handle in ipairs({ panel, guide, marksTrip, marksPicks }) do
+        if handle and type(handle.SetAvailable) == "function" then
+            pcall(handle.SetAvailable, handle, on and true or false, why)
+        end
+    end
+end
+
+function Bridge.standDown()
+    Bridge.halted = true
+    if Bridge.pinOwned then
+        local db = QUESTMEISTER_DB
+        if type(db) == "table" then
+            db.twinmapPinChar = Bridge.charKey and Bridge.charKey() or db.twinmapPinChar
+        end
+        Bridge.clearPin()
+    end
+    Bridge.dropLeftoverPins()
+    Bridge.lastGuideSig = nil
+    Bridge.lastLiveSig = nil
+    Bridge.lastMarksSig = nil
+    Bridge.setSurfaces(false, "Questmeister isn't running on " .. playerName())
+    Bridge.flushNow()
+end
+
+function Bridge.printState()
+    local ready, why = Bridge.sessionReady()
+    local lines = {
+        "character " .. tostring(Bridge.charKey() or playerName()),
+        "registered " .. tostring(Bridge.active and true or false),
+        "sessionReady " .. tostring(ready and true or false) .. (why and (" (" .. why .. ")") or ""),
+        "last push " .. tostring(Bridge.lastPushAt or "none") .. " " .. tostring(Bridge.lastPushSig or "none"),
+    }
+    for _, line in ipairs(lines) do
+        print("|cff88ccffQuestmeister|r Twinmap " .. line)
+    end
+end
 
 local function refreshStrip()
     if NAV and type(NAV.StripCompute) == "function" then
@@ -1981,6 +3210,560 @@ function Bridge.queueMarks()
     later(flushMarks)
 end
 
+local explicitStops
+
+local function routeReady()
+    return api.Has and api.Has("route") and me and type(me.Route) == "function"
+end
+
+local function routeStops()
+    local GM = QM.GuideMe
+    if not (GM and GM.guiding and type(GM.orderedStops) == "function") then
+        return nil
+    end
+    local stops = {}
+    for _, stop in ipairs(GM.orderedStops()) do
+        local map = tonumber(stop.map or stop.uiMapId)
+        local x, y = tonumber(stop.x), tonumber(stop.y)
+        local title = stop.qtitle or stop.title
+        if map and x and y and type(title) == "string" and title ~= "" then
+            if x > 1 then x = x / 100 end
+            if y > 1 then y = y / 100 end
+            if #title > 60 then
+                title = title:sub(1, 60)
+            end
+            stops[#stops + 1] = { map = map, x = x, y = y, title = title }
+            if #stops >= 30 then
+                break
+            end
+        end
+    end
+    if #stops == 0 then
+        return nil
+    end
+    return stops
+end
+
+-- Twinmap's route API (Twinmap PR 724): Route gives back true when Twinmap has
+-- the word, nil and a reason when it is refused. Twinmap keeps a route the player
+-- made there, and calling Route again with the same stops changes nothing, so a
+-- route the player cleared in Twinmap stays cleared until the stops change.
+-- ClearRoute() then Route() puts the same route back; that is only for a route
+-- the player deliberately starts. What was sent is kept per character, so a
+-- reload or login does not send the same route again.
+-- Reading never creates a slot. Writing goes through choiceStore, so the one-time
+-- move of the account-wide choices still happens.
+local function routeSlot(create)
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if not key then
+        return nil
+    end
+    if create then
+        return choiceStore()
+    end
+    local db = QUESTMEISTER_DB
+    local all = type(db) == "table" and db.twinmapByChar
+    local slot = type(all) == "table" and all[key]
+    return type(slot) == "table" and slot or nil
+end
+
+local function stopsSig(stops)
+    local parts = {}
+    for i, s in ipairs(stops) do
+        parts[i] = string.format("%s:%.4f:%.4f:%s", tostring(s.map), s.x, s.y, s.title)
+    end
+    return table.concat(parts, "|")
+end
+
+-- The route this character last sent to Twinmap: { sig, next }.
+-- Whether Twinmap's addon holds that route in this session is kept in memory
+-- only (Bridge.routeLive), so it never outlives a reload.
+local function sentRoute()
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    if not key then
+        return Bridge.routeLoose
+    end
+    local slot = routeSlot(false)
+    local sent = slot and slot.twinmapRoute
+    if type(sent) == "table" and type(sent.sig) == "string" then
+        return sent
+    end
+    return nil
+end
+
+local function rememberSent(sig, nextIdx, live)
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    local record = { sig = sig, next = nextIdx }
+    if key then
+        local slot = routeSlot(true)
+        if slot then
+            slot.twinmapRoute = record
+        end
+    else
+        Bridge.routeLoose = record
+    end
+    if live then
+        Bridge.routeLive = { key = key, sig = sig }
+    end
+end
+
+local function isLive(sig)
+    local live = Bridge.routeLive
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    return live ~= nil and live.sig == sig and live.key == key
+end
+
+local function forgetSent()
+    local slot = routeSlot(false)
+    if slot then
+        slot.twinmapRoute = nil
+    end
+    Bridge.routeLoose = nil
+    Bridge.routeLive = nil
+end
+
+local function clearTwinmap()
+    Bridge.routeLive = nil
+    Bridge.routeClearedAt = Bridge.routeClearedAt or 0
+    Bridge.routeClearedAt = Bridge.routeClearedAt + 1
+    if type(me.ClearRoute) == "function" then
+        return pcall(me.ClearRoute, me)
+    end
+    return pcall(me.Route, me)
+end
+
+-- Sends stops to Twinmap. deliberate: the player just asked for this route.
+local function sendOwned(stops, nextIdx, deliberate)
+    nextIdx = nextIdx or 1
+    local sig = stopsSig(stops)
+    local sent = sentRoute()
+    if deliberate then
+        clearTwinmap()
+        -- The clear went out: forget what was sent before, even if this Route is refused.
+        forgetSent()
+        Bridge.routeOwned = false
+    elseif sent and sent.sig == sig then
+        Bridge.routeOwned = true
+        local was = tonumber(sent.next) or 1
+        if nextIdx <= was then
+            -- Same stops and not further on: nothing to say, so a Skip in Twinmap stays.
+            return
+        end
+        if not isLive(sig) then
+            -- Sent before a reload: Twinmap's addon cannot step it, and sending
+            -- the route again would bring back one the player cleared.
+            rememberSent(sig, nextIdx, false)
+            return
+        end
+        if type(me.AdvanceRoute) ~= "function" then
+            -- An older route API without AdvanceRoute: say the stop.
+            if me:Route({ stops = stops, next = nextIdx }) == true then
+                rememberSent(sig, nextIdx, true)
+            end
+            return
+        end
+        -- Step on without moving back a player who skipped ahead in Twinmap.
+        for _ = was + 1, nextIdx do
+            if me:AdvanceRoute() ~= true then
+                break
+            end
+        end
+        rememberSent(sig, nextIdx, true)
+        return
+    end
+    -- A new route, or stops that changed: a route the player cleared may come
+    -- back now, as the API says it stays away only until the list changes.
+    if me:Route({ stops = stops, next = nextIdx }) ~= true then
+        return
+    end
+    Bridge.routeOwned = true
+    rememberSent(sig, nextIdx, true)
+end
+
+-- After login or reload with Nearby turn-ins on, keep the record of what was sent
+-- until that route comes back, so a route cleared in Twinmap stays cleared.
+local function nearbyAwaited()
+    if Bridge.nearbySession or Bridge.routeOwned then
+        return false
+    end
+    local GM = QM.GuideMe
+    if GM and GM.guiding then
+        return false
+    end
+    local slot = routeSlot(false)
+    return slot ~= nil and slot.nearby == true and type(slot.twinmapRoute) == "table"
+end
+
+local function clearOwned()
+    if not Bridge.routeOwned and not sentRoute() then
+        return
+    end
+    clearTwinmap()
+    Bridge.routeOwned = false
+    forgetSent()
+end
+
+function Bridge.flushRoute()
+    Bridge.routeQueued = false
+    if not routeReady() then
+        Bridge.routeQueuedDeliberate = nil
+        return
+    end
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        return
+    end
+    Bridge.routeWant = nil
+    local deliberate = (Bridge.routeScope ~= nil and not Bridge.routeRestoring) or Bridge.routeQueuedDeliberate == true
+    Bridge.routeQueuedDeliberate = nil
+    if Bridge.routeScope then
+        Bridge.routeScope.sent = true
+    end
+    local nav = QM.NAV
+    local GM = QM.GuideMe
+    if nav and nav.owner == "player" and nav.G and nav.G.st then
+        local stops, nextIdx = explicitStops()
+        if stops then
+            sendOwned(stops, nextIdx, deliberate)
+        end
+        return
+    end
+    if nav and nav.owner == "auto" and nav.G and nav.G.st and not (GM and GM.guiding) then
+        -- An "auto" route (a merged trip, or a route left drawn after Guide me stopped) shows in Twinmap.
+        local stops, nextIdx = explicitStops()
+        if stops then
+            sendOwned(stops, nextIdx, deliberate)
+        end
+        return
+    end
+    if GM and GM.guiding and nav and nav.owner == "guide" then
+        local stops = routeStops()
+        if stops then
+            sendOwned(stops, 1, deliberate)
+            return
+        end
+    end
+    if not deliberate and nearbyAwaited() then
+        return
+    end
+    clearOwned()
+end
+
+local function explicitStopsBody()
+    local nav = QM.NAV
+    if not (nav and nav.G and nav.G.st) then
+        return nil
+    end
+    local all = {}
+    local idx = tonumber(nav.G.st.idx) or 1
+    local currentPos = nil
+    for i, stop in ipairs(nav.G.st.stops or {}) do
+        local map = tonumber(stop.map)
+        local x, y = tonumber(stop.x), tonumber(stop.y)
+        local title = stop.title
+        if map and x and y then
+            if x > 1 then x = x / 100 end
+            if y > 1 then y = y / 100 end
+            if type(title) ~= "string" or title == "" then
+                title = "Route"
+            end
+            if #title > 60 then
+                title = title:sub(1, 60)
+            end
+            all[#all + 1] = { map = map, x = x, y = y, title = title }
+            -- The current stop, or the next sent stop after it, is Twinmap's next.
+            if currentPos == nil and i >= idx then
+                currentPos = #all
+            end
+        end
+    end
+    if #all == 0 then
+        return nil
+    end
+    if currentPos == nil then
+        currentPos = #all
+    end
+    if #all <= 30 then
+        return all, currentPos
+    end
+    -- More than 30 stops: send a window that starts at the current stop, so the
+    -- active stop and the upcoming stops are always included, with next = 1.
+    local stops = {}
+    for k = currentPos, math.min(#all, currentPos + 29) do
+        stops[#stops + 1] = all[k]
+    end
+    return stops, 1
+end
+
+explicitStops = explicitStopsBody
+
+-- Routes the player asks for. A deliberate send only happens while that action
+-- runs, so Twinmap shows the route even if the player cleared the same one
+-- there, and no later automatic update inherits it.
+local function inScope(fn, ...)
+    local prev = Bridge.routeScope
+    local scope = { sent = false }
+    Bridge.routeScope = scope
+    local ok, a, b, c = pcall(fn, ...)
+    Bridge.routeScope = prev
+    if prev and scope.sent then
+        prev.sent = true
+    end
+    if not ok then
+        error(a, 0)
+    end
+    return a, b, c, scope
+end
+
+-- A route put back on its own is never a deliberate start.
+local function asRestore(fn)
+    return function(...)
+        local prev = Bridge.routeRestoring
+        Bridge.routeRestoring = true
+        local ok, a, b, c = pcall(fn, ...)
+        Bridge.routeRestoring = prev
+        if not ok then
+            error(a, 0)
+        end
+        return a, b, c
+    end
+end
+
+local function sendDeliberate()
+    inScope(Bridge.pushRoute)
+end
+
+do
+    local GM = QM.GuideMe
+    if GM and type(GM.start) == "function" then
+        local origStart = GM.start
+        GM.start = function(...)
+            local ok, why = origStart(...)
+            if ok == true then
+                -- Started: show it in Twinmap even if the player cleared the same
+                -- route there. A failed start puts back what was there, unchanged.
+                sendDeliberate()
+            end
+            return ok, why
+        end
+    end
+    local nav = QM.NAV
+    if nav and type(nav.RouteCommit) == "function" then
+        -- Quest rows, map pins, /qm nav and Go all commit as "player".
+        local origCommit = nav.RouteCommit
+        nav.RouteCommit = function(from, started, ...)
+            if started and from == "player" then
+                local a, b, c = inScope(origCommit, from, started, ...)
+                return a, b, c
+            end
+            return origCommit(from, started, ...)
+        end
+    end
+    if nav and type(nav.Recalc) == "function" then
+        -- A trip the player picks (a quest row, the best set, Nearby turn-ins
+        -- turned on) recalculates with "select".
+        local origRecalc = nav.Recalc
+        local origSend = nav.sendRoute
+        if type(origSend) == "function" then
+            nav.sendRoute = function(...)
+                if Bridge.routeScope then
+                    Bridge.routeScope.tried = true
+                end
+                return origSend(...)
+            end
+        end
+        nav.Recalc = function(reason, ...)
+            if reason ~= "select" or Bridge.routeRestoring then
+                return origRecalc(reason, ...)
+            end
+            local a, b, c, scope = inScope(origRecalc, reason, ...)
+            -- The same trip again: Recalc does not route it anew, but the player
+            -- asked for it, so Twinmap shows it once more.
+            local st = nav.G and nav.G.st
+            if not scope.sent and not scope.tried and not nav.guideMeHoldRoute
+                and nav.owner == "auto" and st and nav.routedSig then
+                sendDeliberate()
+            end
+            return a, b, c
+        end
+    end
+    if nav and type(nav.OnRowClick) == "function" then
+        -- Taking a quest off the trip picks nothing; a changed list goes out as usual.
+        local origClick = nav.OnRowClick
+        local removing = asRestore(origClick)
+        nav.OnRowClick = function(btn, mouseButton, ...)
+            local qid = type(btn) == "table" and type(btn.questRow) == "table" and tonumber(btn.questRow.questID) or nil
+            local onAnchor = qid ~= nil and nav.anchorQid == qid and type(nav.sel) == "table" and nav.sel[qid] ~= nil
+            -- Only the merged-trip handler removes a quest. In picker mode a left
+            -- click starts a route to that quest, even when it is the anchor.
+            local merged = type(nav.on) ~= "function" or nav.on("navMergedTrip")
+            local picker = type(nav.on) == "function" and nav.on("pickerMode")
+            local removal = merged and (mouseButton == "RightButton" or (onAnchor and not picker))
+            if removal then
+                return removing(btn, mouseButton, ...)
+            end
+            return origClick(btn, mouseButton, ...)
+        end
+    end
+    if type(SlashCmdList) == "table" and type(SlashCmdList.QUESTMEISTER) == "function" then
+        -- /qm trip reroute is the player asking for the trip again. Other
+        -- "reroute" recalculations, such as the one after a player route ends,
+        -- are automatic and stay as they are.
+        local origSlash = SlashCmdList.QUESTMEISTER
+        SlashCmdList.QUESTMEISTER = function(msg, ...)
+            local cmd = string.lower(strtrim(msg or ""))
+            if cmd ~= "trip reroute" or not nav or type(nav.sel) ~= "table" or next(nav.sel) == nil then
+                return origSlash(msg, ...)
+            end
+            local a, b, c = inScope(origSlash, msg, ...)
+            return a, b, c
+        end
+    end
+    if type(Bridge.restoreTrip) == "function" then
+        Bridge.restoreTrip = asRestore(Bridge.restoreTrip)
+    end
+    if type(Bridge.resumeNearby) == "function" then
+        -- Nearby turn-ins picked up again after login or reload.
+        local resume = asRestore(Bridge.resumeNearby)
+        Bridge.resumeNearby = function(...)
+            local waiting = nearbyAwaited()
+            local a, b, c = resume(...)
+            if waiting and Bridge.nearbySession then
+                -- Resumed with no turn-in to route: take the leftover away now.
+                Bridge.scheduleLeftoverRouteCheck()
+            end
+            return a, b, c
+        end
+    end
+end
+
+-- After login or reload, Questmeister may have no route while Twinmap still
+-- shows one Questmeister sent before. Once startup has settled, take that
+-- leftover away. ClearRoute only removes a route Questmeister set, so a route
+-- the player made in Twinmap stays. Guide me's restore runs at bind, before this.
+local leftoverTries = 0
+local nearbyTries = 0
+local guideTries = 0
+-- The first settled check of this login or reload may clear a Questmeister
+-- route even when no record of it was saved (a crash loses SavedVariables).
+-- Later loading screens do not.
+local startupLeftoverDone = false
+local function leftoverRouteCheck()
+    Bridge.leftoverPending = false
+    if not routeReady() then
+        return
+    end
+    local key = Bridge.charKey and Bridge.charKey() or nil
+    local GM = QM.GuideMe
+    local unbound = not key or (GM and not GM.boundChar)
+    if unbound and leftoverTries < 10 then
+        leftoverTries = leftoverTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    if inCombat() then
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    if Bridge.routeQueued then
+        Bridge.flushRoute()
+    end
+    -- Bring Nearby turn-ins back without waiting for Twinmap to ask for the panel.
+    local nearbyWaiting = false
+    if not Bridge.nearbySession and type(Bridge.resumeNearby) == "function" then
+        if type(Bridge.loadChoices) == "function" then
+            pcall(Bridge.loadChoices)
+        end
+        pcall(Bridge.resumeNearby)
+        if not Bridge.nearbySession then
+            local slot = routeSlot(false)
+            nearbyWaiting = Bridge.nearbyTurnIns == true or (slot ~= nil and slot.nearby == true)
+        end
+    end
+    if nearbyWaiting and nearbyTries < 10 then
+        nearbyTries = nearbyTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    nearbyTries = 0
+    local nav = QM.NAV
+    local hasRoute = false
+    if nav and nav.owner == "player" and nav.G and nav.G.st then
+        hasRoute = true
+    elseif nav and nav.owner == "auto" and nav.G and nav.G.st and not (GM and GM.guiding) then
+        hasRoute = true
+    elseif GM and GM.guiding and nav and nav.owner == "guide" and routeStops() then
+        hasRoute = true
+    end
+    if hasRoute then
+        startupLeftoverDone = true
+        return
+    end
+    -- Guide me is on but its route is not drawn yet, or not owned by it yet:
+    -- give it time before taking anything away.
+    if GM and GM.guiding and guideTries < 10 then
+        guideTries = guideTries + 1
+        Bridge.scheduleLeftoverRouteCheck()
+        return
+    end
+    -- Nothing is drawn now: take the leftover away, also when Nearby turn-ins
+    -- never came back.
+    if sentRoute() or Bridge.routeOwned then
+        clearOwned()
+    elseif not startupLeftoverDone and not unbound and not (GM and GM.guiding)
+        and not Bridge.routeClearedAt then
+        -- No saved record, but Twinmap may still hold a Questmeister route.
+        -- ClearRoute only removes a route Questmeister set.
+        clearTwinmap()
+        Bridge.routeOwned = false
+    end
+    startupLeftoverDone = true
+end
+
+function Bridge.scheduleLeftoverRouteCheck()
+    if Bridge.leftoverPending then
+        return
+    end
+    Bridge.leftoverPending = true
+    if C_Timer and type(C_Timer.After) == "function" then
+        C_Timer.After(2, leftoverRouteCheck)
+    else
+        leftoverRouteCheck()
+    end
+end
+
+function Bridge.pushRoute()
+    if not routeReady() then
+        return
+    end
+    Bridge.routeWant = "push"
+    if inCombat() then
+        Bridge.combatWait = true
+        Bridge.routeQueued = true
+        if Bridge.routeScope and not Bridge.routeRestoring then
+            Bridge.routeScope.sent = true
+            Bridge.routeQueuedDeliberate = true
+        end
+        return
+    end
+    Bridge.flushRoute()
+end
+
+function Bridge.publishGuideRoute()
+    Bridge.pushRoute()
+end
+
+function Bridge.publishExplicitRoute()
+    Bridge.pushRoute()
+end
+
+function Bridge.clearGuideRoute()
+    -- Clearing goes through the same push: while the player owns the route,
+    -- Twinmap keeps showing it.
+    Bridge.pushRoute()
+end
+
 function Bridge.refreshAll()
     Bridge.queueGuide()
     Bridge.queueMarks()
@@ -2031,7 +3814,7 @@ end
 if me.Panel then
     panel = me:Panel(PANEL_KEY, {
         title = "Questmeister",
-        about = "Questmeister's Three Lanes: Pick Up, Questing and Turn In, by zone or globally.",
+        about = "Questmeister's Three Lanes. It pairs with Twinmap Guide and Next stop.",
         empty = "Questmeister has no quests to show yet.",
         build = function()
             return Bridge.buildPanel()
@@ -2066,15 +3849,15 @@ if NAV then
 end
 if NAV and NAV.G then
     wrap(NAV.G, "Start", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "Stop", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "Finish", function()
-        Bridge.queueGuide()
+        Bridge.refreshAll()
         Bridge.syncPin()
     end)
     wrap(NAV.G, "refresh", function()
@@ -2085,6 +3868,12 @@ if NAV and NAV.G then
     wrap(NAV.G, "arrive", function()
         Bridge.queueGuide()
         Bridge.syncPin()
+    end)
+end
+
+if NAV and NAV.TL and type(NAV.TL.setTab) == "function" then
+    wrap(NAV.TL, "setTab", function()
+        Bridge.refreshAll()
     end)
 end
 
@@ -2116,12 +3905,9 @@ local function marksShown()
 end
 
 function Bridge.queuePanelIfShown()
-    if panelShown() then
-        Bridge.queuePanel()
-    end
-    if marksShown() then
-        Bridge.queueMarks()
-    end
+    -- Twinmap can keep the last panel payload while IsShown is false. A quest
+    -- or zone change still has to rebuild the panel the player will open.
+    Bridge.refreshAll()
 end
 
 if type(CreateFrame) == "function" then
@@ -2131,6 +3917,9 @@ if type(CreateFrame) == "function" then
         if Bridge.combatWait then
             Bridge.combatWait = false
             Bridge.refreshAll()
+            if Bridge.routeQueued then
+                Bridge.flushRoute()
+            end
         end
     end)
 
@@ -2147,12 +3936,101 @@ if type(CreateFrame) == "function" then
         "PLAYER_XP_UPDATE",
         "PLAYER_LEVEL_UP",
         "PLAYER_ENTERING_WORLD",
+        "PLAYER_LOGOUT",
+        "PLAYER_LEAVING_WORLD",
     }) do
         pcall(live.RegisterEvent, live, eventName)
     end
-    live:SetScript("OnEvent", function()
-        Bridge.queuePanelIfShown()
+    live:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_LOGOUT" then
+            Bridge.standDown()
+            return
+        end
+        if event == "PLAYER_LEAVING_WORLD" then
+            -- This also fires before a loading screen. Clear a pin we own,
+            -- and leave the panel and Trip Guide up until logout.
+            if Bridge.pinOwned then
+                Bridge.clearPin()
+            end
+            return
+        end
+        if event == "PLAYER_ENTERING_WORLD" then
+            Bridge.bindCharacter()
+            local GM = QM.GuideMe
+            -- PLAYER_ENTERING_WORLD shows whatever route the current owner has.
+            Bridge.pushRoute()
+            Bridge.scheduleLeftoverRouteCheck()
+            local ready, why = Bridge.sessionReady()
+            Bridge.setSurfaces(ready, why)
+            Bridge.flushNow()
+            Bridge.checkSetup()
+            return
+        end
+        Bridge.refreshAll()
     end)
 end
 
+local SETUP_CHAT = "Add Questmeister in Twinmap: Edit layout > Add panel > From your addons > Questmeister. Add Guide and Next stop too."
+-- Twinmap notices stop at 100 characters. The chat line keeps the full sentence.
+local SETUP_NOTICE = "Edit layout > Add panel > From your addons > Questmeister. Add Guide and Next stop too."
+
+local function panelShownSaved()
+    local db = QUESTMEISTER_DB
+    return type(db) == "table" and db.twinmapPanelShown == true
+end
+
+local function savePanelShown()
+    if type(QUESTMEISTER_DB) ~= "table" then
+        QUESTMEISTER_DB = {}
+    end
+    -- The Twinmap layout is kept by the app, not by one character, so this is account-wide.
+    QUESTMEISTER_DB.twinmapPanelShown = true
+end
+
+function Bridge.checkSetup()
+    if not Bridge.sessionReady() then
+        return
+    end
+    if not panel or type(panel.IsShown) ~= "function" then
+        return
+    end
+    local ok, shown = pcall(panel.IsShown, panel)
+    if ok and shown then
+        savePanelShown()
+        if me.Notice then
+            pcall(me.Notice, me, "setup")
+        end
+        return
+    end
+    if panelShownSaved() or Bridge.setupNudged then
+        return
+    end
+    -- IsShown is also false while the app is not listening. Wait until it is.
+    if type(api.IsConnected) ~= "function" then
+        return
+    end
+    local linkedOk, linked = pcall(api.IsConnected)
+    if not linkedOk or not linked then
+        return
+    end
+    Bridge.setupNudged = true
+    if me.Notice then
+        pcall(me.Notice, me, "setup", { text = SETUP_NOTICE, tone = "warn" })
+    end
+    print("|cff88ccffQuestmeister|r " .. SETUP_CHAT)
+end
+
+if type(api.On) == "function" then
+    pcall(api.On, "link", function()
+        Bridge.checkSetup()
+    end)
+end
+
+Bridge.bindCharacter()
+do
+    local ready, why = Bridge.sessionReady()
+    Bridge.setSurfaces(ready, why)
+end
 Bridge.refreshAll()
+Bridge.flushNow()
+Bridge.checkSetup()

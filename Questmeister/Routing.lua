@@ -79,7 +79,12 @@ local function pointFromTable(t)
     if type(kind) ~= "string" then
         kind = nil
     end
-    return { map = map, x = x, y = y, title = title, kind = kind }
+    local quest = asNumber(t.quest or t.questID or t.questId)
+    local verb = public(t.verb)
+    if type(verb) ~= "string" then
+        verb = nil
+    end
+    return { map = map, x = x, y = y, title = title, kind = kind, quest = quest, verb = verb }
 end
 
 local function resolveStops(a, b, c, d)
@@ -142,15 +147,44 @@ end
 
 Questmeister = Questmeister or {}
 
-function Questmeister.RouteTo(a, b, c, d)
+local function stopWhy(a)
+    if type(a) ~= "table" then
+        return "no map or coordinates for that stop"
+    end
+    local questID = a.questID or a.questId or a.quest
+    if questID ~= nil and a.map == nil and a.x == nil and a[1] == nil then
+        return "no giver location for quest " .. tostring(questID)
+    end
+    local list = a[1] ~= nil and a or { a }
+    for _, item in ipairs(list) do
+        if type(item) == "table" then
+            local map = item.map or item.uiMapID or item.mapID
+            if map == nil or item.x == nil or item.y == nil then
+                return "no map or coordinates for " .. tostring(item.title or item.name or "that stop")
+            end
+        elseif type(item) == "number" then
+            return "no giver location for quest " .. tostring(item)
+        end
+    end
+    return "no map or coordinates for that stop"
+end
+
+local function routeToInner(a, b, c, d)
     local stops = resolveStops(a, b, c, d)
     if not stops or #stops == 0 then
-        return nil, "no stop to route"
+        return nil, stopWhy(a)
     end
     local nav = QM.NAV
     if nav and nav.G and type(nav.G.Start) == "function" then
+        local first = stops[1]
+        local stage = "quest"
+        if first.verb == "pickup" or first.kind == "pick" then
+            stage = "pickup"
+        elseif first.verb == "turnin" or first.kind == "turn" then
+            stage = "turnin"
+        end
         local started, why = nav.G.Start(stops, {
-            num = 1, title = stops[1].title, stage = "quest",
+            num = 1, title = first.title, stage = stage, qid = first.quest,
         })
         if started then
             if nav.PK and nav.PK.hookMap then
@@ -161,17 +195,19 @@ function Questmeister.RouteTo(a, b, c, d)
             end
             return true
         end
-        return false, tostring(why or "native guide could not start that route")
+        return false, tostring(why or "the guide could not start that route")
     end
     if nav and nav.PK and type(nav.PK.RouteToSpot) == "function" and #stops == 1 then
         local s = stops[1]
         local ok = nav.PK.RouteToSpot(s.map, s.x, s.y, s.title)
-        return ok and true or false, ok and nil or "could not route to spot"
+        if ok then
+            return true
+        end
+        return false, "could not route to that spot"
     end
     return nil, "native navigation is not ready"
 end
 
-Questmeister.RouteToQuestGiver = Questmeister.RouteTo
 
 
 -- Shared with the files after this one in the TOC (split plumbing, not an API).
@@ -179,3 +215,36 @@ QM.asNumber = asNumber
 QM.firstId = firstId
 QM.normalizePoint = normalizePoint
 QM.questGiverStop = questGiverStop
+
+-- Runs fn as the entry point named by from, unless an outer entry point is
+-- already running. Only the outermost entry point commits the owner.
+local function asEntry(nav, from, fn, ...)
+    if not nav then
+        return fn(...)
+    end
+    local outer = nav.routeFrom
+    local mine = outer == nil
+    if mine then
+        nav.routeFrom = from
+    end
+    local ok, a, b = pcall(fn, ...)
+    if mine then
+        nav.routeFrom = outer
+        if nav.RouteCommit then
+            nav.RouteCommit(from, ok and a == true)
+        end
+    end
+    if not ok then
+        error(a, 0)
+    end
+    return a, b
+end
+QM.asEntry = asEntry
+
+function Questmeister.RouteTo(a, b, c, d)
+    -- A direct call is the player asking for a route. Guide me and the merged
+    -- trip set routeFrom before they call, so their routes keep their owner.
+    return asEntry(QM.NAV, "player", routeToInner, a, b, c, d)
+end
+
+Questmeister.RouteToQuestGiver = Questmeister.RouteTo

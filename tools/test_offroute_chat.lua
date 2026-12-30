@@ -396,6 +396,9 @@ CHAT = {}
 G.Start({ { map = 1437, x = 0.39, y = 0.52, title = "Whelgar's Excavation", verb = "questing" } }, { title = "Whelgar's Excavation", qid = 1 })
 ok(#CHAT == 1 and plain(CHAT[1]):match("^Next step: ") ~= nil, "starting a route prints one Next step line")
 CHAT = {}
+G.Start({ { map = 1437, x = 0.39, y = 0.52, title = "Whelgar's Excavation", verb = "questing" } }, { title = "Whelgar's Excavation", qid = 1 })
+ok(#CHAT == 0, "restarting the same next step does not print the distance again")
+CHAT = {}
 local said = walk(ZIGZAG)
 io.write("off-route walk chat:\n")
 for _, l in ipairs(said) do io.write("   ", l, "\n") end
