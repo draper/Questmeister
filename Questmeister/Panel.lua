@@ -414,6 +414,12 @@ paintQuestLogFrame = function()
         btn.zfReason:Show()
         local fullHead, fullReason = ZF.zoneFeedRowParts(rec, rank, nil)
         btn.zfFull = fullHead .. "\n" .. fullReason
+        if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) and not rec.turnin then
+            local qn = QM.QuestNotes.Get(rec.questID, "pick")
+            if qn then
+                btn.zfFull = btn.zfFull .. "\n\n" .. QM.QuestNotes.Full(qn)
+            end
+        end
         btn:Show()
         if rec.questID == questLogSelectedID then
             btn:LockHighlight()

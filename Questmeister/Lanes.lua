@@ -1743,6 +1743,22 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
         r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+        if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) then
+            local qn = QM.QuestNotes.Get(rec.questID, "pick", T.giverPoint(rec))
+            if qn then
+                local original = tostring(r.info:GetText() or "")
+                local xp = asNumber(rec.xp) or 0
+                local head = (rec.xpSource == "level estimate" and "~" or "") .. tostring(math.floor(xp)) .. " XP"
+                r.info:SetText(head .. " " .. T.DOT .. " " .. (qn.row or qn.text))
+                local okw, w = pcall(r.info.GetStringWidth, r.info)
+                -- Leave room for the level badge and the Guide me check box.
+                if okw and type(w) == "number" and w > T.COLW - 90 then
+                    r.info:SetText(original)
+                end
+                r.tlTip = fh .. "\n" .. fr .. "\n\n" .. qn.text .. (qn.detail and ("\n" .. qn.detail) or "") ..
+                    "\n\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+            end
+        end
         y = y - T.QUEST_ROW_PITCH
     end
     if T.tab == "global" then
@@ -3814,6 +3830,14 @@ function NAV.TL.paintQuest(groups)
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
                     "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+                if QM.QuestNotes and QM.QuestNotes.Has(qid) and QM.LS and QM.LS.makeEntry then
+                    local qn = QM.LS.questNote(QM.LS.makeEntry(row, "quest", false, NAV.playerPos and NAV.playerPos() or nil))
+                    if qn then
+                        r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
+                            "\n\n" .. QM.QuestNotes.Full(qn) ..
+                            "\n\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+                    end
+                end
                 y = y - T.QUEST_ROW_PITCH
             end
         end

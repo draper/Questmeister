@@ -219,6 +219,26 @@ local function guideMeStops()
     return stops
 end
 
+function Bridge.stopQuestNote(stop, kind, st)
+    local N = QM.QuestNotes
+    if not (N and type(stop) == "table") then return nil end
+    local qid = stop.questID or stop.quest
+    if not qid and type(stop.quests) == "table" and #stop.quests == 1 then
+        qid = stop.quests[1]
+    end
+    if not qid and st then qid = st.qid end
+    if not N.Has(qid) then return nil end
+    if stop.fly or stop.verb == "fly" or stop.verb == "flightstart" or stop.verb == "spot" then return nil end
+    local own = stop.kind2 or stop.verb or stop.kind
+    if own == "turn" or own == "turnin" or stop.verb == "turnin" then return nil end
+    if kind == nil then kind = own end
+    local k = string.lower(tostring(kind or ""))
+    if k == "" or k == "note" then
+        k = string.lower(tostring(own or ""))
+    end
+    return N.Get(qid, k, Bridge.place(stop.map, stop.x, stop.y, false))
+end
+
 local function guideSteps()
     local st = guideState()
     local stops = guideMeStops()
@@ -260,6 +280,14 @@ local function guideSteps()
             lines = { line },
             place = place,
         }
+        -- Note lines are shown for the current step and for the steps ahead.
+        local qn = Bridge.stopQuestNote(stop, kind, st)
+        if qn then
+            steps[i].lines[#steps[i].lines + 1] = { text = clip(qn.text, NOTE_HARD), kind = "note" }
+            if qn.detail then
+                steps[i].lines[#steps[i].lines + 1] = { text = clip(qn.detail, NOTE_HARD), kind = "note" }
+            end
+        end
     end
     return steps, stops, st
 end
@@ -273,6 +301,10 @@ function Bridge.guideSig()
     for i, step in ipairs(steps) do
         local p = step.place or {}
         local sign = step.lines and step.lines[1] and step.lines[1].kind or ""
+        for n = 2, #(step.lines or {}) do
+            local extra = step.lines[n]
+            sign = sign .. "|" .. tostring(extra.kind or "") .. ":" .. tostring(extra.text or "")
+        end
         parts[#parts + 1] = string.format("%d:%s:%.4f:%.4f:%s:%s", i, tostring(p.map or ""), p.x or 0, p.y or 0, step.title, tostring(sign))
     end
     return table.concat(parts, ">")
@@ -1677,6 +1709,18 @@ function Bridge.panelTurnList()
     return finishLane(sections)
 end
 
+function Bridge.logRowQuestNote(row, place)
+    local N = QM.QuestNotes
+    if not (N and type(row) == "table" and N.Has(row.questID)) then return nil end
+    local dest = place
+    if not dest and QM.LS and QM.LS.makeEntry then
+        -- The compass resolves an escort start to its giver even when the objective has no map point.
+        local e = QM.LS.makeEntry(row, "quest", false, NAV and NAV.playerPos and NAV.playerPos() or nil)
+        dest = e and e.dest
+    end
+    return N.Get(row.questID, "quest", dest, row)
+end
+
 local function addQuestRow(rows, seen, row)
     local qid = row and row.questID
     if not qid or seen[qid] or #rows >= MAX_ROWS then
@@ -1693,6 +1737,10 @@ local function addQuestRow(rows, seen, row)
     local rate = Bridge.xpPerMin(qid, xp)
     note = withRate(note ~= "" and note or nil, xp, rate)
     note = pickedNote(qid, note)
+    if QM.QuestNotes and QM.QuestNotes.Has(qid) then
+        local qn = Bridge.logRowQuestNote(row, place)
+        if qn then note = qn.compact and qn.compact[1] or noteClip(qn.text) end
+    end
     rows[#rows + 1] = {
         key = qid,
         what = { quest = qid, text = clip(row.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -1847,6 +1895,10 @@ function Bridge.panelPickList(groups)
         note = prefixNote(rec.questID, note)
         if not place then
             note = noteClip(note .. " · no location")
+        end
+        if QM.QuestNotes and QM.QuestNotes.Has(rec.questID) then
+            local qn = QM.QuestNotes.Get(rec.questID, "pick", place)
+            if qn then note = qn.compact and qn.compact[1] or noteClip(qn.text) end
         end
         local estimated = rec.xpSource == "level estimate"
         local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
@@ -2984,6 +3036,24 @@ local function guideMeBlocks()
     }
 end
 
+function Bridge.stepQuestNote(step)
+    local N = QM.QuestNotes
+    if not (N and type(step) == "table" and N.Has(step.qid)) then return nil end
+    if step.action == "Turn in" then return nil end
+    local stop = step.stop
+    if step.source == "trip" and type(stop) == "table" then
+        local own = stop.kind2 or stop.verb or stop.kind
+        if own == "turn" or own == "turnin" then return nil end
+        if stop.fly or stop.verb == "fly" or stop.verb == "flightstart" then return nil end
+    end
+    local row = step.row
+    if step.action == "Pick up" then
+        -- Guide me labels an accepted escort with no objective point as a pickup.
+        return N.Get(step.qid, "pick", step.place, row and row.turnin and row or nil)
+    end
+    return N.Get(step.qid, step.action, step.place, row)
+end
+
 function Bridge.buildPanel()
     local ready, why = Bridge.sessionReady()
     if not ready then
@@ -3001,6 +3071,16 @@ function Bridge.buildPanel()
     for _, block in ipairs(nextStepBlocks()) do
         blocks[#blocks + 1] = block
     end
+    local noteStep = Bridge.nextStep()
+    local nextNote = Bridge.stepQuestNote(noteStep)
+    -- List notes are one line in Twinmap; its text blocks wrap, so the full note goes in one.
+    local function addQuestNote(qid, qn)
+        local f = QM.Data and QM.Data.Own and QM.Data.Own.Facts and QM.Data.Own.Facts(tonumber(qid))
+        local name = f and f.name
+        local text = QM.QuestNotes.Full(qn)
+        blocks[#blocks + 1] = { type = "text", text = clip(name and (name .. ": " .. text) or text, 600), tone = "accent" }
+    end
+    if nextNote then addQuestNote(noteStep.qid, nextNote) end
     for _, block in ipairs(Bridge.panelLevelBlocks()) do
         blocks[#blocks + 1] = block
     end
@@ -3063,6 +3143,30 @@ function Bridge.buildPanel()
     end
     if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
         zoneCap = zoneCap - 1
+    end
+    do
+        local noted = nextNote ~= nil
+        if not noted and QM.QuestNotes and (lane == "pick" or lane == "quest") then
+            for _, sec in ipairs(sections or {}) do
+                for _, r in ipairs(sec.rows or {}) do
+                    local qid = type(r.what) == "table" and r.what.quest or nil
+                    if not noted and qid and QM.QuestNotes.Has(qid) then
+                        local row = lane == "quest" and NAV and NAV.byID and NAV.byID[qid] or nil
+                        local qn = nil
+                        if lane == "pick" then
+                            qn = QM.QuestNotes.Get(qid, "pick", r.place)
+                        elseif row then
+                            qn = Bridge.logRowQuestNote(row, r.place)
+                        end
+                        if qn then
+                            addQuestNote(qid, qn)
+                            noted = true
+                        end
+                    end
+                end
+            end
+        end
+        if noted then zoneCap = zoneCap - 1 end
     end
     appendZones(blocks, sections, zoneCap, emptyKey, emptyText)
     local step = Bridge.nextStep()
