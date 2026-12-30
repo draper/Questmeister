@@ -465,8 +465,20 @@ SlashCmdList.QUESTMEISTER = function(msg)
         engineCommand("engine", msg:match("^engine%s+(%S+)"))
     elseif msg == "version" or msg == "status" then
         print(P .. "version " .. tostring(Questmeister.Version()) .. ", picker " .. (NAV.on("pickerMode") and "on" or "off"))
+    elseif msg == "twinmap" then
+        if QM.TwinmapBridge and type(QM.TwinmapBridge.printState) == "function" then
+            QM.TwinmapBridge.printState()
+        else
+            print(P .. "Twinmap bridge is not running.")
+        end
+    elseif msg == "travelrec" or msg:match("^travelrec ") then
+        if QM.TravelRecord and QM.TravelRecord.Command then
+            QM.TravelRecord.Command(strtrim((msg:gsub("^travelrec", "", 1))))
+        else
+            print(P .. "travel recording is not loaded")
+        end
     else
-        print(P .. "/questmeister quests (Three Lanes) | toggle | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | nav <x> <y> [label] | route <x> <y> [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | status")
+        print(P .. "/questmeister quests (Three Lanes) | toggle | routebar [on|off] | quests old | quests print | quests elites | quest N | picks | list | feed | feed N | feed why <questID> | feed status | goal xp | goal rep <faction> | picker [on|off|routes N|clear] | nav [status|refresh|replan|stop|on|off|arrow on|arrow off|roads on|roads off|flights on|flights off|bar panel|minimap|top|popup on|popup off|minimap on|minimap off|minimap inside on|off|auto | pulse on|pulse off] | nav <x> <y> [label] | route <x> <y> [label] | npcs [N|clear] | trip | trip clear | trip reroute | trip show | strip | times | options | minimap [on|off] | lodestar [on|off] | scale [0.5-1.5|reset] | twinmap | travelrec [on|off|clear] | status")
     end
 end
 

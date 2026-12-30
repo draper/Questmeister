@@ -12,7 +12,8 @@ Questmeister ships its own built-in quest database, road network and flight path
 - **Lodestar:** a small panel under the minimap with the next few steps, each with a lane color and the distance.
 - **Route guidance:** click a quest to see candidate routes on the world map, pick one, and follow the dotted path and the route bar. Routes use Questmeister's own road and flight path data. In the north of Elwynn Forest and the east of the capital, where the terrain has been read, routes do not send you straight over a cliff face.
 - **Shift-click the world map:** with the world map open, Shift + left click on any spot routes you there, the same way a quest route does. `/questmeister nav mapclick off` turns this off and `on` turns it back on.
-- **Quest details:** right-click a quest row, in any lane, to read its full text. Shift + left click opens the Suppress menu (with a chat box open it links the quest in chat instead).
+- **Quest details:** right-click a quest row, in any lane, to read its full text. Ctrl + Shift + left click opens the Suppress menu.
+- **Guide me:** Shift + left click a quest to pick it. With a chat box open, Shift + left click links the quest in chat and does not pick. Pick several, then press Guide me. The picks go into the Trip Guide in proximity order from where you stand. Clear picks empties the list.
 - **Suppress and Rescan:** suppress a quest to take it out of Pick Up and Questing for this character. The Rescan button in the Three Lanes header brings every suppressed quest back.
 - **Panel size:** `/questmeister scale 0.75` (or 75) changes the size of Questmeister's panels, from 0.5 to 1.5. `/questmeister scale reset` goes back to normal.
 - **Toggle hotkey:** a neon Q button sits next to Lodestar and shows or hides the quest lists. You can give it a hotkey: open the game options, go to the hotkey settings, and look under the Questmeister category for "Toggle Quests (Three Lanes)". No hotkey is set by default.
@@ -33,6 +34,12 @@ Questmeister ships its own built-in quest database, road network and flight path
 2. At the character select screen, click AddOns and make sure Questmeister is ticked.
 3. Fully exit the game and start it again. A plain `/reload` is not enough the first time, because a new key-assignment file has to be picked up.
 4. Open the quest lists with the Q button next to Lodestar, or `/questmeister quests`.
+
+## Using Questmeister with Twinmap
+
+Twinmap does not add the Questmeister panel by itself. In the Twinmap app, open Edit layout, then Add panel, then From your addons, then Questmeister. Add Guide and Next stop as well. Guide shows the Trip Guide. Next stop is Twinmap's own route panel.
+
+The Questmeister panel follows the game. Next step is the same lead step as the in-game tracker. Turn In and Questing list the same quests as the game lanes. The Zones and Global tabs set Pick Up, and the All zones box follows that tab. An active trip shows in the Trip figure. Twinmap's own Next stop plate stays Twinmap's route, and Questmeister does not fill it.
 
 ## Commands
 

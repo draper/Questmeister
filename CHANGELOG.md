@@ -1,3 +1,42 @@
+## Questmeister 0.3.5.1
+
+The Twinmap panel now starts with the next step, keeps one lane at a time, and lets each zone fold. The second-screen map keeps one route line to the current step.
+
+**Important: fully quit and restart World of Warcraft after installing this update. A /reload is not enough, because this release adds new addon files.**
+
+### Highlights
+
+- **Twinmap Next stop:** on Twinmap versions that support routes from addons, Next stop follows Questmeister routes and Guide me steps.
+- **Skyborne:** Skyborne characters see the quests available to their faction.
+- **Route control:** each route has one owner, so a route you start stays in place instead of being replaced by automatic routing.
+- **Faction quests:** quests for the opposite faction are hidden.
+- **Guide me:** Shift-click quests to pick several and get a route through them.
+- **Twinmap panel:** the panel matches the in-game quest tracker.
+
+### What is new
+
+- **Next Step:** the Twinmap panel starts with the best next quest, what to do, the zone, the XP, and a Go button that starts the route.
+- **Foldable zones:** each zone is its own list, so you can fold the zones you are not using.
+- **Ready and elite colors:** ready turn-ins and the best set are green. Elite quests are amber.
+- **XP per minute:** quest rows can show XP per minute, and the best rate in the lane is marked.
+
+### Fixes
+
+- **Twinmap setup:** if the Questmeister panel is not in the Twinmap layout, chat and a Twinmap notice say how to add it, with Guide and Next stop.
+- **Character switch:** Twinmap Next step and the Trip Guide rebuild from the character who is logged in. A leftover trip, guide step, or Questmeister waypoint from the previous character is not reused. If Questmeister is not running on this character, the panel says so and asks you to enable it and type /reload. `/qm twinmap` prints the bridge state.
+- **Nearby turn-ins:** the Twinmap checkbox stays on after a /reload, and the nearby turn-in is routed again. If nothing ready is nearby, it stays on and the panel says Nothing ready nearby.
+- **Next Step Go:** Go starts the route to the step shown on the panel and keeps that quest on the route. If that step has no place, Go still goes to the objective, turn-in, or pickup for that step.
+- **XP per minute:** the rate stays on the row when the rest of the note is long, and it uses the quests you already have.
+- **One route line:** while Twinmap is guiding the trip, Questmeister no longer places the game map pin on the current step, so Twinmap can keep its blue guide line.
+- **Lane buttons:** the active lane is marked on the button row, and a line under it says which lane is showing and how many quests it has. On a Twinmap that supports joined buttons, the current lane is lit instead.
+- **Twinmap parity:** Next step follows the in-game tracker. Turn In and Questing list the same quests as the game. The Zones and Global tabs set the Pick Up scope. An active trip shows on the panel. The panel rebuilds after a pick, a trip change, zoning, and quest progress.
+- **Header:** the Three Lanes header says Live quest log. If the panel cannot draw the quest log, it says Quest log unavailable.
+- **Faction:** Pick Up, Guide me, and the Twinmap panel wait until the character's faction is known, then hide the other faction's quests. Library books use the Stormwind librarian for Alliance and the Undercity librarian for Horde. Switching characters reads the new faction and drops the previous turn-in cache.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then fully quit and restart the game.
+
 ## Questmeister 0.3.5.0
 
 **Twinmap Forever integration is here**—along with a built-in walking and road routing engine that draws blue route lines along real roads and walkable terrain on both your world map and minimap.

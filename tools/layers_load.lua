@@ -6,6 +6,7 @@
 local BASE_BEFORE = {
     "Core/Events.lua",
     "Core/Bus.lua",
+    "Data/Races.lua",
     "Data/Entities.lua",
     "Data/Rates.lua",
     "Data/History.lua",

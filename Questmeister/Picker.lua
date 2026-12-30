@@ -1180,7 +1180,7 @@ end
 
 -- Route to a map spot, the same way a pick starts a route. Another zone or another continent
 -- works like a cross-zone pick (head to the zone, flight legs when on, the far-continent note).
-function PK.RouteToSpot(map, x, y)
+local function routeToSpotInner(map, x, y, title)
     map, x, y = asNumber(map), tonumber(x), tonumber(y)
     if not (map and x and y) or x < 0 or x > 1 or y < 0 or y > 1 then
         NAV.P("map click: no map spot under the cursor, no route built.")
@@ -1201,6 +1201,15 @@ function PK.RouteToSpot(map, x, y)
     PK.lastSpot = { map = zm, x = zx, y = zy, from = map }
     PK.Pick(1)
     return PK.chosen == 1
+end
+
+function PK.RouteToSpot(...)
+    -- A map pin or /qm nav spot is a player route unless an outer entry point
+    -- (Guide me, the merged trip) is starting it.
+    if QM.asEntry then
+        return QM.asEntry(NAV, "player", routeToSpotInner, ...)
+    end
+    return routeToSpotInner(...)
 end
 
 -- What the click hooks have seen, for /questmeister nav mapclick (0.2.7.5).
@@ -2541,6 +2550,11 @@ function PK.Open(row, lane)
         PK.noLocation(t)
         return true
     end
+    local outerFrom = NAV.routeFrom
+    if outerFrom == nil then
+        NAV.routeFrom = "player" -- a quest row the player clicked
+    end
+    local ran, runErr = pcall(function()
     PK.ClearAll() -- only once there is a route to start
     PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
     -- 0.2.0: Questmeister never opens or switches the world map. The previews draw when
@@ -2552,6 +2566,16 @@ function PK.Open(row, lane)
     PK.autoPick()
     if #cands > 1 then
         NAV.P(tostring(#cands) .. " routes for " .. tostring(t.title) .. (PK.chosen and ": route 1 started. " or ". ") .. "Click a numbered pin on the map to pick another.")
+    end
+    end)
+    if outerFrom == nil then
+        NAV.routeFrom = nil
+        if NAV.RouteCommit then
+            NAV.RouteCommit("player", ran and PK.chosen ~= nil and NAV.G ~= nil and NAV.G.st ~= nil)
+        end
+    end
+    if not ran then
+        error(runErr, 0)
     end
     return true
 end
@@ -2592,9 +2616,24 @@ function PK.autoStep(qid, carry)
         PK.noLocation(t)
         return true
     end
-    PK.ClearAll() -- only once there is a route to start
-    PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
-    PK.Pick(1)
+    local outerFrom = NAV.routeFrom
+    if outerFrom == nil then
+        NAV.routeFrom = "step" -- an automatic quest step keeps the current owner
+    end
+    local ran, runErr = pcall(function()
+        PK.ClearAll() -- only once there is a route to start
+        PK.target, PK.cands, PK.chosen, PK.sentText = t, cands, nil, nil
+        PK.Pick(1)
+    end)
+    if outerFrom == nil then
+        NAV.routeFrom = nil
+        if NAV.RouteCommit then
+            NAV.RouteCommit("step", ran and PK.chosen ~= nil and NAV.G ~= nil and NAV.G.st ~= nil)
+        end
+    end
+    if not ran then
+        error(runErr, 0)
+    end
     return true
 end
 
@@ -2602,12 +2641,27 @@ end
 -- PK.chosen is set only after the native guide starts the route, and a Lua error is
 -- caught and printed instead of failing silently (script errors are hidden by default).
 function PK.Pick(i)
+    -- A direct pick (numbered pin, row, /run) is a player route. Picks made by
+    -- a map spot, PK.Open, or an automatic quest step carry that entry's owner.
+    local before = PK.chosen
+    local outer = NAV.routeFrom
+    local mine = outer == nil
+    if mine then
+        NAV.routeFrom = "player"
+    end
     local ok, err = xpcall(function()
         PK.pickBody(i)
     end, function(e)
         local trace = type(debugstack) == "function" and debugstack(2, 3, 0) or ""
         return tostring(e) .. (trace ~= "" and ("\n" .. trace) or "")
     end)
+    if mine then
+        NAV.routeFrom = outer
+        local started = ok and PK.chosen ~= nil and PK.chosen ~= before and NAV.G ~= nil and NAV.G.st ~= nil
+        if NAV.RouteCommit then
+            NAV.RouteCommit("player", started and true or false)
+        end
+    end
     if not ok then
         NAV.P("pick failed with a Lua error, nothing sent: " .. tostring(err))
     end

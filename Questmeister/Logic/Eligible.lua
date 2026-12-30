@@ -21,8 +21,29 @@ function Eligible.Check(quest, player, state)
     if state and state.inLog then return true end
     if quest.available == "no" then return false, "unavailable" end
     if player.completed and player.completed[quest.id] then return false, "completed" end
-    if quest.faction and player.faction and quest.faction ~= "AH" and quest.faction ~= player.faction then return false, "faction" end
-    if quest.races and player.race and not contains(quest.races, player.race) then return false, "race" end
+    -- A one-faction quest stays hidden until the player's faction is known.
+    -- An unknown faction must not open Horde or Alliance quests to everyone.
+    if quest.faction and quest.faction ~= "AH" then
+        if player.faction ~= "A" and player.faction ~= "H" then return false, "faction" end
+        if quest.faction ~= player.faction then return false, "faction" end
+    end
+    if quest.races and player.race and not contains(quest.races, player.race) then
+        -- A race list naming every classic race of the player's faction is faction-wide, so it is
+        -- open to other races of that faction, such as Skyborne. The data layer marks such lists
+        -- (factionWideA / factionWideH, plus the sides each race may join) when it decodes them.
+        local races = quest.races
+        local wide
+        if player.faction == "A" then
+            wide = races.factionWideA
+        elseif player.faction == "H" then
+            wide = races.factionWideH
+        else
+            wide = races.factionWideA and races.factionWideH
+        end
+        local sides = races.sidesOf and races.sidesOf[player.race]
+        local allowed = sides == nil or sides == "AH" or sides == player.faction
+        if not (wide and allowed) then return false, "race" end
+    end
     if quest.classes and player.class and not contains(quest.classes, player.class) then return false, "class" end
     if player.level < (quest.minLevel or 1) then return false, "level" end
     -- Prerequisites carried on the quest, same rules as Logic/Rules.lua Rules.Check.

@@ -266,7 +266,7 @@ function UI.paintRow(r, row, g, y)
         r.tlTip = row.name .. "  (" .. g.d.name .. ")\nAlready picked up."
     else
         r.tlTip = row.name .. "  (" .. g.d.name .. ")\n" .. tostring(row.giver) .. ", " .. tostring(row.town) ..
-            "\nClick: add to the trip and route to the giver. Right-click: details " .. T.DOT .. " Shift-click: hide"
+            "\nClick: add to the trip and route to the giver. Right-click: details " .. T.DOT .. " Shift-click: pick · Ctrl-Shift-click: hide"
     end
 end
 
@@ -301,7 +301,7 @@ function UI.paintQuestRow(r, row, g, y, liveRow)
         lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
     end
     r.tlTip = title .. "  (" .. g.d.name .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-        "\nClick: add to the trip and route to the next objective. Right-click: details " .. T.DOT .. " Shift-click: hide"
+        "\nClick: add to the trip and route to the next objective. Right-click: details " .. T.DOT .. " Shift-click: pick · Ctrl-Shift-click: hide"
 end
 
 -- One ready-to-turn-in dungeon quest row in the Turn In lane, matching standard Turn In rows.
@@ -335,14 +335,14 @@ function UI.paintTurnRow(r, row, g, y, entry, contentFrame, starQid)
         T.twoLineRow(r)
         r.tlTip = title .. "  (" .. tostring(zname) .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
             "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
-            "\nRight-click: details " .. T.DOT .. " Shift-click: hide"
+            "\nRight-click: details " .. T.DOT .. " Shift-click: pick · Ctrl-Shift-click: hide"
     else
         r.info:SetText(sub)
         r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
         T.fitRow(r, starred)
         T.twoLineRow(r)
         r.tlTip = title .. "  (" .. tostring(zname) .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
-            "\nRight-click: details " .. T.DOT .. " Shift-click: hide"
+            "\nRight-click: details " .. T.DOT .. " Shift-click: pick · Ctrl-Shift-click: hide"
     end
     if entry and entry.guessed then
         local m = T.MUTE

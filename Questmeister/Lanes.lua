@@ -11,8 +11,8 @@ local public, questReadyForTurnIn, questZoneKey, readLiveQuestLog, setEliteQuest
 -- Zone Feed and NAV. No new main-chunk locals.
 NAV.TL = {
     W = 860, H = 570, COLW = 270, GAP = 11, TOP = -118, FOOT = 54,
-    HINT_H = 36, HINT_Y = 12,   -- two 10 px lines, 12 px above the frame edge (6+ px above the rim)
-    FOOT_HELP = 54, H_OPEN = 570,   -- help text visible
+    HINT_H = 36, HINT_Y = 28,   -- help sits above the minimap button
+    FOOT_HELP = 70, H_OPEN = 586,   -- help text visible, with room under the minimap button
     FOOT_ROUTE = 12, H_ROUTE = 528, -- help hidden while a route is on (same lane area, shorter frame)
     tab = "zones", open = {}, pools = {}, heads = {},
     GOLD = { 0.90, 0.76, 0.36 }, -- kept only as a fallback; chrome no longer uses gold
@@ -72,34 +72,20 @@ function NAV.TL.className()
     return tostring(name or "Class")
 end
 
--- Minutes since the last snapshot in memory (the file itself is written on /reload).
+-- The lanes are drawn from the live quest log. No saved-data stamp is kept.
 function NAV.TL.paintSaved()
     local T = NAV.TL
     local f = T.frame
-    if not f then
+    if not f or not f.saved or not f.dot then
         return
     end
-    local at = nil -- no saved-data stamp is kept
-    if not at then
-        f.saved:SetText("|cffaaaaaaNo data saved yet|r")
+    if T.lastError then
+        f.saved:SetText("|cffaaaaaaQuest log unavailable|r")
         f.dot:SetColorTexture(0.5, 0.5, 0.5, 1)
         return
     end
-    local m = math.floor(math.max(0, time() - at) / 60)
-    local txt
-    if m < 1 then
-        txt = "Data saved just now"
-    elseif m == 1 then
-        txt = "Data saved 1 min ago"
-    else
-        txt = "Data saved " .. tostring(m) .. " min ago"
-    end
-    f.saved:SetText(txt)
-    if m <= 15 then
-        f.dot:SetColorTexture(0.12, 0.85, 0.25, 1)
-    else
-        f.dot:SetColorTexture(0.53, 0.80, 1.0, 1)
-    end
+    f.saved:SetText("Live quest log")
+    f.dot:SetColorTexture(0.12, 0.85, 0.25, 1)
 end
 
 -- One lane: tinted panel, header icon + label, scroll frame with a content child.
@@ -385,7 +371,15 @@ function NAV.TL.row(key, i)
             end
         end
         if mouseButton == "LeftButton" and self.questRow and not self.tlHeader then
-            -- 0.2.7.32: shift + left click opens the Suppress menu (links to chat when a chat box is open).
+            -- Plain Shift + left click picks the quest for Guide me. With a chat
+            -- box open it links the quest and does not pick. Ctrl + Shift opens
+            -- the Suppress menu.
+            if NAV.TL.shiftLink(mouseButton, self.questRow) then
+                return
+            end
+            if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.questRow) then
+                return
+            end
             local lk = self.laneKey
             if NAV.TL.shiftHide(mouseButton, self.questRow, lk == "pick" or lk == "quest") then
                 return
@@ -798,7 +792,8 @@ function NAV.TL.classPicks(allRows, showElites)
     end
     table.sort(sig)
     local completed, completedCount, haveList = ZF.zoneFeedCompletedSet()
-    local key = table.concat({ level, completedCount, table.concat(sig, ","), tostring(showElites) }, "|")
+    local pFactionKey, pRaceKey, pClassKey = ZF.zoneFeedPlayerIdentity()
+    local key = table.concat({ level, completedCount, table.concat(sig, ","), tostring(showElites), tostring(pFactionKey), tostring(pRaceKey), tostring(pClassKey) }, "|")
     local SUP = QM.SUPPRESS
     if SUP and SUP.count() > 0 then
         key = key .. "|s" .. tostring(SUP.count())
@@ -948,22 +943,28 @@ function NAV.TL.showRowChrome(r, mode)
         return
     end
     NAV.TL.applySelMark(r)
-    local selected = NAV.TL.rowIsSelected(r)
-    if selected or mode == "selected" then
-        r.wash:Show()
-        if r.inset then
-            r.inset:Show()
+    if r.wash.SetVertexColor then
+        r.wash:SetVertexColor(0.53, 0.80, 1.0, 0.16)
+    end
+    if r.inset and r.inset.SetVertexColor then
+        r.inset:SetVertexColor(0.53, 0.80, 1.0, 1)
+    end
+    local picked = QM.GuideMe and QM.GuideMe.markRow and QM.GuideMe.markRow(r)
+    if not picked then
+        if mode == "hover" then
+            r.wash:Show()
+            if r.inset then
+                r.inset:Hide()
+            end
+        else
+            r.wash:Hide()
+            if r.inset then
+                r.inset:Hide()
+            end
         end
-    elseif mode == "hover" then
-        r.wash:Show()
-        if r.inset then
-            r.inset:Hide()
-        end
-    else
-        r.wash:Hide()
-        if r.inset then
-            r.inset:Hide()
-        end
+    end
+    if QM.GuideMe and QM.GuideMe.markCurrent then
+        QM.GuideMe.markCurrent(r, NAV.TL.selMarkOn(r))
     end
 end
 
@@ -1120,6 +1121,9 @@ function NAV.TL.ensure()
         end
     end)
     f.rescan = rescan
+    if QM.GuideMe and QM.GuideMe.ensureButtons then
+        QM.GuideMe.ensureButtons(f, rescan)
+    end
     local saved = T.fs(f, "GameFontHighlightSmall", 11, 0.8, 0.8, 0.8)
     saved:SetJustifyH("RIGHT")
     saved:SetPoint("RIGHT", close, "LEFT", -6, 0)
@@ -1216,7 +1220,7 @@ function NAV.TL.ensure()
     if f.dragBand and f.dragBand.SetFrameLevel and f.GetFrameLevel then
         local base = f:GetFrameLevel()
         pcall(f.dragBand.SetFrameLevel, f.dragBand, base + 1)
-        for _, w in ipairs({ close, f.rescan, f.tabZones, f.tabGlobal, f.keyBox, f.pill }) do
+        for _, w in ipairs({ close, f.rescan, f.guideMe, f.guideClear, f.tabZones, f.tabGlobal, f.keyBox, f.pill }) do
             if w and w.SetFrameLevel then
                 pcall(w.SetFrameLevel, w, base + 3)
             end
@@ -1241,7 +1245,7 @@ function NAV.TL.ensure()
     hint:SetHeight(T.HINT_H)
     hint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, T.HINT_Y)
     hint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, T.HINT_Y)
-    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Right-click a quest to read its details. Shift-click a Questing or Pick Up quest to hide it.")
+    hint:SetText("Pick Up, Questing and Turn In: click a zone header to open or close it. Pick Up opens your current zone first. Questing and Turn In open the zone of the top (starred) quest first; other zones stay collapsed with a count. Click any quest to route there. Right-click a quest to read its details. Shift-click a quest to pick it for Guide me. Ctrl-Shift-click a Questing or Pick Up quest to hide it.")
     f.hint = hint
 
     f:SetScript("OnShow", function()
@@ -1738,7 +1742,7 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
         T.fitRow(r, starred)
         T.twoLineRow(r)
         local fh, fr = ZF.zoneFeedRowParts(rec, rec.rank, nil)
-        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: hide"
+        r.tlTip = fh .. "\n" .. fr .. "\nClick: add to the trip and route to the giver. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
         y = y - T.QUEST_ROW_PITCH
     end
     if T.tab == "global" then
@@ -1844,7 +1848,6 @@ function NAV.TL.paintPick(groups, label, allRows, showElites)
             local okD, ny, nn, drew, dCount = pcall(T.paintDungeonsPick, y, n, dgPick)
             if okD and drew then
                 y, n = ny, nn
-                total = total + (dCount or 0)
             elseif not okD and log then
                 log("dungeons pick paint error: " .. tostring(ny))
             end
@@ -1986,8 +1989,9 @@ function NAV.TL.shiftText(mouseButton, row)
     return true
 end
 
--- 0.2.7.32: click swap. Right-click opens the quest detail card; shift + left click
--- opens the Suppress menu (what right-click did before). Plain left-click is unchanged.
+-- Right-click opens the quest detail card. Plain Shift + left click picks the
+-- quest for Guide me, or links it when a chat box is open. Ctrl + Shift + left
+-- click opens the Suppress menu. Plain left-click is unchanged.
 function NAV.TL.chatBoxOpen()
     if type(ChatEdit_GetActiveWindow) == "function" then
         local ok, w = pcall(ChatEdit_GetActiveWindow)
@@ -2036,6 +2040,19 @@ local function shiftOnly()
     return true
 end
 
+local function ctrlShiftOnly()
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then
+        return false
+    end
+    if not (IsControlKeyDown and IsControlKeyDown()) then
+        return false
+    end
+    if IsAltKeyDown and IsAltKeyDown() then
+        return false
+    end
+    return true
+end
+
 -- Right-click: show the quest detail card (or switch the open card to this quest).
 function NAV.TL.rightDetails(mouseButton, row)
     if mouseButton ~= "RightButton" or type(row) ~= "table" then
@@ -2049,10 +2066,22 @@ function NAV.TL.rightDetails(mouseButton, row)
     return true
 end
 
--- Shift + left click: Suppress menu, unless a chat box is open (then link the quest).
+-- Plain Shift + left click with a chat box open: link the quest, and do not pick.
+function NAV.TL.shiftLink(mouseButton, row)
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not shiftOnly() then
+        return false
+    end
+    if not NAV.TL.chatBoxOpen() then
+        return false
+    end
+    NAV.TL.linkToChat(row)
+    return true
+end
+
+-- Ctrl + Shift + left click: Suppress menu, unless a chat box is open (then link the quest).
 -- canSuppress is false where right-click had no Suppress (ready turn-ins).
 function NAV.TL.shiftHide(mouseButton, row, canSuppress)
-    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not shiftOnly() then
+    if mouseButton ~= "LeftButton" or type(row) ~= "table" or not ctrlShiftOnly() then
         return false
     end
     if NAV.TL.chatBoxOpen() then
@@ -2095,6 +2124,12 @@ function NAV.TL.wrapPickButtons()
             local own = b:GetScript("OnClick")
             b.qmTextWrapped = true
             b:SetScript("OnClick", function(self, mouseButton, ...)
+                if NAV.TL.shiftLink(mouseButton, self.pickRec) then
+                    return
+                end
+                if QM.GuideMe and QM.GuideMe.onRowClick(mouseButton, self.pickRec) then
+                    return
+                end
                 if NAV.TL.rightDetails(mouseButton, self.pickRec) or NAV.TL.shiftHide(mouseButton, self.pickRec, true) then
                     return
                 end
@@ -3686,7 +3721,7 @@ function NAV.TL.paintQuest(groups)
                 r.info:SetText(AT.subLine(x, string.format("%02x%02x%02x", m[1] * 255, m[2] * 255, m[3] * 255)))
                 r.tlTip = tostring(x.row.title) .. "\n" .. AT.chainName(x.e.chain) .. " attunement" ..
                     "\nClick: add to the trip and route to the next objective." ..
-                    "\nRight-click: details · Shift-click: hide"
+                    "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3737,7 +3772,7 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. tostring(dg.name) .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3778,7 +3813,7 @@ function NAV.TL.paintQuest(groups)
                     lines[#lines + 1] = (o.finished and "|cff1eff00" or "|cffffffff") .. tostring(o.text or "") .. "|r"
                 end
                 r.tlTip = tostring(row.title) .. "  (" .. zname .. ")" .. (#lines > 0 and ("\n" .. table.concat(lines, "\n")) or "") ..
-                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: hide"
+                    "\nClick: add to the trip and route to the next objective. Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 y = y - T.QUEST_ROW_PITCH
             end
         end
@@ -3951,14 +3986,14 @@ function NAV.TL.paintTurn(allRows)
                     T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\n+" .. NAV.comma(it.xp) .. " XP (" .. tostring(it.source) .. ")" ..
                         "\nBox: counts toward the level figures below. Click the name: add the turn-in to the trip." ..
-                        "\nRight-click: details · Shift-click: hide"
+                        "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 else
                     r.info:SetText(sub)
                     r.lvl:SetPoint("LEFT", r, "LEFT", 2, 0)
                     T.fitRow(r, starred)
                     T.twoLineRow(r)
                     r.tlTip = tostring(it.title) .. "  (" .. e.zname .. ")\nXP unknown, not counted. Click: add the turn-in to the trip." ..
-                        "\nRight-click: details · Shift-click: hide"
+                        "\nRight-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
                 end
                 if e.guessed then
                     -- the guess ends the second line, dim
@@ -4018,6 +4053,9 @@ function NAV.TL.paintInner()
     T.paintTabs()
     T.paintSaved()
     T.paintRescan()
+    if QM.GuideMe and QM.GuideMe.paintButtons then
+        QM.GuideMe.paintButtons(f)
+    end
     local hiddenN = (hidden or 0) + (feedHidden or 0)
     f.pill.text:SetText(string.format("Show Elite Quests (%s %s %d hidden)", showElites and "on" or "off", T.DOT, hiddenN))
     if showElites then
@@ -4067,9 +4105,13 @@ function NAV.TL.paint()
         return
     end
     local ok, err = pcall(T.paintInner)
-    if not ok then
+    if ok then
+        T.lastError = nil
+        T.paintSaved()
+    else
         log("Three Lanes paint error: " .. tostring(err))
         T.lastError = tostring(err)
+        T.paintSaved()
         if T.frame.summary then
             T.frame.summary:SetText("|cffff6060Questmeister hit an error drawing this panel: " .. ZF.truncate(tostring(err), 110) .. "|r")
         end

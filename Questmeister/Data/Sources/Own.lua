@@ -167,6 +167,30 @@ function Own.Decode(questId, raw)
         tag = str(f[20]),
         source = "own",
     }
+    -- A one-sided race list wins over the capital the giver stands in.
+    -- A row that still has no faction is open to both sides.
+    local capital = {
+        [1453] = "A", [1455] = "A", [1457] = "A",
+        [1454] = "H", [1456] = "H", [1458] = "H",
+    }
+    local Races = QM.Data and QM.Data.Races
+    if not facts.faction and facts.races and Races and Races.inferFaction then
+        facts.faction = Races.inferFaction(facts.races)
+    end
+    if not facts.faction and facts.giver and capital[facts.giver.uiMapId] then
+        facts.faction = capital[facts.giver.uiMapId]
+    end
+    if not facts.faction then
+        facts.faction = "AH"
+    end
+    if (facts.faction == "A" or facts.faction == "H") and not facts.races and Races and Races.CLASSIC_BY_SIDE and Races.CLASSIC_BY_SIDE[facts.faction] then
+        local classic = {}
+        for i, race in ipairs(Races.CLASSIC_BY_SIDE[facts.faction]) do classic[i] = race end
+        facts.races = classic
+    end
+    if facts.races and Races and Races.markFactionWide then
+        Races.markFactionWide(facts.races)
+    end
     -- Item-started / mob-drop quests: no stationary giver. sourceItemId 0 means the ID is unknown.
     local starts = QM.Data and QM.Data.ItemStarts
     local startItem = starts and starts[questId]
@@ -177,18 +201,93 @@ function Own.Decode(questId, raw)
     return facts
 end
 
+-- Library books that end in both Stormwind and Undercity. The compiled row
+-- keeps one side; the other side is filled in when the player's faction is known.
+-- Spots are map, x percent, y percent, npc id.
+local function lib(map, x, y, npc)
+    return { map = map, x = x, y = y, npc = npc }
+end
+local OWEN = lib(1458, 73.6, 33.2, 211022)
+local GARION = lib(1453, 49, 86.5, 211033)
+local JENNEA = lib(1453, 49.5, 85.8, 5497)
+local ORAN = lib(1458, 73.6, 32.9, 7825)
+local SIDE_SPOTS = {}
+for _, q in ipairs({
+    78124, 78127, 78142, 78143, 78145, 78146, 78147, 78148, 78149, 78150,
+    79092, 79093, 79094, 79095, 79097, 79535, 79536, 79947, 79948, 79949,
+    79950, 79951, 79952, 81947, 81949, 81952, 81953, 81954, 81955, 81956,
+    82084, 82208, 97286,
+}) do
+    SIDE_SPOTS[q] = { A = { giver = GARION, turn = GARION }, H = { giver = OWEN, turn = OWEN } }
+end
+for _, q in ipairs({ 84394, 84395, 84396, 84397, 84398, 84399, 84400, 84401, 84402 }) do
+    SIDE_SPOTS[q] = { A = { giver = JENNEA, turn = JENNEA }, H = { giver = ORAN, turn = ORAN } }
+end
+
+local function playerSide()
+    local side = Own.playerSide
+    if side == "A" or side == "H" then
+        return side
+    end
+    return nil
+end
+
+local function spotOf(raw)
+    if not raw then
+        return nil
+    end
+    return {
+        actor = "npc:" .. tostring(raw.npc),
+        uiMapId = raw.map,
+        x = raw.x / 100,
+        y = raw.y / 100,
+    }
+end
+
+local function forPlayer(facts)
+    local side = playerSide()
+    local pair = side and SIDE_SPOTS[facts.questId] and SIDE_SPOTS[facts.questId][side]
+    if SIDE_SPOTS[facts.questId] and not pair then
+        -- The compiled row keeps the Undercity librarian. Until the player's
+        -- faction is known, do not hand that spot to an Alliance character.
+        local copy = {}
+        for k, v in pairs(facts) do
+            copy[k] = v
+        end
+        copy.giver = nil
+        copy.turnIn = nil
+        copy.questZone = nil
+        return copy
+    end
+    if not pair then
+        return facts
+    end
+    local copy = {}
+    for k, v in pairs(facts) do
+        copy[k] = v
+    end
+    copy.giver = spotOf(pair.giver)
+    copy.turnIn = spotOf(pair.turn)
+    -- Grouping reads questZone. The compiled book row keeps Undercity.
+    copy.questZone = pair.giver.map
+    return copy
+end
+
 -- Cached O(1) Facts lookup for one questId.
 function Own.Facts(questId)
     if type(questId) ~= "number" then return nil end
-    local cached = Own.cache[questId]
+    local side = playerSide() or ""
+    local key = tostring(questId) .. ":" .. side
+    local cached = Own.cache[key]
     if cached ~= nil then return cached or nil end
     local raw = Own.Row(questId)
     if not raw then
-        Own.cache[questId] = false
+        Own.cache[key] = false
         return nil
     end
     local facts = Own.Decode(questId, raw)
-    Own.cache[questId] = facts or false
+    facts = facts and forPlayer(facts) or nil
+    Own.cache[key] = facts or false
     return facts
 end
 
