@@ -21,7 +21,9 @@ local H = {
 }
 QM.Data.History = H
 
--- Makes sure the store has its lists. Returns the store.
+-- Makes sure the store has its lists. Migration from v1 to v2 sets version = 2 and initializes
+-- archivedCells, archivedCount, openQuests, and playClock while keeping existing v1 events as
+-- they are (not rewritten); all v2 readers accept old events without the new fields.
 function H.Attach(store)
     store = type(store) == "table" and store or {}
     if type(store.events) ~= "table" then store.events = {} end
@@ -78,9 +80,10 @@ function H.Split(dt, quests)
     return out
 end
 
--- Compacts the oldest batch of events into store.archivedCells before removing them from
--- store.events, so rate statistics learned from earlier sessions are never lost when the rolling
--- event window advances.
+-- Compacts the oldest batch of events into store.archivedCells and store.compactCarry before
+-- removing them from store.events. Rate cells and boundary carry survive compaction; raw
+-- positions, quest ids, and timestamps of folded events are intentionally dropped to keep
+-- SavedVariables bounded. Trims only after a successful fold.
 function H.Compact(store, drop, rates)
     if type(store) ~= "table" or type(store.events) ~= "table" then return 0 end
     local list = store.events

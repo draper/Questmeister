@@ -351,7 +351,7 @@ local function extractTargetNames(objText, count)
     local out = {}
     if type(objText) ~= "string" or objText == "" or (count or 0) <= 0 then return out end
     local idx = 0
-    for seg in objText:gmatch("%d+%s+([%u][^%d,;%.]+)") do
+    for seg in objText:gmatch("%d+%s+([%a][^%d,;%.]+)") do
         local head = seg
         for _, stop in ipairs({ "%s+and%s*$", "%s+and%s+[a-z]", "%s+in%s+", "%s+at%s+", "%s+near%s+",
                                 "%s+east%s+", "%s+west%s+", "%s+north%s+", "%s+south%s+",
@@ -398,6 +398,7 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.mobLevelMax = level
                 o.mobLevelGuessed = true
                 o.targetIds = { "q" .. tostring(questId) .. ":" .. tostring(ri.n) }
+                o.targetName = tNames[i]
                 if cl.type == "item" then o.mobDrop = true end
             end
             list[#list + 1] = o

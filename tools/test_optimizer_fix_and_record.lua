@@ -448,5 +448,54 @@ do
         string.format("item 11: Twinmap agrees with optimizer for not-in-log quest 245 with 15 min leg (bridge=%.2f, opt=%.2f)", bridgeFar or -1, optFar))
 end
 
+
+-- Polish checks: Q226 distinct wolf targetNames, zero-value bundle guard, pet kill event, v1 reader compat
+do
+    local Own, E, B, R = QM.Data.Own, QM.Logic.Estimate, QM.Logic.Bundles, QM.Data.Rates
+    local f226 = Own.Facts(226)
+    ok(f226.objectives[1].targetName == "starving dire wolf" and f226.objectives[2].targetName == "rabid dire wolf",
+        "polish 2: quest 226 extracts distinct normalized wolf names (" .. tostring(f226.objectives[1].targetName)
+        .. " vs " .. tostring(f226.objectives[2].targetName) .. ")")
+    local counts = Port.QuestCounts(226, f226)
+    for i, o in ipairs(f226.objectives) do o.count = counts[o.n or i] end
+    local sc226 = E.Quest(f226, { level = 23, position = f226.giver, cells = {}, rested = 0 })
+    ok(math.abs(sc226.xp.mobShare - 2160) < 0.01,
+        "polish 2: quest 226 counts both wolf sets (mobXp=" .. tostring(sc226.xp.mobShare) .. ")")
+
+    -- Zero-value quest (no XP, no objectives, no chain) must not pad a bundle
+    local spot = { uiMapId = 1443, x = 0.5, y = 0.5 }
+    local qGood = { questId = 99910, name = "Good", level = 33, xp = 3000, giver = spot, turnIn = spot, objectives = {} }
+    local qEmpty = { questId = 99911, name = "Empty", level = 33, xp = 0, objectives = {} }
+    local ctx = { level = 33, position = spot, cells = {}, rested = 0, baseline = 0, scoreCache = {}, legCache = {}, chainCache = {} }
+    local sGood, sEmpty = E.Quest(qGood, ctx), E.Quest(qEmpty, ctx)
+    sGood.facts, sEmpty.facts = qGood, qEmpty
+    local built = B.Build({ sGood, sEmpty }, ctx)
+    ok(#built == 1 and #built[1].members == 1 and built[1].members[1].questId == 99910,
+        "polish 4a: zero-value quest with no chain does not pad or seed bundles")
+
+    -- Pet kill SessionEvent schema + kill-cycle cell feeding
+    local okPet, errPet = Ent.Check("SessionEvent", {
+        type = "kill", t = 1000, char = "Smelly-", uiMapId = 1443, level = 33, mobLevel = 32,
+        rank = "normal", cycleSeconds = 31.5, pet = true,
+    })
+    ok(okPet, "polish 3: pet kill SessionEvent passes schema validation: " .. tostring(errPet))
+    local stPet = R.FromEvents({
+        { type = "kill", t = 1000, char = "Smelly-", uiMapId = 1443, level = 33, mobLevel = 32, rank = "normal", killSeconds = 12, pet = true },
+        { type = "kill", t = 1032, char = "Smelly-", uiMapId = 1443, level = 33, mobLevel = 32, rank = "normal", cycleSeconds = 32, pet = true },
+    })
+    local cp = stPet.cells["kill:-1:normal"]
+    ok(cp and cp.n == 1 and math.abs(cp.mean - 32) < 0.01, "polish 3: pet killing blows feed full-cycle kill cells")
+
+    -- v1 events without new v2 fields read cleanly by Rates.FromEvents
+    local stV1 = R.FromEvents({
+        { type = "kill", t = 100, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 15 },
+        { type = "kill", t = 138, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 14 },
+        { type = "pos", t = 145, char = "A", uiMapId = 1431, x = 0.5, y = 0.5 },
+        { type = "turnin", t = 150, char = "A", uiMapId = 1431, level = 23, questId = 226 },
+    })
+    ok(stV1.cells["kill:-1:normal"] and stV1.cells["kill:-1:normal"].n == 1,
+        "polish 4b: v2 Rates.FromEvents reads legacy v1 events cleanly without rewriting")
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

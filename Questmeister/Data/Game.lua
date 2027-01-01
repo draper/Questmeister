@@ -319,7 +319,7 @@ end
 -- One kill, logged at once. source is "party" (our own killing blow, with the mob's GUID) or
 -- "line" (the kill XP chat line, with the mob's name). The same kill seen by both sources is
 -- logged once: the second source only fills in what the first did not know.
-local function killed(source, guid, name)
+local function killed(source, guid, name, isPet)
     local now = G.Now()
     local k = G.lastKill
     if k and G.lastKillAt and now - G.lastKillAt <= G.XP_LAG and G.lastKillSource ~= source
@@ -342,7 +342,7 @@ local function killed(source, guid, name)
         if dt > 0 and dt <= G.KILL_GAP then cyc = math.floor(dt * 100 + 0.5) / 100 end
     end
     local ev = { mobId = mobId, mobLevel = info.level or (mobId and mobLevelOf(mobId)), rank = info.rank,
-                 killSeconds = killSeconds(now), cycleSeconds = cyc, uiMapId = curMap }
+                 killSeconds = killSeconds(now), cycleSeconds = cyc, uiMapId = curMap, pet = isPet and true or nil }
     if not guid and name then
         local seen = names[name]
         if seen and now - seen.at <= G.NAME_LAG then
@@ -368,13 +368,15 @@ local function partyKill(attackerGUID, targetGUID)
     local attacker, target = str(attackerGUID), str(targetGUID)
     if not attacker or not target then return end
     if not string.match(target, "^Creature") then return end
+    local isPet = false
     if attacker ~= G.playerGuid then
-        -- A pet's killing blow: its XP line right after is not counted as our kill.
-        if attacker == str(safe(UnitGUID, "pet")) then G.petKillAt = G.Now() end
-        return
+        if attacker ~= str(safe(UnitGUID, "pet")) then return end
+        isPet = true
+        G.petKillAt = G.Now()
     end
-    if str(safe(UnitGUID, "target")) == target then remember("target") end
-    killed("party", target)
+    if str(safe(UnitGUID, "target")) == target then remember("target")
+    elseif isPet and str(safe(UnitGUID, "pettarget")) == target then remember("pettarget") end
+    killed("party", target, nil, isPet)
 end
 
 -- The kill XP chat line, matched against the client's own format strings (COMBATLOG_XPGAIN_*),
@@ -697,6 +699,33 @@ end
 
 -- Movement form from read-only client state: ghost, flight, transport (boat/zeppelin), mount,
 -- speed aura (cheetah/pack/wolf/travel/sprint), or walk.
+-- Scans helpful player auras once per UNIT_AURA / mount change and caches the movement form
+-- so the 5-second position ticker stays O(1).
+function G.RefreshMoveAura()
+    local found
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local a = safe(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if type(a) ~= "table" then break end
+            local id = num(a.spellId)
+            local name = str(a.name)
+            local code = (id and SPEED_AURA_BY_ID[id]) or (name and SPEED_AURA_BY_NAME[string.lower(name)])
+            if code then found = code break end
+        end
+    elseif type(UnitBuff) == "function" then
+        for i = 1, 40 do
+            local name, _, _, _, _, _, _, _, _, spellId = safe(UnitBuff, "player", i)
+            if not name then break end
+            local id = num(spellId)
+            local sname = str(name)
+            local code = (id and SPEED_AURA_BY_ID[id]) or (sname and SPEED_AURA_BY_NAME[string.lower(sname)])
+            if code then found = code break end
+        end
+    end
+    G.cachedAuraForm = found
+    return found
+end
+
 function G.MoveForm()
     if safe(UnitIsGhost, "player") == true or safe(UnitIsDeadOrGhost, "player") == true then
         return "ghost"
@@ -710,24 +739,8 @@ function G.MoveForm()
     if safe(IsMounted) == true then
         return "mount"
     end
-    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
-        for i = 1, 40 do
-            local a = safe(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-            if type(a) ~= "table" then break end
-            local id = num(a.spellId)
-            local name = str(a.name)
-            local code = (id and SPEED_AURA_BY_ID[id]) or (name and SPEED_AURA_BY_NAME[string.lower(name)])
-            if code then return code end
-        end
-    elseif type(UnitBuff) == "function" then
-        for i = 1, 40 do
-            local name, _, _, _, _, _, _, _, _, spellId = safe(UnitBuff, "player", i)
-            if not name then break end
-            local id = num(spellId)
-            local sname = str(name)
-            local code = (id and SPEED_AURA_BY_ID[id]) or (sname and SPEED_AURA_BY_NAME[string.lower(sname)])
-            if code then return code end
-        end
+    if G.cachedAuraForm then
+        return G.cachedAuraForm
     end
     local speed = num(safe(GetUnitSpeed, "player"))
     if speed and speed > 14 then
@@ -956,6 +969,7 @@ local handlers = {
         zoneCheck()
         if G.started then pcall(G.RefreshTaxi) end
         if G.started then pcall(G.RefreshFaction) end
+        pcall(G.RefreshMoveAura)
     end,
     PLAYER_LOGOUT = function()
         if G.started then
@@ -1002,6 +1016,8 @@ local handlers = {
     MERCHANT_SHOW = merchantShow,
     MERCHANT_CLOSED = merchantClosed,
     CHARACTER_POINTS_CHANGED = function() pcall(G.RefreshStamps) end,
+    UNIT_AURA = function(unit) if unit == "player" then pcall(G.RefreshMoveAura) end end,
+    PLAYER_MOUNT_DISPLAY_CHANGED = function() pcall(G.RefreshMoveAura) end,
     QUEST_ACCEPTED = function(a, b)
         local qid = num(b) or num(a)
         if not qid then return end
