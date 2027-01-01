@@ -368,12 +368,29 @@ end
 ok(not dup, "no edge is listed twice")
 
 
--- ---------------------------------------------------------------- off-route chat (0.2.6.9)
+-- ---------------------------------------------------------------- silent off-route replanning
 local function put(x, y)
     pos.map, pos.mx, pos.my = 1437, x / 100, y / 100
 end
 local function plain(l)
     return (l:gsub("^|cff88ccffQuestmeister|r ", ""))
+end
+local replans = {}
+local planStarts = {}
+local planLeg, plan = G.planLeg, G.plan
+G.plan = function(from, to, opts)
+    if G.st and to == G.st.stops[G.st.idx] then
+        planStarts[#planStarts + 1] = { map = from.map, x = from.x, y = from.y }
+    end
+    return plan(from, to, opts)
+end
+G.planLeg = function(...)
+    planStarts = {}
+    planLeg(...)
+    replans[#replans + 1] = {
+        from = planStarts[1], map = pos.map, x = pos.mx, y = pos.my,
+        path = G.st.path, stop = G.st.stops[G.st.idx],
+    }
 end
 -- Walk a zigzag that drifts off the road and back, calling Check each time, and collect chat.
 local function walk(points)
@@ -399,51 +416,50 @@ CHAT = {}
 G.Start({ { map = 1437, x = 0.39, y = 0.52, title = "Whelgar's Excavation", verb = "questing" } }, { title = "Whelgar's Excavation", qid = 1 })
 ok(#CHAT == 0, "restarting the same next step does not print the distance again")
 CHAT = {}
+replans = {}
 local said = walk(ZIGZAG)
-io.write("off-route walk chat:\n")
-for _, l in ipairs(said) do io.write("   ", l, "\n") end
-ok(#said >= 1, "going off the route prints a notice (" .. #said .. " line(s))")
-ok(#said <= 2, "the off-route notice is at most two lines (" .. #said .. ")")
-local bad = 0
-for _, l in ipairs(said) do
-    if not l:match("^Off route, new route from here%. Next step: .+%.$") then bad = bad + 1 end
-    if l:match("off the route, new route from here%.$") then bad = bad + 1 end
+ok(#said == 0, "going off the route prints nothing (" .. #said .. " line(s))")
+ok(#replans >= 2, "going off the route replans automatically, including repeated deviations (" .. #replans .. ")")
+local correct = #replans > 0
+for _, r in ipairs(replans) do
+    local f = r.from
+    if not (f and f.map == r.map and f.x == r.x and f.y == r.y and r.path and #r.path > 0
+            and r.stop and r.stop.title == "Whelgar's Excavation") then
+        correct = false
+    end
 end
-ok(bad == 0, "each notice is one line: 'Off route, new route from here. Next step: <step and destination>.'")
-local hasDest = true
-for _, l in ipairs(said) do
-    if not l:match("Wetlands") then hasDest = false end
-end
-ok(hasDest, "the notice names the destination zone")
-local dup = false
-for i = 2, #said do
-    if said[i] == said[i - 1] then dup = true end
-end
-ok(not dup, "the same notice is never printed twice in a row")
+ok(correct, "each automatic replan starts from the player's position and keeps the destination")
 
--- Standing still off the route: no repeat.
+-- Standing still off the route: no chat.
 CHAT = {}
 for _ = 1, 6 do G.Check("tick") end
 ok(#CHAT == 0, "standing still off the route prints nothing more (" .. #CHAT .. ")")
 
--- The next step changes (objective done, new stop): a new notice is allowed.
-CHAT = {}
+-- A different next step does not bring back an automatic off-route notice.
 local st = G.st
-st.straySaid = nil
-G.strayNotice()
-local first = CHAT[1]
-G.strayNotice()
-ok(#CHAT == 1 and first ~= nil, "strayNotice prints once, then stays quiet for the same text")
+st.title = "Another quest"
 CHAT = {}
-st.reached = true
-G.strayNotice()
-ok(#CHAT <= 1, "a changed next step gives at most one more line")
-st.reached = nil
+put(10.5, 59.5)
+G.planLeg()
+CHAT = {}
+replans = {}
+local quieter = walk({ { 22, 56 }, { 30, 50 }, { 35, 42 } })
+ok(#replans >= 1, "a changed step still replans automatically when the player goes off route")
+ok(#CHAT == 0 and #quieter == 0, "a changed step does not print an off-route notice")
+
+-- A replan the player asks for still confirms it.
+CHAT = {}
+replans = {}
+G.Command("replan")
+ok(#replans == 1 and #CHAT == 1 and plain(CHAT[1]) == "route planned again from here.",
+    "/questmeister nav replan still plans again and confirms it in chat")
+G.planLeg, G.plan = planLeg, plan
 
 -- Errors are untouched.
 local gsrc = io.open(REPO .. "/Questmeister/Guide.lua"):read("*a")
 ok(gsrc:match('P%("guide error: "') ~= nil and gsrc:match('P%("live update stopped after an error: "') ~= nil, "the two guide error messages are unchanged")
 ok(gsrc:match('P%("off the route, new route from here%."%)') == nil, "the old bare off-route line is gone")
+ok(gsrc:find("Off route, new route from here", 1, true) == nil, "the off-route chat notice is gone")
 
 io.write("RESULT passed=", passed, " failed=", failed, "\n")
 if failed > 0 then

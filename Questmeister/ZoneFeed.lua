@@ -622,17 +622,26 @@ function ZF.zoneFeedScore(entry, ctx)
         end
     end
     local g = f.giver
-    if not (g and g.uiMapId and g.x and g.y) then
+    -- The Pendant of Myzrael has no single drop spot. List it in the current zone
+    -- while the player holds it, without creating a pickup location.
+    local heldWithoutSpot = qid == 635 and f.itemStarted and f.sourceItemId
+        and (ctx.zoneArea or ctx.uiMap) and ZF.starterItemCount(f.sourceItemId, ctx) > 0
+    if not heldWithoutSpot and not (g and g.uiMapId and g.x and g.y) then
         return nil, "no giver location in Questmeister data"
     end
-    local giver = {
-        uiMapId = g.uiMapId,
-        map = g.uiMapId,
-        x = g.x * 100,
-        y = g.y * 100,
-        name = g.name or g.actor,
-    }
-    local zone = g.uiMapId or f.questZone or entry.zone
+    local giver, zone
+    if heldWithoutSpot then
+        zone = ctx.zoneArea or ctx.uiMap
+    else
+        giver = {
+            uiMapId = g.uiMapId,
+            map = g.uiMapId,
+            x = g.x * 100,
+            y = g.y * 100,
+            name = g.name or g.actor,
+        }
+        zone = g.uiMapId or f.questZone or entry.zone
+    end
     local tag = f.tag
     if (tag == "dungeon" or tag == "raid") and not dungeonQuestsIncluded() then
         return nil, "dungeon or raid quest (Include dungeon and raid quests is off)"
@@ -650,7 +659,10 @@ function ZF.zoneFeedScore(entry, ctx)
         end
     end
     local here = zone and ctx.uiMap and zone == ctx.uiMap
-    local travel, travelHow = ZF.travelMinutes(ctx, g.uiMapId, g.x, g.y)
+    local travel, travelHow = 0, "here"
+    if not heldWithoutSpot then
+        travel, travelHow = ZF.travelMinutes(ctx, g.uiMapId, g.x, g.y)
+    end
     if travelHow == "guess" and here then
         travel = 2
     end

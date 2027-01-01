@@ -5,6 +5,7 @@ QM.Data = QM.Data or {}
 QM.Data.Gen = QM.Data.Gen or {}
 QM.Data.Gen.Zones = QM.Data.Gen.Zones or {}
 QM.Data.Gen.Zones[1417] = {
+[635]="35|30|1417||1417:62.5:33.8||||1350|yes|35|Crystal in the Mountains|Find the crystal from your vision.|AH||||||",
 [636]="35|30|1417|||||||no|35|Legends of the Earth|Find the Shards of Myzrael.|AH||||||",
 [637]="30|25|1455|1417:44.4:92.9|1455:63.8:67.7|||2695|2450|yes|30|Sully Balloo's Letter|Deliver Sully Balloo's Letter to Sara Balloo.|A|Human,Dwarf,NightElf,Gnome|||||",
 [639]="37|32|1417|1417:73.8:33.9|1417:73.8:33.9|1@1417:26.4:60|2703|2703|2850|yes|37|Sigil of Strom|Get the Sigil of Strom for Zengu in Hammerfall.|H|Orc,Scourge,Tauren,Troll||638|||elite",

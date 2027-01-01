@@ -596,7 +596,7 @@ guideSrcFile:close()
 ok(guideSrc:find("G.lastAnnouncedStep ~= line", 1, true) ~= nil,
     "Next step chat prints only when the step changes")
 
-ok(tocText:find("## Version: 0.3.5.1", 1, true) ~= nil, "toc version stays 0.3.5.1")
+ok(tocText:find("## Version: 0.3.5.2", 1, true) ~= nil, "toc version stays 0.3.5.2")
 ok(tocText:find("\nGuideMe.lua\nTwinmapBridge.lua", 1, true) ~= nil, "toc loads GuideMe.lua before TwinmapBridge.lua")
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

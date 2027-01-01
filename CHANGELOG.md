@@ -1,3 +1,22 @@
+## Questmeister 0.3.5.2
+
+This update adds a pickup note for Bodyguard for Hire, fixes when Crystal in the Mountains appears, and stops Questmeister from printing a chat message each time it automatically replans your route.
+
+**Important: fully quit and restart World of Warcraft after installing this update. A /reload is not enough, because this release adds a new addon file.**
+
+### What is new
+
+- **Bodyguard for Hire:** the compass, quest tooltips, and Twinmap now explain that Cork Gizelton travels with his caravan in Desolace and offers this quest only while his caravan is stopped east of Kormek's Hut. If the road is empty, wait for him there.
+
+### Fixes
+
+- **Crystal in the Mountains:** this quest no longer appears as a pickup at Kolkar Village. It stays out of Pick Up until you have the Pendant of Myzrael in your bags. Once you use the pendant, Questmeister guides you to the turn-in in Arathi Highlands.
+- **Off-route chat:** leaving your route no longer prints "Off route, new route from here" in chat. Questmeister still finds a new route automatically from where you are.
+
+### Install
+
+Extract the Questmeister folder into World of Warcraft/_forever_/Interface/AddOns, then fully quit and restart the game.
+
 ## Questmeister 0.3.5.1
 
 The Twinmap panel now starts with the next step, keeps one lane at a time, and lets each zone fold. The second-screen map keeps one route line to the current step.

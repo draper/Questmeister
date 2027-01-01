@@ -27,7 +27,7 @@ end
 
 local toc = readAll(REPO .. "/Questmeister/Questmeister.toc") or ""
 ok(toc:find("## OptionalDeps: TwinmapForever", 1, true) ~= nil, "toc lists OptionalDeps TwinmapForever")
-ok(toc:find("## Version: 0.3.5.1", 1, true) ~= nil, "toc version stays 0.3.5.1")
+ok(toc:find("## Version: 0.3.5.2", 1, true) ~= nil, "toc version stays 0.3.5.2")
 ok(toc:find("## IconTexture: Interface\\AddOns\\Questmeister\\qm-crest-64", 1, true) ~= nil,
     "toc IconTexture stays on the Questmeister crest")
 local last
