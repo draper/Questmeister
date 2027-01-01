@@ -6,15 +6,17 @@ local _, QM = ...
 QM.Data = QM.Data or {}
 
 local H = {
-    EVENT_CAP = 5000,       -- session events kept; the oldest tenth goes when full
+    EVENT_CAP = 5000,       -- recent session events kept; older chunks compact into archivedCells
+    COMPACT_BATCH = 500,    -- events folded into archivedCells per compaction pass
     ABANDON_CAP = 500,      -- abandoned quest ids kept per character
     POS_SECS = 5,           -- seconds between kept positions
     POS_MOVE = 0.002,       -- map fraction a position must move to be kept
     PROGRESS_SHARE = 0.75,  -- part of a tick for quests that progressed (starting value)
+    VERSION = 2,
     TYPES = {
-        accept = 1, progress = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
+        accept = 1, progress = 1, complete = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
         zone = 1, level = 1, bag = 1, vendor = 1, rested = 1, pos = 1, leg = 1, stall = 1,
-        login = 1, logout = 1,
+        login = 1, logout = 1, plan = 1, xp = 1, loot = 1,
     },
 }
 QM.Data.History = H
@@ -25,7 +27,11 @@ function H.Attach(store)
     if type(store.events) ~= "table" then store.events = {} end
     if type(store.abandoned) ~= "table" then store.abandoned = {} end
     if type(store.completed) ~= "table" then store.completed = {} end
-    store.version = 1
+    if type(store.archivedCells) ~= "table" then store.archivedCells = {} end
+    if type(store.archivedCount) ~= "number" then store.archivedCount = 0 end
+    if type(store.openQuests) ~= "table" then store.openQuests = {} end
+    if type(store.playClock) ~= "table" then store.playClock = {} end
+    store.version = H.VERSION
     return store
 end
 
@@ -72,16 +78,53 @@ function H.Split(dt, quests)
     return out
 end
 
--- Appends one SessionEvent. Drops the oldest tenth when the list is full.
-function H.Record(store, ev)
+-- Compacts the oldest batch of events into store.archivedCells before removing them from
+-- store.events, so rate statistics learned from earlier sessions are never lost when the rolling
+-- event window advances.
+function H.Compact(store, drop, rates)
+    if type(store) ~= "table" or type(store.events) ~= "table" then return 0 end
+    local list = store.events
+    drop = tonumber(drop) or math.max(1, math.floor(H.EVENT_CAP / 10))
+    if drop > #list then drop = #list end
+    if drop <= 0 then return 0 end
+    rates = rates or (QM.Data and QM.Data.Rates)
+    if type(rates) == "table" and type(rates.NewState) == "function" and type(rates.Feed) == "function" then
+        store.archivedCells = type(store.archivedCells) == "table" and store.archivedCells or {}
+        local state = rates.NewState(store.archivedCells)
+        if type(store.compactCarry) == "table" then
+            state.lastT = store.compactCarry.lastT or state.lastT
+            state.lastKill = store.compactCarry.lastKill or state.lastKill
+            state.lastKillMap = store.compactCarry.lastKillMap or state.lastKillMap
+            state.where = store.compactCarry.where or state.where
+            state.dead = store.compactCarry.dead or state.dead
+        end
+        for i = 1, drop do
+            rates.Feed(state, list[i])
+        end
+        store.archivedCells = state.cells
+        store.compactCarry = {
+            lastT = state.lastT,
+            lastKill = state.lastKill,
+            lastKillMap = state.lastKillMap,
+            where = state.where,
+            dead = state.dead,
+        }
+    end
+    local kept = {}
+    for i = drop + 1, #list do kept[#kept + 1] = list[i] end
+    store.events = kept
+    store.archivedCount = (tonumber(store.archivedCount) or 0) + drop
+    return drop
+end
+
+-- Appends one SessionEvent. Compacts the oldest batch into archivedCells when the rolling window fills.
+function H.Record(store, ev, rates)
     if type(store) ~= "table" or type(ev) ~= "table" or not H.TYPES[ev.type] then return false end
     local list = store.events
     list[#list + 1] = ev
     if #list > H.EVENT_CAP then
-        local drop = math.floor(H.EVENT_CAP / 10)
-        local kept = {}
-        for i = drop + 1, #list do kept[#kept + 1] = list[i] end
-        store.events = kept
+        local drop = math.max(1, math.floor(H.EVENT_CAP / 10))
+        H.Compact(store, drop, rates)
     end
     return true
 end

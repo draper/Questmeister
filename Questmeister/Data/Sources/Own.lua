@@ -87,19 +87,141 @@ local function decodeSpot(raw, npcId, fallbackMap)
     }
 end
 
-local function decodeObjectives(questId, raw, objText)
+local function hasWord(s, words)
+    for i = 1, #words do
+        if s:find("[^%a]" .. words[i] .. "[^%a]") then return true end
+    end
+    return false
+end
+
+local function hasPhrase(s, phrases)
+    for i = 1, #phrases do
+        if s:find(phrases[i], 1, true) then return true end
+    end
+    return false
+end
+
+local KILL_WORDS = {
+    "kill", "slay", "defeat", "eliminate", "exterminate", "cull", "assassinate",
+    "vanquish", "behead", "purge", "hunt", "slaughter", "dispatch",
+}
+local DESTROY_OBJ_WORDS = {
+    "crate", "crates", "barrel", "barrels", "totem", "totems", "crystal", "crystals",
+    "altar", "altars", "idol", "idols", "banner", "banners", "egg", "eggs", "supply",
+    "supplies", "catapult", "catapults", "wagon", "wagons", "cannon", "cannons",
+    "machine", "machines", "brazier", "braziers", "pylon", "pylons",
+}
+local USE_WORDS = {
+    "throw", "use", "plant", "place", "light", "burn", "blow", "ring", "drink",
+    "cast", "activate", "summon", "pour", "sprinkle", "signal", "apply", "imbue", "douse",
+}
+local COLLECT_WORDS = {
+    "collect", "gather", "obtain", "bring", "find", "retrieve", "recover", "loot",
+    "harvest", "plunder", "fetch", "wants", "acquire", "steal", "salvage",
+}
+local MOB_DROP_WORDS = {
+    "hide", "hides", "skin", "skins", "pelt", "pelts", "fur", "furs", "ear", "ears",
+    "head", "heads", "skull", "skulls", "fang", "fangs", "claw", "claws", "eye", "eyes",
+    "meat", "snout", "snouts", "mane", "manes", "tusk", "tusks", "tail", "tails",
+    "wing", "wings", "feather", "feathers", "scale", "scales", "heart", "hearts",
+    "liver", "livers", "blood", "ichor", "venom", "gland", "glands", "tooth", "teeth",
+    "horn", "horns", "hoof", "hooves", "pouch", "pouches", "collar", "collars",
+    "bandana", "bandanas", "medallion", "medallions", "insignia", "insignias",
+    "knife", "knives", "blade", "blades", "bounty", "trophy", "trophies",
+    "emblem", "emblems", "badge", "badges", "signet", "signets", "crest", "crests",
+    "brooch", "plume", "plumes", "shell", "shells", "carapace", "carapaces", "chitin",
+    "paw", "paws", "beak", "beaks", "talon", "talons", "rib", "ribs", "bone", "bones",
+    "marrow", "organ", "organs", "brain", "brains", "tongue", "tongues", "whisker", "whiskers",
+    "quill", "quills", "bristle", "bristles", "flesh", "haunch", "flank", "shank", "loin",
+    "gizzard", "gizzards", "sac", "sacs", "essence", "essences", "slain", "killed", "corpse",
+    "overseer", "overseers", "enforcer", "enforcers", "matriarch", "matriarchs",
+    "patriarch", "patriarchs", "bandit", "bandits", "gnoll", "gnolls", "murloc", "murlocs",
+    "kobold", "kobolds", "wolf", "wolves", "bear", "bears", "boar", "boars",
+    "spider", "spiders", "raptor", "raptors", "centaur", "centaurs", "troll", "trolls",
+    "ogre", "ogres", "orc", "orcs", "worg", "worgs", "crocolisk", "crocolisks",
+    "wendigo", "wendigos", "quilboar", "quilboars", "harpy", "harpies", "naga",
+    "satyr", "satyrs", "whelp", "whelps", "drake", "drakes", "basilisk", "basilisks",
+    "hyena", "hyenas", "lion", "lions", "tiger", "tigers", "panther", "panthers",
+    "gorilla", "gorillas", "yeti", "yetis", "giant", "giants", "elemental", "elementals",
+    "golem", "golems", "skeleton", "skeletons", "ghoul", "ghouls", "zombie", "zombies",
+    "defias", "syndicate", "scarlet", "witherbark", "dragonmaw", "pirate", "pirates",
+}
+local OBJECT_WORDS = {
+    "trap", "traps", "crate", "crates", "chest", "chests", "barrel", "barrels",
+    "basket", "baskets", "sack", "sacks", "herb", "herbs", "flower", "flowers",
+    "mushroom", "mushrooms", "fungus", "kelp", "moss", "berry", "berries",
+    "pumpkin", "pumpkins", "ore", "vein", "crystal", "crystals", "water",
+    "wood", "lumber", "plank", "planks", "stone", "rock", "statue", "tablet",
+    "tome", "book", "scroll", "ledger", "manifest", "letter", "note", "journal",
+    "diary", "shipment", "supplies", "supply", "cargo", "goods", "tools", "parts",
+    "gears", "wreckage", "debris", "relic", "artifact", "vase", "urn", "casket", "coffer",
+}
+local EXPLORE_WORDS = { "explore", "discover", "scout", "investigate", "survey", "chart", "locate" }
+local EVENT_WORDS = { "escort", "protect", "defend", "survive", "guard", "accompany" }
+local TALK_WORDS = { "speak", "talk", "deliver", "report", "meet", "inform", "ask", "visit", "consult", "greet" }
+
+-- Classifies a quest's objective text into a canonical objective type and whether it drops from mobs.
+function Own.ClassifyObjective(objText, name, tag)
+    local raw = (type(objText) == "string" and objText ~= "") and objText
+                or (type(name) == "string" and name ~= "" and name) or nil
+    if not raw then return "other", false end
+    local s = " " .. string.lower(raw) .. " "
+    if hasWord(s, KILL_WORDS) or hasPhrase(s, { "wipe out", "put an end to" }) then
+        return "monster", true
+    end
+    if hasWord(s, { "destroy" }) then
+        if hasWord(s, DESTROY_OBJ_WORDS) then return "object", false end
+        return "monster", true
+    end
+    if hasWord(s, USE_WORDS) then
+        return "spell", false
+    end
+    if hasWord(s, COLLECT_WORDS) then
+        if hasWord(s, MOB_DROP_WORDS) or hasPhrase(s, { "venture co" }) then
+            return "item", true
+        end
+        if hasWord(s, OBJECT_WORDS) or hasPhrase(s, { "from traps", "from crates", "from chests", "from boxes", "from barrels" }) then
+            return "object", false
+        end
+        return "item", false
+    end
+    if hasWord(s, EVENT_WORDS) then
+        return "event", false
+    end
+    if hasWord(s, EXPLORE_WORDS) then
+        return "explore", false
+    end
+    if hasWord(s, TALK_WORDS) or hasPhrase(s, { "return to " }) then
+        return "talk", false
+    end
+    return "other", false
+end
+
+local function decodeObjectives(questId, raw, objText, level, name, tag)
+    local objType, mobDrop = Own.ClassifyObjective(objText, name, tag)
+    local isDungeon = (tag == "dungeon" or tag == "raid") or nil
+    local isElite = (tag == "elite") or nil
     local list = {}
     if type(raw) == "string" and raw ~= "" then
         for item in raw:gmatch("[^;]+") do
             local ns, ms, xs, ys = item:match("^(%d+)@(%d+):([%d%.]+):([%d%.]+)$")
             local n, m, x, y = tonumber(ns), tonumber(ms), frac(xs), frac(ys)
             if n and m and x and y then
-                list[#list + 1] = {
+                local o = {
                     questId = questId,
                     n = n,
-                    type = "other",
+                    type = objType,
                     locations = { { uiMapId = m, x = x, y = y } },
+                    dungeon = isDungeon,
+                    elite = isElite,
                 }
+                if mobDrop and level then
+                    o.mobLevelMin = level
+                    o.mobLevelMax = level
+                    o.targetIds = { "q" .. tostring(questId) .. ":" .. tostring(n) }
+                    if objType == "item" then o.mobDrop = true end
+                end
+                list[#list + 1] = o
             end
         end
     end
@@ -107,13 +229,22 @@ local function decodeObjectives(questId, raw, objText)
         if #list > 0 then
             list[1].text = objText
         else
-            list[1] = {
+            local o = {
                 questId = questId,
                 n = 1,
-                type = "other",
+                type = objType,
                 text = objText,
                 locations = {},
+                dungeon = isDungeon,
+                elite = isElite,
             }
+            if mobDrop and level then
+                o.mobLevelMin = level
+                o.mobLevelMax = level
+                o.targetIds = { "q" .. tostring(questId) .. ":1" }
+                if objType == "item" then o.mobDrop = true end
+            end
+            list[1] = o
         end
     end
     return list
@@ -154,7 +285,7 @@ function Own.Decode(questId, raw)
         xp = xp,
         giver = decodeSpot(f[4], giverNpc, (shard and shard > 0) and shard or nil),
         turnIn = decodeSpot(f[5], turnInNpc, questZone),
-        objectives = decodeObjectives(questId, f[6], objText),
+        objectives = decodeObjectives(questId, f[6], objText, level, name, str(f[20])),
         objectiveLines = objText,
         available = available,
         levelBand = levelBand,

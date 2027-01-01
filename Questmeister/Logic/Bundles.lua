@@ -167,11 +167,31 @@ function Bundles.ScoreSet(members, ctx)
         local f = s.facts
         local pick = (not s.inLog) and stopFor("pickup", f.giver, s.questId, s.after ~= nil) or nil
         local sites = {}
-        for _, item in ipairs(s.items or {}) do
-            local st = stopFor("site", item.site, s.questId)
+        local function addSite(loc)
+            local st = stopFor("site", loc, s.questId)
             if st then
                 sites[#sites + 1] = st
                 if pick then needs[st] = needs[st] or {} needs[st][#needs[st] + 1] = pick end
+            end
+        end
+        for _, item in ipairs(s.items or {}) do
+            addSite(item.site)
+        end
+        if not s.complete then
+            if type(s.openSites) == "table" and #s.openSites > 0 then
+                for _, loc in ipairs(s.openSites) do addSite(loc) end
+            elseif #sites == 0 and f and type(f.objectives) == "table" then
+                local ref = s.inLog and ctx.position or f.giver or ctx.position
+                local have = ctx.progress and ctx.progress[s.questId]
+                for i, o in ipairs(f.objectives) do
+                    if o.type ~= "reputation" then
+                        local k = tonumber(o.n) or i
+                        local got = have and tonumber(have[k]) or 0
+                        if not (o.count and got >= o.count) then
+                            addSite(E.SiteOf(o, ref))
+                        end
+                    end
+                end
             end
         end
         local turn = stopFor("turnin", f.turnIn, s.questId, s.after ~= nil)

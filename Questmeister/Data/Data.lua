@@ -58,7 +58,7 @@ function D.Start(env)
     env = env or {}
     D.env = env
     env.store = QM.Data.History.Attach(env.store)
-    D.rates = QM.Data.Rates.FromEvents(env.store.events)
+    D.rates = QM.Data.Rates.FromEvents(env.store.events, env.store.archivedCells, env.store.compactCarry)
     local p = port()
     local function on(name, fn) D.tokens[#D.tokens + 1] = p.Subscribe(name, fn) end
 
@@ -70,22 +70,33 @@ function D.Start(env)
             return
         end
         local facts, missing = {}, {}
-        local log
+        local log, logTypes
         for _, id in ipairs(q and q.questIds or {}) do
             local f = Own.Facts(id)
             if f then
-                -- Objective counts ("8 of these") come from the quest log when the quest is in it.
-                if log == nil then log = D.LogCounts() end
+                -- Objective counts and types come from the quest log when the quest is in it.
+                if log == nil then log, logTypes = D.LogObjectives() end
                 local need = log[id]
+                local types = logTypes and logTypes[id]
                 local guessed = false
                 if not need then need, guessed = D.QuestCounts(id, f) end
-                if need then
+                if not types then types = D.QuestTypes(id) end
+                if need or types then
                     for i, o in ipairs(f.objectives or {}) do
                         -- Match by the objective's own number: some quests skip numbers (1 and 3).
                         local k = tonumber(o.n) or i
-                        if need[k] and (not o.count or (o.countGuessed and not guessed)) then
+                        if need and need[k] and (not o.count or (o.countGuessed and not guessed)) then
                             o.count = need[k]
                             o.countGuessed = guessed or nil
+                        end
+                        local lt = types and types[k]
+                        if type(lt) == "string" and lt ~= "" and lt ~= "other" then
+                            o.type = lt
+                            if (lt == "monster" or lt == "killcredit") and not o.mobLevelMin and f.level then
+                                o.mobLevelMin = f.level
+                                o.mobLevelMax = f.level
+                                o.targetIds = o.targetIds or { "q" .. tostring(id) .. ":" .. tostring(k) }
+                            end
                         end
                     end
                 end
@@ -180,6 +191,33 @@ function D.Start(env)
         if type(ev.t) == "number" then D.Record(ev) end
     end)
 
+    -- Plan pick and trip breakdown: logged automatically when the top pick or its numbers change.
+    local lastPlanSig
+    on("PlanTelemetrySave", function(pt)
+        if type(pt) ~= "table" then return end
+        local ids = {}
+        for i, id in ipairs(type(pt.pick) == "table" and pt.pick or {}) do ids[i] = tostring(id) end
+        local sig = table.concat(ids, ",") .. "|" .. tostring(math.floor((pt.xp or 0) + 0.5))
+                    .. "|" .. tostring(math.floor((pt.minutes or 0) * 10 + 0.5))
+                    .. "|" .. tostring(math.floor((pt.baseline or 0) + 0.5))
+        if sig == lastPlanSig then return end
+        lastPlanSig = sig
+        local ev = {
+            type = "plan",
+            pick = pt.pick,
+            xp = pt.xp,
+            mobXp = pt.mobXp,
+            minutes = pt.minutes,
+            travelMin = pt.travelMin,
+            objMin = pt.objMin,
+            stopsMin = pt.stopsMin,
+            riskMin = pt.riskMin,
+            baseline = pt.baseline,
+        }
+        if env.stamp then env.stamp(ev) end
+        if type(ev.t) == "number" then D.Record(ev) end
+    end)
+
     on("GuidePicksRead", function(q)
         local F = QM.Data.GuideFavor
         -- A populated public table is reported as "public-rows" so the optimizer treats it as
@@ -192,20 +230,41 @@ function D.Start(env)
     return env
 end
 
--- questId -> { need per objective } from the player's quest log.
-function D.LogCounts()
-    local out = {}
+-- questId -> { need per objective }, questId -> { type per objective } from the player's quest log.
+function D.LogObjectives()
+    local counts, types = {}, {}
     local api = D.env and D.env.playerApi
     local ok, rows = pcall(api and api.questLog or function() return {} end)
     for _, r in ipairs(ok and type(rows) == "table" and rows or {}) do
         local id = type(r) == "table" and tonumber(r.questID)
         if id and type(r.objectives) == "table" then
-            local need = {}
-            for i, o in ipairs(r.objectives) do need[tonumber(o["in" .. "dex"]) or i] = tonumber(o.need) end
-            out[id] = need
+            local need, tmap = {}, {}
+            for i, o in ipairs(r.objectives) do
+                local k = tonumber(o["in" .. "dex"]) or i
+                need[k] = tonumber(o.need)
+                if type(o.type) == "string" and o.type ~= "" then tmap[k] = o.type end
+            end
+            counts[id] = need
+            types[id] = tmap
         end
     end
-    return out
+    return counts, types
+end
+
+-- questId -> { need per objective } from the player's quest log.
+function D.LogCounts()
+    local counts = D.LogObjectives()
+    return counts
+end
+
+-- Objective types of a quest that is not in the log, when the game edge can read them.
+function D.QuestTypes(id)
+    local api = D.env and D.env.playerApi
+    if api and type(api.objectiveTypes) == "function" then
+        local ok, types = pcall(api.objectiveTypes, id)
+        if ok and type(types) == "table" then return types end
+    end
+    return nil
 end
 
 -- Objective counts of a quest that is not in the log (a pickup in reach): from the client's
@@ -236,7 +295,7 @@ end
 -- One play log entry: stored, folded into the rates, and announced.
 function D.Record(ev)
     local env = D.env
-    if not env or not QM.Data.History.Record(env.store, ev) then return false end
+    if not env or not QM.Data.History.Record(env.store, ev, QM.Data.Rates) then return false end
     if D.rates then QM.Data.Rates.Feed(D.rates, ev) end
     local p = port()
     p.Publish("TelemetryRecorded", ev)

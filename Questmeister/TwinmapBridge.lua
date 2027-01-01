@@ -1024,13 +1024,18 @@ local function estimateRows()
     return rows
 end
 
-local function estimateContext()
+local function estimateContext(qid, minutes)
     local level = NAV and NAV.stripState and NAV.stripState.level or 1
     if type(UnitLevel) == "function" then
         local ok, live = pcall(UnitLevel, "player")
         if ok and tonumber(live) then
             level = tonumber(live)
         end
+    end
+    local rested = 0
+    if type(GetXPExhaustion) == "function" then
+        local ok, r = pcall(GetXPExhaustion)
+        if ok and tonumber(r) then rested = tonumber(r) end
     end
     local inLog, complete, progress = {}, {}, {}
     for _, row in ipairs(estimateRows()) do
@@ -1046,18 +1051,92 @@ local function estimateContext()
         end
     end
     local pos = estimatePosition()
-    return {
+    local Port = QM.Data and QM.Data.Port
+    local Learn = QM.Logic and QM.Logic.Learn
+    local cells = (Port and Port.rates and type(Port.rates.cells) == "table") and Port.rates.cells or {}
+    if Learn and type(Learn.Cells) == "function" then
+        cells = Learn.Cells(cells)
+    end
+    local map = pos and pos.uiMapId or nil
+    local favorMap, favorActive = {}, false
+    local GF = QM.Data and QM.Data.GuideFavor
+    if GF and type(GF.Select) == "function" and qid then
+        local okG, rows = pcall(GF.Select, { qid }, level)
+        if okG and type(rows) == "table" then
+            for _, r in ipairs(rows) do
+                if type(r) == "table" and r.questId then favorMap[r.questId] = r end
+            end
+        end
+        favorActive = (GF.source == "private") or (GF.source == "public" and type(GF.rows) == "table" and #GF.rows > 0)
+    end
+    local charKey = QM.characterKey and select(2, pcall(QM.characterKey)) or nil
+    local class = type(UnitClass) == "function" and select(2, select(2, pcall(UnitClass, "player"))) or nil
+    local legMinutes = (qid and type(minutes) == "number" and minutes > 0) and { [qid] = minutes } or {}
+    local factors = {}
+    local ctx = {
         level = level,
+        rested = rested,
         inLog = inLog,
         complete = complete,
         progress = progress,
         position = pos,
-        uiMapId = pos and pos.uiMapId or nil,
-        cells = {},
+        uiMapId = map,
+        cells = cells,
+        who = { char = charKey, class = class },
         facts = {},
-        favor = {},
+        favor = favorMap,
+        favorActive = favorActive,
+        legMinutes = legMinutes,
         legCache = {},
     }
+    if Learn and type(Learn.Travel) == "function" then
+        ctx.travelFactor = function(uiMapId)
+            local key = uiMapId or 0
+            if not factors[key] then factors[key] = Learn.Travel(cells, uiMapId).value end
+            return factors[key]
+        end
+    end
+    if Learn and type(Learn.Deaths) == "function" then
+        ctx.deathRate = Learn.Deaths(cells, map, level).value
+    end
+    return ctx
+end
+
+local function enrichFacts(qid, facts)
+    local Port = QM.Data and QM.Data.Port
+    if not (Port and type(facts) == "table") then return facts end
+    local need, types
+    if type(Port.LogObjectives) == "function" then
+        local lc, lt = Port.LogObjectives()
+        need, types = lc and lc[qid], lt and lt[qid]
+    end
+    local guessed = false
+    if not need and type(Port.QuestCounts) == "function" then
+        need, guessed = Port.QuestCounts(qid, facts)
+    end
+    if not types and type(Port.QuestTypes) == "function" then
+        types = Port.QuestTypes(qid)
+    end
+    if need or types then
+        for i, o in ipairs(facts.objectives or {}) do
+            local k = tonumber(o.n) or i
+            if need and need[k] and (not o.count or (o.countGuessed and not guessed)) then
+                o.count = need[k]
+                o.countGuessed = guessed or nil
+            end
+            local lt = types and types[k]
+            if type(lt) == "string" and lt ~= "" and lt ~= "other" then
+                o.type = lt
+                if (lt == "monster" or lt == "killcredit") and not o.mobLevelMin and facts.level then
+                    o.mobLevelMin = facts.level
+                    o.mobLevelMax = facts.level
+                    o.targetIds = o.targetIds or { "q" .. tostring(qid) .. ":" .. tostring(k) }
+                end
+            end
+        end
+    end
+    if type(Port.StampFacts) == "function" then Port.StampFacts(facts) end
+    return facts
 end
 
 function Bridge.xpPerMin(qid, xp, minutes)
@@ -1065,27 +1144,39 @@ function Bridge.xpPerMin(qid, xp, minutes)
         return nil
     end
     qid = num(qid)
-    local Estimate = QM.Logic and QM.Logic.Estimate
+    minutes = tonumber(minutes)
+    local Opt = QM.Logic and QM.Logic.Optimizer
     local Own = QM.Data and QM.Data.Own
-    if qid and Estimate and type(Estimate.Quest) == "function" and Own and type(Own.Facts) == "function" then
-        local okF, facts = pcall(Own.Facts, qid)
-        if okF and type(facts) == "table" then
-            local ctx = estimateContext()
-            ctx.facts[qid] = facts
-            for _, row in ipairs(estimateRows()) do
-                local id = type(row) == "table" and num(row.questID or row.id)
-                if id == qid then
-                    ctx.progress[qid] = objectiveProgress(row, facts)
-                    break
-                end
-            end
-            local okS, score = pcall(Estimate.Quest, facts, ctx)
-            if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
-                return score.xpPerMin
-            end
+    local facts
+    if qid and Own and type(Own.Facts) == "function" then
+        local okF, f = pcall(Own.Facts, qid)
+        if okF and type(f) == "table" then
+            facts = enrichFacts(qid, f)
         end
     end
-    minutes = tonumber(minutes)
+    -- Single source: use the live optimizer's score (or its exact scoring context) first.
+    if qid and Opt and type(Opt.QuestRate) == "function" then
+        local okR, rate = pcall(Opt.QuestRate, qid, minutes, facts)
+        if okR and type(rate) == "number" and rate > 0 then
+            return rate
+        end
+    end
+    local Estimate = QM.Logic and QM.Logic.Estimate
+    if qid and facts and Estimate and type(Estimate.Quest) == "function" then
+        local ctx = estimateContext(qid, minutes)
+        ctx.facts[qid] = facts
+        for _, row in ipairs(estimateRows()) do
+            local id = type(row) == "table" and num(row.questID or row.id)
+            if id == qid then
+                ctx.progress[qid] = objectiveProgress(row, facts)
+                break
+            end
+        end
+        local okS, score = pcall(Estimate.Quest, facts, ctx)
+        if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
+            return score.xpPerMin
+        end
+    end
     if minutes and minutes > 0 then
         return xp / minutes
     end

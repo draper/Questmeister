@@ -225,7 +225,7 @@ end
 -- ------------------------------------------------------------------ objectives
 
 local CLIENT_TYPE = { monster = "monster", killcredit = "monster", item = "item", object = "object",
-                      spell = "event", event = "event" }
+                      spell = "event", event = "event", talk = "talk", explore = "event" }
 
 local function mobLevel(o, f)
     if o.mobLevelMin or o.mobLevelMax then
@@ -267,7 +267,7 @@ end
 -- secPerKill, secPerAction, seconds, mobLevel, elite, site, guess = { why... }, rate = RateEstimate }.
 -- Returns items and formula minutes when counts are unknown (today's formula for the rest).
 function Estimate.Work(f, ctx)
-    local items, formulaMin, why = {}, 0, {}
+    local items, formulaMin, why, openSites = {}, 0, {}, {}
     local L = ctx.level
     local have = ctx.progress and ctx.progress[f.questId]
     local ref = (ctx.inLog and ctx.inLog[f.questId]) and ctx.position or f.giver or ctx.position
@@ -279,6 +279,8 @@ function Estimate.Work(f, ctx)
             if not need then
                 formulaMin = formulaMin + 3
                 why["no objective count"] = true
+                local site = Estimate.SiteOf(o, ref)
+                if site then openSites[#openSites + 1] = site end
             elseif got < need then
                 local left = need - got
                 local M = mobLevel(o, f)
@@ -290,8 +292,9 @@ function Estimate.Work(f, ctx)
                                target = (o.targetIds and o.targetIds[1]) or ("q" .. f.questId .. ":" .. k),
                                site = Estimate.SiteOf(o, ref), spawnCount = o.spawnCount, guess = {} }
                 if fromMobs then
-                    local tk = Lr.ModelKillSeconds(gap, item.elite) + Estimate.SearchSeconds(o)
-                    item.search = Estimate.SearchSeconds(o)
+                    local search = Estimate.SearchSeconds(o)
+                    local tk = Lr.ModelKillSeconds(gap, item.elite) + search
+                    item.search = search
                     local drop = 1
                     if o.type == "item" then
                         drop = o.dropRate or Estimate.DROP
@@ -319,7 +322,7 @@ function Estimate.Work(f, ctx)
             end
         end
     end
-    return items, formulaMin, why
+    return items, formulaMin, why, openSites
 end
 
 -- Deaths per hour while doing one work item, and its risk minutes (6.5).
@@ -443,8 +446,8 @@ function Estimate.Quest(f, ctx)
         end
     end
     local questXp = Estimate.QuestXp(base, L, f.level)
-    local items, formulaMin, missing = {}, 0, {}
-    if not complete then items, formulaMin, missing = Estimate.Work(f, ctx) end
+    local items, formulaMin, missing, openSites = {}, 0, {}, {}
+    if not complete then items, formulaMin, missing, openSites = Estimate.Work(f, ctx) end
     for w in pairs(missing) do why[#why + 1] = w end
 
     -- Legs: player -> giver (routing's answer when Data had one) -> sites -> turn-in.
@@ -475,6 +478,15 @@ function Estimate.Quest(f, ctx)
         spreadSum = spreadSum + item.rate.spread * item.seconds
         tiers[#tiers + 1] = item.rate.tier
         for _, g in ipairs(item.guess) do why[#why + 1] = g end
+    end
+    for _, site in ipairs(openSites) do
+        if site and not seenSite[site] then
+            seenSite[site] = true
+            local m, how = Estimate.Leg(at, site, ctx)
+            travel = travel + m
+            legGuess = legGuess or how == "guess" or how == "other"
+            at = site
+        end
     end
     if f.turnIn then
         local m, how = Estimate.Leg(at, f.turnIn, ctx)
@@ -528,7 +540,8 @@ function Estimate.Quest(f, ctx)
         speeds = { tier = worst, n = 0, k = Logic.Learn.K },
         confidence = { spread = spread, guess = guess, why = why },
         xpPerMin = minutes > 0 and xp / minutes or 0,
-        items = items, inLog = inLog and true or false, complete = complete and true or false,
+        items = items, openSites = #openSites > 0 and openSites or nil,
+        inLog = inLog and true or false, complete = complete and true or false,
         formula = formulaOnly or nil,
     }
     for _, item in ipairs(items) do score.speeds.n = score.speeds.n + (item.rate.n or 0) end

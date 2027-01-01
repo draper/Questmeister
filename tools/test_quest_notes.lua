@@ -202,7 +202,7 @@ for _, b in ipairs(panel) do
         end
     end
 end
-check(pickRow and pickRow.note == "Active stop · #1 · ~20 min · 388 XP/min", "Twinmap Pick Up row keeps its stop, rank, time and rate", pickRow and pickRow.note)
+check(pickRow and pickRow.note == "Active stop · #1 · ~20 min · 107 XP/min", "Twinmap Pick Up row keeps its stop, rank, time and rate", pickRow and pickRow.note)
 check(#panel <= 30, "Twinmap panel stays within its block limit")
 
 local g = B.buildGuide()

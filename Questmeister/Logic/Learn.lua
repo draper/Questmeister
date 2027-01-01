@@ -107,7 +107,7 @@ end
 
 -- Model seconds per non-kill objective action by type (start values). Kill and item objectives
 -- take their model from the kill time and the drop rate (Logic/Estimate.lua).
-Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, none = 20, item = 4 }
+Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, explore = 20, none = 20, item = 4 }
 Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
 
 -- The calibrated speeds one estimate needs, as RateEstimates.

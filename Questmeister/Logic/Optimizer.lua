@@ -95,11 +95,13 @@ function Opt.FarmSpots(input, ctx)
                and M > E.GrayLevel(lv) and (o.type == "monster" or o.type == "killcredit" or o.type == "item") then
                 seen[key] = true
                 local loc = E.SiteOf(o, ctx.position)
-                local rate = E.FarmRate(M, false, ctx, o)
-                local leg, how = E.Leg(ctx.position, loc, ctx)
-                spots[#spots + 1] = { target = key, mobLevel = M, rate = rate, location = loc, legMin = leg, how = how,
-                                      name = o.text, where = input.zoneNames and loc and input.zoneNames[loc.uiMapId],
-                                      here = loc and loc.uiMapId == ctx.uiMapId }
+                if loc then
+                    local rate = E.FarmRate(M, false, ctx, o)
+                    local leg, how = E.Leg(ctx.position, loc, ctx)
+                    spots[#spots + 1] = { target = key, mobLevel = M, rate = rate, location = loc, legMin = leg, how = how,
+                                          name = o.text, where = input.zoneNames and loc and input.zoneNames[loc.uiMapId],
+                                          here = loc.uiMapId == ctx.uiMapId }
+                end
             end
         end
     end
@@ -325,9 +327,48 @@ function Opt.Compute(input)
     for _, x in ipairs(filtered) do plan.sunk[#plan.sunk + 1] = x.questId end
     plan.steps = L.Explain.Steps(plan)
     Opt.HubFirst(plan, scored, ctx)
+    plan.scores = estimated
     plan.order = {}
     for _, st in ipairs(plan.steps) do plan.order[#plan.order + 1] = st.questId end
+    Opt.lastPlan = plan
+    Opt.lastCtx = ctx
     return plan
+end
+
+-- Single source of XP/min for one quest: returns the latest optimizer plan's score when present,
+-- otherwise scores the quest under the latest optimizer context (learned cells, favor, rested,
+-- travel factor, death rate and candidate leg minutes).
+function Opt.QuestRate(questId, legMinutes, facts)
+    local plan = Opt.lastPlan
+    local s = plan and plan.scores and plan.scores[questId]
+    if type(s) == "table" and type(s.xpPerMin) == "number" and s.xpPerMin > 0 then
+        if not legMinutes or s.inLog then
+            return s.xpPerMin, s
+        end
+    end
+    local base = Opt.lastCtx
+    if not (base and type(facts) == "table") then return nil, nil end
+    local c = {}
+    for k, v in pairs(base) do c[k] = v end
+    c.legCache = {}
+    c.chainCache = {}
+    if legMinutes then
+        local lm = {}
+        for k, v in pairs(base.legMinutes or {}) do lm[k] = v end
+        lm[questId] = legMinutes
+        c.legMinutes = lm
+    end
+    if not (c.facts and c.facts[questId]) then
+        local fm = {}
+        for k, v in pairs(base.facts or {}) do fm[k] = v end
+        fm[questId] = facts
+        c.facts = fm
+    end
+    local score = L.Estimate.Quest(facts, c)
+    if type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
+        return score.xpPerMin, score
+    end
+    return nil, score
 end
 
 -- Hub pickup-first (0.2.7.44). Bundles are ranked and listed one after another, so the steps of the
@@ -449,6 +490,7 @@ function Opt.Run(trigger, sliced)
         L.Stall.Plan(Opt.watch, plan.xpPerMin)
         L.Stall.SetDry(Opt.watch, plan.dry)
     end
+    Opt.RecordPlan(plan)
     if on() and L.Audit then
         Opt.AuditPlan(input, plan)
     end
@@ -552,6 +594,25 @@ local function auditSave()
     if Opt.audit and Opt.port then Opt.port.Publish("AuditSave", { chars = Opt.audit.chars }) end
 end
 
+-- Automatically records each plan's top pick and time/XP breakdown (always on, no toggle).
+function Opt.RecordPlan(plan)
+    if not (Opt.port and type(plan) == "table") then return end
+    local top = (plan.picks and plan.picks[1]) or (plan.bundles and plan.bundles[1])
+    local bd = top and top.breakdown or {}
+    local function r2(v) return type(v) == "number" and math.floor(v * 100 + 0.5) / 100 or nil end
+    Opt.port.Publish("PlanTelemetrySave", {
+        pick = top and top.questIds or {},
+        xp = top and math.floor((top.xp or 0) + 0.5) or 0,
+        mobXp = math.floor((bd.mobXp or 0) + 0.5),
+        minutes = r2(top and top.minutes or 0),
+        travelMin = r2(bd.travelMin or 0),
+        objMin = r2(bd.objMin or 0),
+        stopsMin = r2(bd.stopMin or 0),
+        riskMin = r2(bd.riskMin or 0),
+        baseline = r2(plan.baselineXpPerMin or 0),
+    })
+end
+
 function Opt.AuditPlan(input, plan)
     Opt.AuditLoad()
     if not Opt.audit then return end
@@ -568,7 +629,7 @@ function Opt.AuditEvent(ev)
     if ev.type == "accept" and ev.questId then
         L.Audit.Accept(Opt.audit, key, ev.questId, ev.t)
     elseif ev.type == "turnin" and ev.questId then
-        L.Audit.TurnIn(Opt.audit, key, ev.questId, ev.t, ev.xp, on())
+        L.Audit.TurnIn(Opt.audit, key, ev.questId, ev.t, ev.xp, on(), ev.loggedInSeconds)
     elseif ev.type == "abandon" and ev.questId then
         L.Audit.Char(Opt.audit, key).open[ev.questId] = nil
     else
@@ -764,13 +825,15 @@ function Audit.Xp(a, key, amount, engineOn)
 end
 
 -- A turn-in: actual XP and minutes against the prediction, when there was one.
-function Audit.TurnIn(a, key, questId, at, xp, engineOn)
+function Audit.TurnIn(a, key, questId, at, xp, engineOn, loggedInSeconds)
     local c = Audit.Char(a, key)
     local o = c.open[questId]
     local p = (o and o.pred) or (c.pred and c.pred[questId])
     local from = o and o.at or (p and p.at)
+    local loggedMin = type(loggedInSeconds) == "number" and loggedInSeconds >= 0 and (loggedInSeconds / 60) or nil
+    local wallMin = (from and at) and math.max(0, (at - from) / 60) or nil
     local row = { questId = questId, at = at, xp = xp, on = engineOn == true,
-                  minutes = (from and at) and math.max(0, (at - from) / 60) or nil,
+                  minutes = loggedMin or wallMin, wallMinutes = wallMin,
                   picked = p ~= nil, name = p and p.name or nil,
                   predXp = p and p.xp or nil, predMin = p and p.minutes or nil,
                   why = p and table.concat(p.why or {}, ", ") or nil }

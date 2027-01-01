@@ -53,7 +53,8 @@ S.Objective = {
     mobLevelMin = "number?", mobLevelMax = "number?", elite = "boolean?", spawnCount = "number?",
     itemId = "number?", itemSources = "number?", itemStarts = "number?",
     spawnSpacing = "number?", spawnSpacingMap = "number?", spawnRef = "table?", spawnSpacingYards = "number?",
-    rules = { type = oneOf({ monster = 1, object = 1, item = 1, reputation = 1, killcredit = 1, spell = 1, event = 1, other = 1 }) },
+    mobDrop = "boolean?", dungeon = "boolean?",
+    rules = { type = oneOf({ monster = 1, object = 1, item = 1, reputation = 1, killcredit = 1, spell = 1, event = 1, talk = 1, explore = 1, other = 1 }) },
 }
 S.Actor = {
     id = "string", type = "string", num = "number", name = "string?", friendlyTo = "string?",
@@ -158,8 +159,12 @@ S.SessionEvent = {
     acceptedAt = "number?", objType = "string?", objCount = "number?",
     -- stamps on every entry but positions
     talents = "string?", version = "string?", db = "string?", freeSlots = "number?",
-    -- kill: rested part of its XP, seconds from combat start or the previous kill
-    rested = "number?", killSeconds = "number?",
+    -- kill: rested part of its XP, combat slice and full kill cycle (including recovery)
+    rested = "number?", killSeconds = "number?", cycleSeconds = "number?",
+    -- trip / recording fields: logged-in time since accept, movement form, other XP, plan picks
+    loggedInSeconds = "number?", form = "string?", source = "string?", amount = "number?",
+    pick = "{number}?", mobXp = "number?", minutes = "number?",
+    travelMin = "number?", objMin = "number?", stopsMin = "number?", riskMin = "number?", baseline = "number?",
     -- progress: objective number, how many more, seconds since the quest's last action
     objNo = "number?", count = "number?", need = "number?", seconds = "number?",
     class = "string?",
@@ -174,16 +179,22 @@ S.SessionEvent = {
     rule = "string?", cause = "string?",
     rules = {
         x = fraction, y = fraction,
-        type = oneOf({ accept = 1, progress = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
+        type = oneOf({ accept = 1, progress = 1, complete = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
                        zone = 1, level = 1, bag = 1, vendor = 1, rested = 1, pos = 1, leg = 1, stall = 1,
-                       login = 1, logout = 1 }),
+                       login = 1, logout = 1, plan = 1, xp = 1, loot = 1 }),
         session = oneOf({ login = 1, reload = 1 }),
     },
 }
 S.XpGain = {
     amount = "number", source = "string", level = "number", questId = "number?", mobId = "number?", rested = "number?",
     mobLevel = "number?", rank = "string?", uiMapId = "number?",
-    rules = { source = oneOf({ kill = 1, quest = 1, other = 1 }) },
+    rules = { source = oneOf({ kill = 1, quest = 1, explore = 1, discovery = 1, other = 1 }) },
+}
+
+S.PlanTelemetry = {
+    pick = "{number}?", xp = "number?", mobXp = "number?", minutes = "number?",
+    travelMin = "number?", objMin = "number?", stopsMin = "number?", riskMin = "number?",
+    baseline = "number?",
 }
 
 -- Stubs, filled in by later phases.

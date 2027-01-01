@@ -130,14 +130,35 @@ function R.AddTravel(cells, uiMapId, actualMinutes, modelMinutes)
     return R.Add(cells, R.TravelKey(uiMapId), actualMinutes / modelMinutes)
 end
 
--- Folding the play log into cells. state = R.NewState(); R.Feed(state, ev) per SessionEvent.
-function R.NewState()
-    return { cells = {}, lastT = {}, lastKill = {}, where = {} }
+function R.CopyCells(src)
+    local out = {}
+    for k, c in pairs(type(src) == "table" and src or {}) do
+        if type(c) == "table" then
+            local copy = {}
+            for fk, fv in pairs(c) do copy[fk] = fv end
+            out[k] = copy
+        end
+    end
+    return out
+end
+
+-- Folding the play log into cells. state = R.NewState(archivedCells); R.Feed(state, ev) per SessionEvent.
+function R.NewState(archivedCells)
+    return {
+        cells = R.CopyCells(archivedCells),
+        lastT = {},
+        lastKill = {},
+        lastKillMap = {},
+        where = {},
+        dead = {},
+    }
 end
 
 function R.Feed(state, ev)
     if type(ev) ~= "table" or type(ev.t) ~= "number" then return end
     local cells, who = state.cells, ev.char or "?"
+    state.lastKillMap = state.lastKillMap or {}
+    state.dead = state.dead or {}
     local last = state.lastT[who]
     local here = state.where[who]
     if last and here then
@@ -155,20 +176,42 @@ function R.Feed(state, ev)
     end
     local typ = ev.type
     if typ == "kill" then
-        -- Measured by the game edge from combat start or the previous kill (killSeconds). An entry
-        -- without it has no combat time of its own, and the gap from the previous kill would
-        -- include travel, so it is left out.
-        local secs = ev.killSeconds
-        if secs and secs > 0 and secs <= R.KILL_MAX then
+        -- Full kill cycle (combat plus recovery/looting/pull-to-pull rest), matching ModelKillSeconds.
+        -- Prefers explicit cycleSeconds recorded by the game edge; for older logs with killSeconds,
+        -- reconstructs the full cycle from consecutive same-map kills within KILL_GAP so bare
+        -- combat slices are never mixed into the full-cycle cell.
+        local curMap = ev.uiMapId or (here and here.uiMapId)
+        local secs = ev.cycleSeconds
+        if not secs and type(ev.killSeconds) == "number" and ev.killSeconds > 0 then
+            local prev = state.lastKill[who]
+            if prev and state.lastKillMap[who] == curMap then
+                local dt = ev.t - prev
+                if dt > 0 and dt <= R.KILL_GAP then secs = dt end
+            end
+        end
+        if type(secs) == "number" and secs > 0 and secs <= R.KILL_MAX then
             R.Add(cells, R.KillKey(ev.mobLevel, ev.level, ev.rank), secs)
         end
         state.lastKill[who] = ev.t
+        state.lastKillMap[who] = curMap
     elseif typ == "death" then
-        R.AddCount(cells, R.DeathKey(ev.uiMapId or (here and here.uiMapId), ev.level or (here and here.level)), 1, 0)
+        -- Deduplicate consecutive death events for the same character until revive/login/logout.
+        if not state.dead[who] then
+            state.dead[who] = true
+            R.AddCount(cells, R.DeathKey(ev.uiMapId or (here and here.uiMapId), ev.level or (here and here.level)), 1, 0)
+        end
         state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
+    elseif typ == "revive" then
+        state.dead[who] = nil
+    elseif typ == "zone" then
+        state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
     elseif typ == "login" or typ == "logout" then
         state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
         state.lastT[who] = nil
+        state.dead[who] = nil
     elseif typ == "progress" and type(ev.seconds) == "number" and (ev.count or 0) > 0 then
         local per = ev.seconds / ev.count
         if per > 0 and ev.seconds <= R.ACTION_MAX then
@@ -182,8 +225,27 @@ function R.Feed(state, ev)
     end
 end
 
-function R.FromEvents(events)
-    local state = R.NewState()
+function R.FromEvents(events, archivedCells, compactCarry)
+    local state = R.NewState(archivedCells)
+    if type(compactCarry) == "table" then
+        if type(compactCarry.lastT) == "table" then
+            for k, v in pairs(compactCarry.lastT) do state.lastT[k] = v end
+        end
+        if type(compactCarry.lastKill) == "table" then
+            for k, v in pairs(compactCarry.lastKill) do state.lastKill[k] = v end
+        end
+        if type(compactCarry.lastKillMap) == "table" then
+            for k, v in pairs(compactCarry.lastKillMap) do state.lastKillMap[k] = v end
+        end
+        if type(compactCarry.where) == "table" then
+            for k, v in pairs(compactCarry.where) do
+                state.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+            end
+        end
+        if type(compactCarry.dead) == "table" then
+            for k, v in pairs(compactCarry.dead) do state.dead[k] = v end
+        end
+    end
     for _, ev in ipairs(events or {}) do R.Feed(state, ev) end
     return state
 end
