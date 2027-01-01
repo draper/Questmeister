@@ -99,12 +99,18 @@ function H.Compact(store, drop, rates)
         local st = rates.NewState(archived)
         if type(store.compactCarry) == "table" then
             local cc = store.compactCarry
-            if type(cc.lastT) == "table" then for k, v in pairs(cc.lastT) do st.lastT[k] = v end end
-            if type(cc.lastKill) == "table" then for k, v in pairs(cc.lastKill) do st.lastKill[k] = v end end
+            if type(cc.lastT) == "table" then
+                for k, v in pairs(cc.lastT) do if type(v) == "number" then st.lastT[k] = v end end
+            end
+            if type(cc.lastKill) == "table" then
+                for k, v in pairs(cc.lastKill) do if type(v) == "number" then st.lastKill[k] = v end end
+            end
             if type(cc.lastKillMap) == "table" then for k, v in pairs(cc.lastKillMap) do st.lastKillMap[k] = v end end
             if type(cc.where) == "table" then
                 for k, v in pairs(cc.where) do
-                    st.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+                    if type(v) == "table" then
+                        st.where[k] = { uiMapId = tonumber(v.uiMapId), level = tonumber(v.level) }
+                    end
                 end
             end
             if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end

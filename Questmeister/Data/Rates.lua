@@ -152,14 +152,34 @@ function R.CapCell(c, maxN, maxHours)
     return c
 end
 
+-- A saved cell is usable only when its counters are numbers. Missing or non-numeric n is
+-- repaired to 0 when the mean is still a number (the cell then counts as empty); otherwise
+-- the cell is dropped. A missing m2 is repaired to 0. Death cells need numeric hours.
+local function repairCell(c)
+    if type(c) ~= "table" then return nil end
+    local copy = {}
+    for fk, fv in pairs(c) do copy[fk] = fv end
+    if copy.hours ~= nil or copy.count ~= nil then
+        local hours = tonumber(copy.hours)
+        if not hours then return nil end
+        copy.hours = hours
+        copy.count = tonumber(copy.count) or 0
+        return copy
+    end
+    local n = tonumber(copy.n)
+    local mean = tonumber(copy.mean)
+    if not mean then return nil end
+    copy.mean = mean
+    copy.n = n or 0
+    copy.m2 = tonumber(copy.m2) or 0
+    return copy
+end
+
 function R.CopyCells(src)
     local out = {}
     for k, c in pairs(type(src) == "table" and src or {}) do
-        if type(c) == "table" then
-            local copy = {}
-            for fk, fv in pairs(c) do copy[fk] = fv end
-            out[k] = copy
-        end
+        local copy = repairCell(c)
+        if copy then out[k] = copy end
     end
     return out
 end
@@ -252,17 +272,23 @@ function R.FromEvents(events, archivedCells, compactCarry)
     local state = R.NewState(archivedCells)
     if type(compactCarry) == "table" then
         if type(compactCarry.lastT) == "table" then
-            for k, v in pairs(compactCarry.lastT) do state.lastT[k] = v end
+            for k, v in pairs(compactCarry.lastT) do
+                if type(v) == "number" then state.lastT[k] = v end
+            end
         end
         if type(compactCarry.lastKill) == "table" then
-            for k, v in pairs(compactCarry.lastKill) do state.lastKill[k] = v end
+            for k, v in pairs(compactCarry.lastKill) do
+                if type(v) == "number" then state.lastKill[k] = v end
+            end
         end
         if type(compactCarry.lastKillMap) == "table" then
             for k, v in pairs(compactCarry.lastKillMap) do state.lastKillMap[k] = v end
         end
         if type(compactCarry.where) == "table" then
             for k, v in pairs(compactCarry.where) do
-                state.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+                if type(v) == "table" then
+                    state.where[k] = { uiMapId = tonumber(v.uiMapId), level = tonumber(v.level) }
+                end
             end
         end
         if type(compactCarry.dead) == "table" then

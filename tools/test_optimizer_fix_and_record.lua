@@ -272,14 +272,18 @@ do
     local per = E.MobXp(22, 23, false)
     local waitDiv = 1 - E.WAIT_SHARE
     ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / (kFilled.value / waitDiv) * 60) < 0.01,
-        "item 2/4: filled FarmRate (n>=FARM_MIN_N) uses k.value with WAIT_SHARE and no double-counted search")
+        "item 2/4: filled FarmRate uses the shrunk Learn.Kill value with WAIT_SHARE and no double-counted search")
     ok(kModel.tier == "T5" and math.abs(rModel - per / ((kModel.model + E.FARM_SEARCH) / waitDiv) * 60) < 0.01,
         "item 2/4: unfilled T5 FarmRate keeps model + FARM_SEARCH with WAIT_SHARE")
     local thinCells = { ["kill:+1:normal"] = { key = "kill:+1:normal", n = 6, mean = 25.0, m2 = 30 } }
     local rThin, kThin = E.FarmRate(24, false, { level = 23, cells = thinCells, rested = 0 })
     local perPlus1 = E.MobXp(24, 23, false)
-    ok(kThin.n == 6 and math.abs(rThin - perPlus1 / ((kThin.model + E.FARM_SEARCH) / waitDiv) * 60) < 0.01,
-        "recheck 4: thin cell (n=6 < FARM_MIN_N=15) falls back to model speed in FarmRate")
+    local Lr = QM.Logic.Learn
+    local wThin = 6 / (6 + Lr.KILL_K)
+    local expectThin = (wThin * 25.0 + (1 - wThin) * kThin.model)
+    ok(kThin.n == 6 and math.abs(kThin.value - expectThin) < 0.01
+       and math.abs(rThin - perPlus1 / (kThin.value / waitDiv) * 60) < 0.01,
+        "one kill-speed source: thin cell (n=6) shrinks toward the model by n/(n+k) in FarmRate")
 end
 
 -- Item 3: Estimate.Work uses Learn.Kill as single kill-speed source (matching FarmRate)
@@ -610,6 +614,69 @@ do
     local rFull = Opt.QuestRate(226, 21, q226)
     ok(optRate and optRate > 0 and math.abs(rNil - optRate) < 1e-6 and math.abs(rLeg - optRate) < 1e-6 and math.abs(rFull - optRate) < 1e-6,
         "tess A: Opt.QuestRate pickup parity matches plan.scores[226] regardless of minutes arg")
+end
+
+-- Classifier: named-mob trophies, incidental bring clauses, and "within the" word boundary
+do
+    local Own = QM.Data.Own
+    local function sig(id)
+        local f = Own.Facts(id)
+        local t = {}
+        for _, o in ipairs(f and f.objectives or {}) do
+            t[#t + 1] = o.type .. (o.mobDrop and "+m" or "") .. (o.dropRate and ("@" .. tostring(o.dropRate)) or "")
+        end
+        return table.concat(t, ",")
+    end
+    ok(sig(6) == "item+m@1" and sig(176) == "item+m@1" and sig(166) == "item+m@1",
+        "trophy: unique named-mob trophies 6, 176, 166 are mob drops with drop rate 1 (" .. sig(6) .. ", " .. sig(176) .. ", " .. sig(166) .. ")")
+    ok(sig(8501) == "monster", "incidental: 8501 counted kill stays monster despite briefing bring clause (" .. sig(8501) .. ")")
+    ok(sig(92470) == "monster,item+m@1", "92470 keeps the counted kill and the trophy drop (" .. sig(92470) .. ")")
+    ok(sig(92682):match("monster$") ~= nil and sig(92682):match("^item") ~= nil,
+        "92682 keeps gathered apples and the bandit kill (" .. sig(92682) .. ")")
+    ok(sig(529) == "monster,monster,object", "529 shipment is not a mob drop and the apprentice kill stays (" .. sig(529) .. ")")
+    ok(sig(780) == "item+m,item+m" and sig(757) == "item+m" and sig(358) == "monster,monster,item+m",
+        "780, 757, 358 collected drops stay mob-drop items (" .. sig(780) .. " | " .. sig(757) .. " | " .. sig(358) .. ")")
+    ok(sig(1301) ~= "monster" and sig(3843) ~= "monster" and not sig(97047):find("monster"),
+        "'within the' is not the kill phrase 'thin the' (1301=" .. sig(1301) .. ", 3843=" .. sig(3843) .. ", 97047=" .. sig(97047) .. ")")
+
+    local bad = {}
+    local bestTbl, bestN = nil, 0
+    for _, v in pairs(QM.Data.Gen) do
+        if type(v) == "table" then
+            local n = 0; for _ in pairs(v) do n = n + 1 end
+            if n > bestN and v[9] then bestN, bestTbl = n, v end
+        end
+    end
+    for id in pairs(bestTbl or {}) do
+        if type(id) == "number" then
+            local f = Own.Facts(id)
+            local txt = f and f.objectiveLines
+            if type(txt) == "string" then
+                local lo = " " .. string.lower(txt) .. " "
+                local countedKill = lo:find("[^%a]kill%s+%d") or lo:find("[^%a]slay%s+%d") or lo:find("[^%a]defeat%s+%d")
+                local objs = f.objectives or {}
+                if countedKill and #objs == 1 and objs[1].type ~= "monster" and not (objs[1].type == "item" and objs[1].mobDrop) then
+                    bad[#bad + 1] = id
+                end
+            end
+        end
+    end
+    ok(#bad == 0, "whole database: a single counted kill objective is not retyped away from the kill or its collected drop (bad=" .. table.concat(bad, ",") .. ")")
+end
+
+-- Corrupt saved rates: garbage compactCarry.where entries and archived cells missing n
+do
+    local R = QM.Data.Rates
+    local evs = {
+        { type = "kill", t = 10, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", cycleSeconds = 35 },
+        { type = "pos", t = 20, char = "A", uiMapId = 1431, level = 23 },
+    }
+    local okWhere, errWhere = pcall(R.FromEvents, evs, {}, { where = { A = 5, B = "x" } })
+    ok(okWhere, "corrupt save: non-table compactCarry.where entries are skipped (" .. tostring(errWhere) .. ")")
+    local okArch, errArch = pcall(R.FromEvents, evs, { ["kill:-1:normal"] = { key = "kill:-1:normal", mean = 30 } }, nil)
+    ok(okArch, "corrupt save: archived cell missing n does not throw (" .. tostring(errArch) .. ")")
+    local okBoth, st = pcall(R.FromEvents, evs, { ["kill:-1:normal"] = { key = "kill:-1:normal", mean = 30 } }, { where = { A = "garbage" } })
+    ok(okBoth and type(st) == "table", "corrupt save: both bad where and missing n load together")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

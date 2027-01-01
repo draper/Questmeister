@@ -111,12 +111,18 @@ Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, explore =
 Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
 
 -- The calibrated speeds one estimate needs, as RateEstimates.
+-- Kill speed uses one shrinkage rule for every sample count: weight n / (n + KILL_K) on the
+-- measured cell, the rest on the model. KILL_K is set from the kill cells: within-cell CV is
+-- about 0.53, and the spread of reliable cell factors around the model is about 0.15, so
+-- k = (0.53 / 0.15)^2 is about 12. A cell with no samples stays the model (T5).
+Learn.KILL_K = 12
+
 function Learn.Kill(cells, gap, elite)
     local key = Learn.KillKey(gap, elite)
     local model = Learn.ModelKillSeconds(gap, elite)
     local c = cells and cells[key]
     local _, n = measured(c)
-    if n >= Learn.FILL then return Learn.Blend(c, model, "T3") end
+    if n > 0 then return Learn.Blend(c, model, "T3", Learn.KILL_K) end
     return Learn.Blend(nil, model, "T5")
 end
 

@@ -177,7 +177,7 @@ Added `tools-scenarios/scenarios15.lua` implementing S01–S15 (including S13 op
   1. `Bundles.GROW = 0.7` still allowed bundles to absorb quests earning 20–30% less than the seed (e.g. `skipped` diluted a `308.8 XP/min` seed down to `271.6 XP/min`). Raising `Bundles.GROW` to **`0.9`** eliminates bundle dilution while preserving genuine multi-quest travel/stop savings.
   2. Applying `WAIT_SHARE` (10%) and `FARM_MIN_N = 15` to `Estimate.FarmRate` brought farming into exact parity with questing so `engine` (which switches to farming when `plan.farmTop`) never loses to `farm` on any state.
 - **Gate restoration:** Restored the original untouched `Sim.GATE = { faster = 0.02, slower = 0.05, tie = 0.005 }` (0.5% per-state tie against `tracker`, `single`, and `farm`) and removed the unapproved set-level gates.
-- **Result:** **97/97 PASS** — **+12.2% model** (worst vs `main`: -0.26%, `tracker`: -0.45%, `single`: +0.00%, `farm`: +0.00%), **+13.8% perturbed** (worst vs `main`: +0.00%, `tracker`: +0.00%, `single`: +0.00%, `farm`: +0.00%). Zero shortfalls remaining.
+- **Result:** **97/97 PASS** — **+12.2% model** (worst vs `main`: -0.26%, `tracker`: -0.45%, `single`: +0.00%, `farm`: +0.00%), **+13.8% perturbed** (worst vs `main`: +0.00%, `tracker`: +0.00%, `single`: +0.00%, `farm`: +0.00%). The quest-gap result against tracker was one tie inside the 0.5% band (-0.45%), not zero shortfalls.
 
 ### 3. Chain Exemption Hardening (`Bundles.lua`)
 - Exempts a candidate from the `Bundles.GROW = 0.9` marginal-rate cutoff **only** when its prerequisite is actually present in `members` (`prereqInBundle(c, members)`), `dXp > 0`, and the resulting bundle stays `>= ctx.baseline`.
@@ -204,3 +204,33 @@ Added `tools-scenarios/scenarios15.lua` implementing S01–S15 (including S13 op
 
 ### 7. Pre-existing Suite Note
 - `tools/test_skyborne_eligibility.lua`: reported as pre-existing on `release/0.3.5.2` in Sir Thomas's recheck; untouched here (passed in our local suite run).
+
+## Round 4: classifier clauses, one kill-speed rule, corrupt-save guards
+
+### 1. Objective classifier (Data/Sources/Own.lua)
+Mixed kill-and-collect text is split into clauses, and each objective is assigned to its clause. Incidental deliveries (briefings, orders, shipments, letters, crates) are not treated as mob drops. A trophy from one named mob is a mob drop with drop rate 1, so it is one kill rather than four at the default 0.25.
+
+Against d9b9b94, objectives that were monster and are no longer monster: 153 (was 179 at fefdf89).
+- 107 named-mob trophies, mob-drop item with drop rate 1 (6 Garrick Padfoot, 176 Hogger, 166 VanCleef, 88 Princess's collar).
+- 42 collected mob-drop items, including 757 Bristleback Belts, 780 Battleboar Snouts and Flanks, and 358 Embalming Ichors.
+- 3 retrieved objects that are not mob drops: 529 shipment of iron, 2870 Mysterious Relic, 98326 Sack of Fish.
+- 1 incidental item that is not a mob drop: 604 Bloodsail Orders. The Bloodsail Charts on the same quest stay a mob-drop item.
+
+Objectives that were not monster and now are: 19 (was 48). The drop is the word-boundary fix for kill phrases, so "thin the" no longer matches inside "within the" (1301, 3843, 97047). The remaining 19 are the same as at fefdf89 and are kill phrases such as "take down", "free the spirits", "clear out" and "impale".
+
+Checked examples: 8501 stays a counted kill; 92470 is the counted kill plus the trophy; 92682 keeps the gathered apples and the bandit kill; 529 keeps both kills and the shipment as an object.
+
+### 2. One kill-speed source
+FARM_MIN_N = 15 is removed. Learn.Kill shrinks every measured kill cell toward the model with weight n / (n + 12). Estimate.Work, Estimate.FarmRate and replay all read that value. With no samples, the model still adds the walk between kills.
+
+k = 12 comes from the Dec 28 kill cells: within-cell CV is about 0.48 to 0.64 (about 0.53), and reliable cells differ from the model by a factor spread of about 0.15, so (0.53 / 0.15)^2 is about 12.
+
+### 3. Replay wording and GROW
+The earlier quest-gap result against the tracker was one tie inside the 0.5% band (-0.45%), not zero shortfalls.
+
+GROW = 0.9 was tuned on these 10 replay states. Sensitivity recorded earlier: 0.7 passes 90/97, 0.85 passes 92/97, 0.9 passes 97/97, and 1.0 passes 97/97 at +9.7%. 1.0 is the principled alternative: an added quest must not earn less than the bundle's current rate. GROW was not retuned in this round.
+
+After the shared shrinkage, GROW = 0.9 is 95/97: model quest-gap is 13956 XP/hr against tracker 14031, which is -0.53%, just outside the 0.5% tie. The set is still +13.1% versus main. Perturbed passes. With GROW = 1.0 on the same code, replay is 97/97 (quest-gap 13977 against 14031, -0.38%; +11.4% model, +14.0% perturbed). GROW stays 0.9.
+
+### 4. Corrupt saved rates
+Rates.FromEvents and History.Compact skip a compactCarry.where entry that is not a table, and coerce non-numeric map or level fields. An archived cell with missing or non-numeric n is repaired to n = 0 when its mean is numeric, otherwise dropped. A missing m2 is repaired to 0. Neither case throws at load.

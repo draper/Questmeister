@@ -121,6 +121,23 @@ local USE_WORDS = {
     "throw", "use", "plant", "place", "light", "burn", "blow", "ring", "drink",
     "cast", "activate", "summon", "capture", "pour", "sprinkle", "signal", "apply", "imbue", "douse",
 }
+-- Kill phrases match only as whole words, so "thin the" does not match inside "within the".
+local function hasKillPhrase(s)
+    for i = 1, #KILL_PHRASES do
+        local p = KILL_PHRASES[i]
+        local start = 1
+        while true do
+            local a, b = s:find(p, start, true)
+            if not a then break end
+            local before = a == 1 or not s:sub(a - 1, a - 1):match("%a")
+            local after = b == #s or not s:sub(b + 1, b + 1):match("%a")
+            if before and after then return true end
+            start = a + 1
+        end
+    end
+    return false
+end
+
 local COLLECT_WORDS = {
     "collect", "gather", "obtain", "bring", "find", "retrieve", "recover", "loot",
     "harvest", "plunder", "fetch", "acquire", "steal", "salvage",
@@ -237,7 +254,7 @@ function Own.ClassifyObjective(objText, name, tag)
                 or (type(name) == "string" and name ~= "" and name) or nil
     if not raw then return "other", false end
     local s = " " .. string.lower(raw) .. " "
-    if hasWord(s, KILL_WORDS) or hasPhrase(s, KILL_PHRASES) then
+    if hasWord(s, KILL_WORDS) or hasKillPhrase(s) then
         return "monster", true
     end
     if hasWord(s, { "destroy" }) then
@@ -267,6 +284,204 @@ function Own.ClassifyObjective(objText, name, tag)
     return "other", false
 end
 
+-- Assigns each objective of a mixed kill-and-collect quest to the clause it belongs to.
+-- Returns a list of { type, mobDrop, dropRate } of length count, or nil to keep the existing result.
+local CLAUSE_KILL = { "kill", "slay", "defeat", "eliminate", "exterminate", "assassinate", "vanquish", "slaughter", "dispatch" }
+local CLAUSE_COLLECT = { "bring", "collect", "gather", "obtain", "retrieve", "recover", "loot", "fetch", "acquire", "steal", "salvage", "plunder" }
+local INCIDENTAL_WORDS = { "briefing", "briefings", "orders", "shipment", "shipments", "letter", "letters", "crate", "crates" }
+
+local function wordAt(lo, p, w)
+    if lo:sub(p, p + #w - 1) ~= w then return false end
+    local b = p > 1 and lo:sub(p - 1, p - 1) or " "
+    local a = lo:sub(p + #w, p + #w)
+    return not b:match("%a") and not a:match("%a")
+end
+
+local function actionClauses(text)
+    local lo = " " .. string.lower(text)
+    local v = {}
+    for p = 1, #lo do
+        for _, w in ipairs(CLAUSE_KILL) do
+            if wordAt(lo, p, w) then v[#v + 1] = { p = p - 1, kind = "kill" } end
+        end
+        for _, w in ipairs(CLAUSE_COLLECT) do
+            if wordAt(lo, p, w) and not (w == "bring" and lo:sub(p, p + 10) == "bring forth") then
+                v[#v + 1] = { p = p - 1, kind = "collect" }
+            end
+        end
+    end
+    table.sort(v, function(a, b) return a.p < b.p end)
+    local out = {}
+    for i, x in ipairs(v) do
+        local e = v[i + 1] and (v[i + 1].p - 1) or #text
+        out[#out + 1] = { kind = x.kind, text = text:sub(x.p, e) }
+    end
+    return out
+end
+
+local function trimClauseTail(s)
+    s = s:gsub("[%.!?]%s.*$", "")
+    s = s:gsub("%s+and%s+[Rr]eturn.*$", ""):gsub("%s+then%s+[Rr]eturn.*$", "")
+    s = s:gsub("%s+and%s+[Rr]eport.*$", ""):gsub("%s+then%s+[Rr]eport.*$", "")
+    s = s:gsub("%s+[Rr]eturn%s+.*$", "")
+    s = s:gsub("%s+back%s+to%s+.*$", ""):gsub("%s+to%s+%u.*$", ""):gsub("%s+for%s+%u.*$", "")
+    return s
+end
+
+local isTrophyPhrase
+local function splitUnits(body)
+    local norm = body:gsub(",%s+and%s+", ","):gsub("%s+and%s+", ","):gsub(",%s+then%s+", ",")
+    local parts = {}
+    for seg in norm:gmatch("[^,]+") do
+        local t = seg:match("^%s*(.-)%s*$")
+        if t ~= "" then parts[#parts + 1] = t end
+    end
+    -- A comma before a capitalised name is an apposition ("the den mother, Urs'anah"), not a list.
+    local merged = {}
+    for _, t in ipairs(parts) do
+        if #merged > 0 and t:match("^%u") and not t:match("%d") and isTrophyPhrase(merged[#merged]) then
+            merged[#merged] = merged[#merged] .. ", " .. t
+        else
+            merged[#merged + 1] = t
+        end
+    end
+    return merged
+end
+
+local function hasIncidentalWord(part)
+    local s = " " .. part:lower() .. " "
+    for _, w in ipairs(INCIDENTAL_WORDS) do
+        if s:find("[^%a]" .. w .. "[^%a]") then return true end
+    end
+    return false
+end
+
+function isTrophyPhrase(part)
+    local lo = " " .. part:lower() .. " "
+    -- A pronoun is possessive ("her head") unless it is the recipient ("bring her his tusk", "bring him the ...").
+    for _, pron in ipairs({ "his", "her", "its", "their" }) do
+      for nxt in lo:gmatch("[^%a]" .. pron .. "%s+(%a+)") do
+        if nxt ~= "his" and nxt ~= "her" and nxt ~= "their" and nxt ~= "its" and nxt ~= "the" and nxt ~= "a" and nxt ~= "an" then
+            return true
+        end
+      end
+    end
+    if lo:find("'s[^%a]") or lo:find("s'[^%a]") then return true end
+    if lo:find("head of") or lo:find("proof of") then return true end
+    return false
+end
+
+local function clauseUnits(text)
+    local units = {}
+    for _, c in ipairs(actionClauses(text)) do
+        if c.kind == "kill" then
+            local body = trimClauseTail(c.text):gsub("^%s*%S+%s*", "", 1)
+            for _, seg in ipairs(splitUnits(body)) do
+                units[#units + 1] = { kind = "kill", counted = seg:find("%d") ~= nil, text = seg }
+            end
+        else
+            local body = c.text:gsub("^%s*%S+%s*", "", 1):gsub("^back%s+", "")
+            body = trimClauseTail(body)
+            for _, seg in ipairs(splitUnits(body)) do
+                units[#units + 1] = { kind = "collect", counted = seg:find("%d") ~= nil, trophy = isTrophyPhrase(seg),
+                                     incidental = hasIncidentalWord(seg), text = seg }
+            end
+        end
+    end
+    return units
+end
+
+local function liveCount(units)
+    local n = 0
+    for _, u in ipairs(units) do if not u.drop then n = n + 1 end end
+    return n
+end
+
+local function reconcileUnits(units, n)
+    if liveCount(units) > n then
+        for _, u in ipairs(units) do if u.incidental then u.drop = true end end
+    end
+    if liveCount(units) > n then
+        for i, u in ipairs(units) do
+            if liveCount(units) <= n then break end
+            if u.kind == "collect" and u.trophy and not u.drop then
+                for j = i - 1, 1, -1 do
+                    local k = units[j]
+                    if k.kind == "kill" and not k.drop and not k.counted then k.drop = true; u.merged = true; break end
+                end
+                if not u.merged then
+                    for j = i + 1, #units do
+                        local k = units[j]
+                        if k.kind == "kill" and not k.drop and not k.counted then k.drop = true; u.merged = true; break end
+                    end
+                end
+            end
+        end
+    end
+    if liveCount(units) > n then
+        for _, u in ipairs(units) do
+            if liveCount(units) <= n then break end
+            if u.kind == "kill" and not u.counted and not u.drop then u.drop = true end
+        end
+    end
+    -- Several trophies of one named mob logged as one objective (3510 Hetaera's three heads).
+    if liveCount(units) > n and n == 1 then
+        local allTrophy = true
+        for _, u in ipairs(units) do if not u.drop and not (u.kind == "collect" and u.trophy) then allTrophy = false end end
+        if allTrophy then
+            local first = true
+            for _, u in ipairs(units) do
+                if not u.drop then if first then first = false else u.drop = true end end
+            end
+        end
+    end
+    return units
+end
+
+local function AssignMixedClauses(objText, count)
+    local units = clauseUnits(objText)
+    local hasK, hasC = false, false
+    for _, u in ipairs(units) do
+        if u.kind == "kill" then hasK = true else hasC = true end
+    end
+    if not (hasK and hasC) then return nil end
+    reconcileUnits(units, count)
+    local live = {}
+    for _, u in ipairs(units) do if not u.drop then live[#live + 1] = u end end
+    if #live ~= count then
+        -- One objective that is the trophy of a named kill, with extra items mentioned alongside.
+        if count == 1 then
+            local trophy
+            for _, u in ipairs(live) do if u.kind == "collect" and u.trophy then trophy = u end end
+            if trophy then live = { trophy } else return nil end
+        else
+            return nil
+        end
+    end
+    local out = {}
+    for i, u in ipairs(live) do
+        if u.kind == "kill" then
+            out[i] = { type = "monster", mobDrop = true }
+        elseif u.incidental then
+            local t = classifyItemPhrase(u.text)
+            out[i] = { type = t == "object" and "object" or "item", mobDrop = false }
+        else
+            local t, m = classifyItemPhrase(u.text)
+            local trophy = u.trophy and not u.counted
+            -- A collected item in a kill-and-collect quest drops from the killed mobs unless it is
+            -- an object (gathered) ; incidental deliveries were handled above.
+            if t ~= "object" then m = true end
+            if trophy then t, m = "item", true end
+            -- "bring it back" after a named kill refers to that mob's trophy (88 Princess's collar).
+            if not trophy and not u.counted and count == 1 and (" " .. u.text:lower() .. " "):find("[^%a]it[^%a]") then
+                trophy, t, m = true, "item", true
+            end
+            out[i] = { type = t, mobDrop = m, dropRate = trophy and 1 or nil }
+        end
+    end
+    return out
+end
+
 -- Classifies each objective of a quest separately when the quest has multiple objectives
 -- (e.g. mixed kill+collect quests like 358/780, or multi-item lists like quest 38).
 function Own.ClassifyObjectives(objText, name, tag, count)
@@ -278,7 +493,7 @@ function Own.ClassifyObjectives(objText, name, tag, count)
     if type(objText) ~= "string" or objText == "" then return out end
 
     local s = " " .. string.lower(objText) .. " "
-    local hasKill = hasWord(s, KILL_WORDS) or hasPhrase(s, KILL_PHRASES)
+    local hasKill = hasWord(s, KILL_WORDS) or hasKillPhrase(s)
     local hasCollect = hasWord(s, COLLECT_WORDS)
 
     if hasKill and hasCollect then
@@ -295,6 +510,10 @@ function Own.ClassifyObjectives(objText, name, tag, count)
                and (not collectStart or p < collectStart) then
                 collectStart = p
             end
+        end
+        local assigned = collectStart and AssignMixedClauses(objText, count) or nil
+        if assigned then
+            return assigned
         end
         if collectStart then
             local collectClause = objText:sub(collectStart)
@@ -415,6 +634,7 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.targetIds = { "q" .. tostring(questId) .. ":" .. tostring(ri.n) }
                 o.targetName = tNames[i]
                 if cl.type == "item" then o.mobDrop = true end
+                if cl.dropRate then o.dropRate = cl.dropRate end
             end
             list[#list + 1] = o
         end
@@ -440,6 +660,7 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.targetIds = { "q" .. tostring(questId) .. ":1" }
                 o.targetName = tNames[1]
                 if cl.type == "item" then o.mobDrop = true end
+                if cl.dropRate then o.dropRate = cl.dropRate end
             end
             list[1] = o
         end
