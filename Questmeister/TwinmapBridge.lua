@@ -1139,12 +1139,13 @@ local function enrichFacts(qid, facts)
     return facts
 end
 
-function Bridge.xpPerMin(qid, xp, minutes)
+function Bridge.xpPerMin(qid, xp, legMinutes, fallbackMinutes)
     if xp == nil then
         return nil
     end
     qid = num(qid)
-    minutes = tonumber(minutes)
+    local minutes = tonumber(legMinutes)
+    fallbackMinutes = tonumber(fallbackMinutes) or minutes
     local Opt = QM.Logic and QM.Logic.Optimizer
     local Own = QM.Data and QM.Data.Own
     local facts
@@ -1177,8 +1178,8 @@ function Bridge.xpPerMin(qid, xp, minutes)
             return score.xpPerMin
         end
     end
-    if minutes and minutes > 0 then
-        return xp / minutes
+    if fallbackMinutes and fallbackMinutes > 0 then
+        return xp / fallbackMinutes
     end
     return nil
 end
@@ -1990,7 +1991,7 @@ function Bridge.panelPickList(groups)
             note = noteClip(note .. " · no location")
         end
         local estimated = rec.xpSource == "level estimate"
-        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.legMinutes)
+        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.legMinutes, rec.minutes)
         note = withRate(note, rec.xp, rate)
         note = pickedNote(rec.questID, note)
         local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
@@ -2129,7 +2130,7 @@ function Bridge.panelPickList(groups)
                         end
                     end
                     local sec = sectionBucket(sections, index, used, "z-pick-", "Dungeons")
-                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.legMinutes)
+                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.legMinutes, rec.minutes)
                     sec.rows[#sec.rows + 1] = {
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
