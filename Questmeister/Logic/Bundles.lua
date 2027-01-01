@@ -385,7 +385,7 @@ local function grow(seed, pool, ctx)
                 end
             end
         end
-        if not best or bestMarg < cur.xpPerMin * Bundles.GROW then break end
+        if not best or (not best.after and bestMarg < cur.xpPerMin * Bundles.GROW) then break end
         if bestScore.xpPerMin < (ctx.baseline or 0) then break end
         members[#members + 1] = best
         cur = bestScore
