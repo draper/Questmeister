@@ -79,17 +79,20 @@ function Bundles.ScoreSet(members, ctx)
     local inSet = {}
     for _, s in ipairs(members) do inSet[s.questId] = true end
 
-    -- Credit ledger: one entry per target; kills are the largest need, not the sum.
-    local ledger, order = {}, {}
+    -- Credit ledger: one entry per target (by real NPC id, or same site + level + area);
+    -- kills are the largest need across and within quests, not the sum.
+    local order = {}
     local extraSec = {}           -- questId -> seconds of work outside the ledger (objects, talks)
     for _, s in ipairs(members) do
         for _, item in ipairs(s.items or {}) do
             if (item.kills or 0) > 0 then
-                local t = ledger[item.target]
+                local t
+                for _, cand in ipairs(order) do
+                    if E.SameTarget(item, cand) then t = cand break end
+                end
                 if not t then
                     t = { target = item.target, kills = 0, sec = 0, mobLevel = item.mobLevel, elite = item.elite,
                           spawnCount = item.spawnCount, site = item.site, needs = {} }
-                    ledger[item.target] = t
                     order[#order + 1] = t
                 end
                 if item.kills > t.kills then t.kills, t.sec = item.kills, item.secPerKill or 0 end
