@@ -230,7 +230,34 @@ The earlier quest-gap result against the tracker was one tie inside the 0.5% ban
 
 GROW = 0.9 was tuned on these 10 replay states. Sensitivity recorded earlier: 0.7 passes 90/97, 0.85 passes 92/97, 0.9 passes 97/97, and 1.0 passes 97/97 at +9.7%. 1.0 is the principled alternative: an added quest must not earn less than the bundle's current rate. GROW was not retuned in this round.
 
-After the shared shrinkage, GROW = 0.9 is 95/97: model quest-gap is 13956 XP/hr against tracker 14031, which is -0.53%, just outside the 0.5% tie. The set is still +13.1% versus main. Perturbed passes. With GROW = 1.0 on the same code, replay is 97/97 (quest-gap 13977 against 14031, -0.38%; +11.4% model, +14.0% perturbed). GROW stays 0.9.
+Sensitivity before the shared kill-speed shrinkage:
+
+| GROW | Replay checks passed | Notes |
+|---|---:|---|
+| 0.7 | 90/97 | |
+| 0.85 | 92/97 | |
+| 0.9 | 97/97 | Tuned on these 10 states |
+| 1.0 | 97/97 | +9.7% |
+
+After the shared shrinkage, GROW = 0.9 is 95/97: model quest-gap is 13956 XP/hr against tracker 14031, which is -0.53%, just outside the 0.5% tie. The set is still +13.1% versus main. Perturbed passes. With GROW = 1.0 on the same code, replay is 97/97 (quest-gap 13977 against 14031, -0.38%; +11.4% model, +14.0% perturbed). GROW remained 0.9 in that round.
 
 ### 4. Corrupt saved rates
 Rates.FromEvents and History.Compact skip a compactCarry.where entry that is not a table, and coerce non-numeric map or level fields. An archived cell with missing or non-numeric n is repaired to n = 0 when its mean is numeric, otherwise dropped. A missing m2 is repaired to 0. Neither case throws at load.
+
+## Round 5: GROW = 1.0
+
+GROW is now 1.0. The rule is: add a quest only if it doesn't lower the bundle rate. This rule does not depend on the replay. The chain exemption is unchanged.
+
+After shrinkage, GROW = 0.9 passed 95/97 because quest-gap came in 0.53% under the tracker (13956 against 14031 XP/hr). The 0.5% tie was kept rather than relaxed. The sensitivity table is retained in Round 4, section 3.
+
+With GROW = 1.0, replay passes 97/97: +11.4% model and +14.0% perturbed versus main. Model quest-gap is 13977 against tracker 14031 (-0.38%), one tie inside the 0.5% band.
+
+| Scenario | Farm baseline XP/min | Logged rate XP/min |
+|---|---:|---|
+| S09 (Prissy L23 SW) | 197.0 | ~171 |
+| S06 (Knore L33 Arathi) | 260.2 | ~240 |
+| S14 (Smelly L33 SW) | 248.9 | 255-273 |
+| S13 (Luthur L13) | 142.3 | no logged XP |
+| S15 (Luthur L13 Militia) | 143 | no logged XP |
+
+**S09 Prissy farm preference: low confidence.** The plan prefers farming over quest 226 (164 XP/min), but the farm baseline of 197 XP/min is above her logged rate of about 171 XP/min.

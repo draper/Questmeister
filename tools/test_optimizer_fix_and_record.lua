@@ -579,7 +579,7 @@ do
     local sWeak = E.Quest(fUnrelatedAfter, ctx); sWeak.facts = fUnrelatedAfter; sWeak.after = { 88888 }
     local built = B.Build({ sSeed, sWeak }, ctx)
     ok(built[1] and #built[1].questIds == 1 and built[1].questIds[1] == 99910,
-        "recheck 3: weak candidate with unrelated after list is not exempted from GROW=0.9")
+        "recheck 3: weak candidate with unrelated after list is not exempted from GROW=1.0")
 end
 
 -- Tess C: History.Compact guards corrupt non-table compactCarry.lastT = 0
