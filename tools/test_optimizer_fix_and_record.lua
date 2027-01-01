@@ -241,5 +241,212 @@ do
        "item 8: compacted + rolling events preserve exact death hours across boundary")
 end
 
+
+-- ------------------------------------------------------------------ PR #38 review items (1-11)
+
+-- Item 1: 75 s kill-cycle cap + chain break at turnin, accept, vendor
+do
+    local st = QM.Data.Rates.FromEvents({
+        { type = "kill", t = 100, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 12 },
+        { type = "kill", t = 210, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 14 },
+        { type = "turnin", t = 220, char = "A", uiMapId = 1431, level = 23, questId = 226 },
+        { type = "kill", t = 250, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 11 },
+        { type = "accept", t = 260, char = "A", uiMapId = 1431, level = 23, questId = 227 },
+        { type = "kill", t = 290, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 11 },
+        { type = "vendor", t = 300, char = "A", uiMapId = 1431, level = 23 },
+        { type = "kill", t = 330, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 11 },
+        { type = "kill", t = 365, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", killSeconds = 12 },
+    })
+    local c = st.cells["kill:-1:normal"]
+    ok(c and c.n == 2 and math.abs(c.mean - 55) < 0.01,
+        "item 1: 110 s kill cycle capped at 75 s and chains split at turnin/accept/vendor (n="
+        .. tostring(c and c.n) .. ", mean=" .. tostring(c and c.mean) .. ")")
+end
+
+-- Item 2: FarmRate uses k.value alone when filled (no double-counted walk); adds FARM_SEARCH on T5 model
+do
+    local E = QM.Logic.Estimate
+    local filledCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 20, mean = 36.8, m2 = 100 } }
+    local rFilled, kFilled = E.FarmRate(22, false, { level = 23, cells = filledCells, rested = 0 })
+    local rModel, kModel = E.FarmRate(22, false, { level = 23, cells = {}, rested = 0 })
+    local per = E.MobXp(22, 23, false)
+    ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / kFilled.value * 60) < 0.01,
+        "item 2: filled FarmRate uses k.value alone without double-counting search")
+    ok(kModel.tier == "T5" and math.abs(rModel - per / (kModel.value + E.FARM_SEARCH) * 60) < 0.01,
+        "item 2: unfilled T5 FarmRate keeps model + FARM_SEARCH")
+end
+
+-- Item 3: Estimate.Work uses Learn.Kill as single kill-speed source (matching FarmRate)
+do
+    local E = QM.Logic.Estimate
+    local filledCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 20, mean = 36.8, m2 = 100 } }
+    local f = {
+        questId = 99901, name = "Kill Test", level = 22, xp = 1000,
+        objectives = { { n = 1, type = "monster", count = 10, mobLevelMin = 22, mobLevelMax = 22,
+                         locations = { { uiMapId = 1431, x = 0.5, y = 0.5 } } } },
+    }
+    local items = E.Work(f, { level = 23, cells = filledCells, who = { char = "A", talents = "0/0/0", class = "HUNTER" }, uiMapId = 1431 })
+    ok(#items == 1 and items[1].rate.key == "kill:-1:normal" and items[1].rate.tier == "T3",
+        "item 3: Estimate.Work times monster objectives from Learn.Kill")
+end
+
+-- Item 4 & Item 8: Per-objective classification + item-only mob-drop matching + "take down"
+do
+    local Own = QM.Data.Own
+    local q216 = Own.Facts(216)
+    ok(q216 and q216.objectives[1] and q216.objectives[1].type == "monster",
+        "item 8: quest 216 ('Take down') classified as monster")
+    local q335 = Own.Facts(335)
+    ok(q335 and q335.objectives[1] and not q335.objectives[1].mobDrop,
+        "item 8: quest 335 ('Black Claw' giver) not marked as mob drop")
+    local q38 = Own.Facts(38)
+    ok(q38 and #q38.objectives == 4 and q38.objectives[1].mobDrop and q38.objectives[2].mobDrop
+       and q38.objectives[3].mobDrop and not q38.objectives[4].mobDrop,
+        "item 4: quest 38 marks meat/snouts/eyes as mob drops and leaves Okra non-mob")
+    local q780 = Own.Facts(780)
+    ok(q780 and #q780.objectives == 2 and q780.objectives[1].type == "item" and q780.objectives[1].mobDrop
+       and q780.objectives[2].type == "item" and q780.objectives[2].mobDrop,
+        "item 4: quest 780 tags both collect objectives as mob-drop items, not monster")
+    local q358 = Own.Facts(358)
+    ok(q358 and #q358.objectives == 3 and q358.objectives[1].type == "monster"
+       and q358.objectives[2].type == "monster" and q358.objectives[3].type == "item" and q358.objectives[3].mobDrop,
+        "item 4: quest 358 separates 2 monster kill objectives from 1 mob-drop collect objective")
+end
+
+-- Item 5: loot SessionEvent accepts quest item ids
+do
+    local okEv, errEv = Ent.Check("SessionEvent", {
+        type = "loot", t = 500, char = "A", uiMapId = 1431, seconds = 0.8, items = { 1015, 2296 },
+    })
+    ok(okEv, "item 5: loot SessionEvent accepts quest item ids: " .. tostring(errEv))
+end
+
+-- Item 6: Kill ledger merges synthetic targets at same site + level + area within a quest and across a bundle
+do
+    local E, B = QM.Logic.Estimate, QM.Logic.Bundles
+    local site = { uiMapId = 1420, x = 0.50, y = 0.50 }
+    local fMixed = {
+        questId = 99902, name = "Mixed Same Mobs", level = 10, xp = 800,
+        giver = { uiMapId = 1420, x = 0.45, y = 0.45 },
+        turnIn = { uiMapId = 1420, x = 0.45, y = 0.45 },
+        objectives = {
+            { n = 1, type = "monster", count = 8, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:1" }, locations = { site } },
+            { n = 2, type = "item", mobDrop = true, count = 4, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:2" }, locations = { site } },
+        },
+    }
+    local sc = E.Quest(fMixed, { level = 10, position = fMixed.giver, cells = {}, rested = 0 })
+    local expectedMobXp = 16 * E.MobXp(10, 10, false)
+    ok(math.abs(sc.xp.mobShare - expectedMobXp) < 0.01,
+        "item 6: within-quest ledger uses max(8, 16)=16 kills, not 24 (mobXp=" .. tostring(sc.xp.mobShare) .. ")")
+    local fOther = {
+        questId = 99903, name = "Overlap Quest", level = 10, xp = 800,
+        giver = fMixed.giver, turnIn = fMixed.turnIn,
+        objectives = {
+            { n = 1, type = "monster", count = 10, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99903:1" }, locations = { { uiMapId = 1420, x = 0.51, y = 0.50 } } },
+        },
+    }
+    local sc2 = E.Quest(fOther, { level = 10, position = fMixed.giver, cells = {}, rested = 0 })
+    sc.facts, sc2.facts = fMixed, fOther
+    local bun = B.ScoreSet({ sc, sc2 }, { level = 10, position = fMixed.giver, cells = {}, rested = 0 })
+    ok(math.abs(bun.breakdown.mobXp - expectedMobXp) < 0.01,
+        "item 6: cross-quest bundle ledger merges overlapping synthetic targets (mobXp=" .. tostring(bun.breakdown.mobXp) .. ")")
+end
+
+-- Item 7: Mob level defaulting to quest level is flagged as a guess
+do
+    local q226 = QM.Data.Own.Facts(226)
+    ok(q226 and q226.objectives[1] and q226.objectives[1].mobLevelGuessed == true,
+        "item 7: quest 226 marks mobLevelGuessed when defaulting to quest level")
+    local fCopy = {}
+    for k, v in pairs(q226) do fCopy[k] = v end
+    fCopy.objectives = {
+        { n = 1, type = "monster", count = 12, mobLevelMin = 21, mobLevelMax = 21, mobLevelGuessed = true,
+          locations = q226.objectives[1].locations },
+    }
+    local items = QM.Logic.Estimate.Work(fCopy, { level = 23, cells = {} })
+    local hasGuess = false
+    for _, g in ipairs(items[1] and items[1].guess or {}) do
+        if g == "quest-level mob" then hasGuess = true end
+    end
+    ok(hasGuess, "item 7: Estimate.Work flags 'quest-level mob' in item.guess")
+end
+
+-- Item 9: Cap archived n at 200 and trim in Compact only after a successful fold
+do
+    local R, H = QM.Data.Rates, QM.Data.History
+    local c = { key = "kill:+0:normal", n = 400, mean = 38.0, m2 = 400 * 25 }
+    R.CapCell(c, 200)
+    ok(c.n == 200 and math.abs(c.mean - 38.0) < 1e-6 and math.abs(c.m2 - 200 * 25) < 1e-6,
+        "item 9: CapCell caps n at 200 while preserving mean and variance")
+    local store = H.Attach({ events = {
+        { type = "kill", t = 10, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", cycleSeconds = 35 },
+        { type = "kill", t = 50, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", cycleSeconds = 37 },
+    } })
+    local dropped = H.Compact(store, 1, { bad = true })
+    ok(dropped == 0 and #store.events == 2,
+        "item 9: Compact refuses to trim when rates module is invalid")
+end
+
+-- Item 10: formulaOnly path keeps open-site travel legs (quests 335 and 691)
+do
+    local E, Own = QM.Logic.Estimate, QM.Data.Own
+    local q335 = Own.Facts(335)
+    local sc335 = E.Quest(q335, { level = 40, position = q335.giver, cells = {}, rested = 0, legMinutes = { [335] = 0 } })
+    ok(sc335.minutes.travelShare > 0.5,
+        "item 10: quest 335 formulaOnly score keeps open-site travel legs (travel=" .. string.format("%.2f", sc335.minutes.travelShare) .. " min)")
+    local q691 = Own.Facts(691)
+    local sc691 = E.Quest(q691, { level = 35, position = q691.giver, cells = {}, rested = 0, legMinutes = { [691] = 0 } })
+    ok(sc691.minutes.travelShare > 0.5,
+        "item 10: quest 691 formulaOnly score keeps open-site travel legs (travel=" .. string.format("%.2f", sc691.minutes.travelShare) .. " min)")
+end
+
+-- Item 11: TwinmapBridge.xpPerMin agrees with in-game optimizer for an in-log quest AND a not-in-log quest with a long leg
+do
+    _G.Questmeister = _G.Questmeister or {}
+    _G.TwinmapAPI = { v1 = { Register = function() return { SetRoute = function() end, ClearRoute = function() end, SetPin = function() end, ClearPin = function() end } end } }
+    _G.CreateFrame = function() return { SetScript = function() end, RegisterEvent = function() end } end
+    _G.UnitLevel = function() return 23 end
+    _G.GetXPExhaustion = function() return 0 end
+    _G.GetNumQuestLogEntries = function() return 0, 0 end
+    _G.C_QuestLog = _G.C_QuestLog or { GetQuestObjectives = function() return nil end }
+    local bridgeChunk = assert(loadfile("Questmeister/TwinmapBridge.lua"))
+    bridgeChunk("Questmeister", QM)
+    local Bridge = QM.TwinmapBridge
+    local Opt = QM.Logic.Optimizer
+    local Own = QM.Data.Own
+
+    local qInLog = Own.Facts(226)
+    local qFar = Own.Facts(245)
+    for _, f in ipairs({ qInLog, qFar }) do
+        local counts = Port.QuestCounts(f.questId, f)
+        for i, o in ipairs(f.objectives) do o.count = counts[o.n or i] end
+    end
+    local pos = qInLog.giver
+    local plan = Opt.Compute({
+        player = {
+            key = "Test-Realm", level = 23, xp = 0, xpMax = 30000, rested = 0,
+            position = pos, zone = "Duskwood",
+            questLog = { { id = 226, complete = false, progress = { { have = 4, need = 12 }, { have = 2, need = 8 } } } }, faction = "A", race = "Human",
+            completed = {}, abandoned = {}, talents = "0/0/0", class = "HUNTER",
+        },
+        candidates = { { questId = 245, minutes = 15.0 } },
+        facts = { qInLog, qFar },
+        cells = {},
+        favor = {},
+        favorActive = false,
+    })
+    Opt.lastPlan = plan
+    Opt.lastCtx = plan.ctx
+    local bridgeInLog = Bridge.xpPerMin(226, qInLog.xp, 0)
+    local optInLog = plan.scores[226].xpPerMin
+    ok(bridgeInLog and math.abs(bridgeInLog - optInLog) < 0.01,
+        string.format("item 11: Twinmap agrees with optimizer for in-log quest 226 (bridge=%.2f, opt=%.2f)", bridgeInLog or -1, optInLog))
+
+    local bridgeFar = Bridge.xpPerMin(245, qFar.xp, 15.0)
+    local optFar = plan.scores[245].xpPerMin
+    ok(bridgeFar and math.abs(bridgeFar - optFar) < 0.01,
+        string.format("item 11: Twinmap agrees with optimizer for not-in-log quest 245 with 15 min leg (bridge=%.2f, opt=%.2f)", bridgeFar or -1, optFar))
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

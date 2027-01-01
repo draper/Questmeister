@@ -40,7 +40,16 @@ for i, f in ipairs(facts) do
     local n = #f.objectives
     local formula = (n == 0) and 2 or (3 + n * 3)
     local xp = E.QuestXp(f.xp, 20, f.level)
-    legacy[i] = { id = f.questId, rate = xp / (formula + cands[i].minutes) }
+    local travel = cands[i].minutes
+    if n > 0 then
+        local at = f.giver
+        for _, o in ipairs(f.objectives) do
+            local site = E.SiteOf(o, f.giver)
+            if site then travel = travel + E.Leg(at, site, ctx); at = site end
+        end
+        if f.turnIn then travel = travel + E.Leg(at, f.turnIn, ctx) end
+    end
+    legacy[i] = { id = f.questId, rate = xp / (formula + travel) }
     local s = E.Quest(f, ctx)
     engine[i] = { id = f.questId, rate = s.xpPerMin }
     if not near(s.xpPerMin, legacy[i].rate, 1e-9) then same = false end
