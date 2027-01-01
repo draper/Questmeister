@@ -330,8 +330,8 @@ do
         giver = { uiMapId = 1420, x = 0.45, y = 0.45 },
         turnIn = { uiMapId = 1420, x = 0.45, y = 0.45 },
         objectives = {
-            { n = 1, type = "monster", count = 8, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:1" }, locations = { site } },
-            { n = 2, type = "item", mobDrop = true, count = 4, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:2" }, locations = { site } },
+            { n = 1, type = "monster", count = 8, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:1" }, targetName = "rot hide gnoll", locations = { site } },
+            { n = 2, type = "item", mobDrop = true, count = 4, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99902:2" }, targetName = "rot hide gnoll", locations = { site } },
         },
     }
     local sc = E.Quest(fMixed, { level = 10, position = fMixed.giver, cells = {}, rested = 0 })
@@ -342,7 +342,7 @@ do
         questId = 99903, name = "Overlap Quest", level = 10, xp = 800,
         giver = fMixed.giver, turnIn = fMixed.turnIn,
         objectives = {
-            { n = 1, type = "monster", count = 10, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99903:1" }, locations = { { uiMapId = 1420, x = 0.51, y = 0.50 } } },
+            { n = 1, type = "monster", count = 10, mobLevelMin = 10, mobLevelMax = 10, targetIds = { "q99903:1" }, targetName = "rot hide gnoll", locations = { { uiMapId = 1420, x = 0.51, y = 0.50 } } },
         },
     }
     local sc2 = E.Quest(fOther, { level = 10, position = fMixed.giver, cells = {}, rested = 0 })

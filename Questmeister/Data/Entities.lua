@@ -53,7 +53,7 @@ S.Objective = {
     mobLevelMin = "number?", mobLevelMax = "number?", elite = "boolean?", spawnCount = "number?",
     itemId = "number?", itemSources = "number?", itemStarts = "number?",
     spawnSpacing = "number?", spawnSpacingMap = "number?", spawnRef = "table?", spawnSpacingYards = "number?",
-    mobDrop = "boolean?", dungeon = "boolean?", mobLevelGuessed = "boolean?",
+    mobDrop = "boolean?", dungeon = "boolean?", mobLevelGuessed = "boolean?", targetName = "string?",
     rules = { type = oneOf({ monster = 1, object = 1, item = 1, reputation = 1, killcredit = 1, spell = 1, event = 1, talk = 1, explore = 1, other = 1 }) },
 }
 S.Actor = {
@@ -160,7 +160,7 @@ S.SessionEvent = {
     -- stamps on every entry but positions
     talents = "string?", version = "string?", db = "string?", freeSlots = "number?",
     -- kill: rested part of its XP, combat slice and full kill cycle (including recovery)
-    rested = "number?", killSeconds = "number?", cycleSeconds = "number?",
+    rested = "number?", killSeconds = "number?", cycleSeconds = "number?", pet = "boolean?",
     -- trip / recording fields: logged-in time since accept, movement form, other XP, plan picks
     loggedInSeconds = "number?", form = "string?", source = "string?", amount = "number?",
     pick = "{number}?", items = "{number}?", mobXp = "number?", minutes = "number?",

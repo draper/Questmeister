@@ -323,6 +323,48 @@ function Own.ClassifyObjectives(objText, name, tag, count)
     return out
 end
 
+local function normalizeTargetName(s)
+    if type(s) ~= "string" then return nil end
+    local t = string.lower(s)
+    t = t:gsub("%s*:%s*%d+%s*/%s*%d+.*$", "")
+    t = t:gsub("%s+slain$", "")
+    t = t:gsub("%s+killed$", "")
+    t = t:gsub("^%s+", ""):gsub("%s+$", "")
+    t = t:gsub("%s+", " ")
+    if t == "" then return nil end
+    -- Singularize common English plurals so "Wolves" matches "Wolf" and "Gnolls" matches "Gnoll".
+    if t:sub(-3) == "ves" and #t > 4 then
+        t = t:sub(1, -4) .. "f"
+    elseif t:sub(-3) == "ies" and #t > 4 then
+        t = t:sub(1, -4) .. "y"
+    elseif t:sub(-2) == "es" and (t:sub(-4, -3) == "sh" or t:sub(-4, -3) == "ch" or t:sub(-3, -3) == "x" or t:sub(-3, -3) == "s") then
+        t = t:sub(1, -3)
+    elseif t:sub(-1) == "s" and t:sub(-2) ~= "ss" and #t > 3 then
+        t = t:sub(1, -2)
+    end
+    return t
+end
+
+-- Extracts per-objective normalized target names from counted phrases in objText
+-- (e.g. "Kill 12 Starving Dire Wolves and 8 Rabid Dire Wolves" -> {"starving dire wolf", "rabid dire wolf"}).
+local function extractTargetNames(objText, count)
+    local out = {}
+    if type(objText) ~= "string" or objText == "" or (count or 0) <= 0 then return out end
+    local idx = 0
+    for seg in objText:gmatch("%d+%s+([%u][^%d,;%.]+)") do
+        local head = seg
+        for _, stop in ipairs({ "%s+and%s*$", "%s+and%s+[a-z]", "%s+in%s+", "%s+at%s+", "%s+near%s+",
+                                "%s+east%s+", "%s+west%s+", "%s+north%s+", "%s+south%s+",
+                                "%s+for%s+", "%s+to%s+", "%s+from%s+", "%s+on%s+", "%s+around%s+" }) do
+            local m = head:match("^(.-)" .. stop)
+            if m and m ~= "" then head = m end
+        end
+        local n = normalizeTargetName(head)
+        if n then idx = idx + 1; out[idx] = n end
+    end
+    return out
+end
+
 local function decodeObjectives(questId, raw, objText, level, name, tag)
     local isDungeon = (tag == "dungeon" or tag == "raid") or nil
     local isElite = (tag == "elite") or nil
@@ -338,6 +380,7 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
     end
     local count = #rawItems > 0 and #rawItems or (type(objText) == "string" and objText ~= "" and 1 or 0)
     local classes = count > 0 and Own.ClassifyObjectives(objText, name, tag, count) or {}
+    local tNames = count > 0 and extractTargetNames(objText, count) or {}
     local list = {}
     if #rawItems > 0 then
         for i, ri in ipairs(rawItems) do
@@ -379,6 +422,7 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.mobLevelMax = level
                 o.mobLevelGuessed = true
                 o.targetIds = { "q" .. tostring(questId) .. ":1" }
+                o.targetName = tNames[1]
                 if cl.type == "item" then o.mobDrop = true end
             end
             list[1] = o

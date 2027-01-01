@@ -91,7 +91,7 @@ function Bundles.ScoreSet(members, ctx)
                     if E.SameTarget(item, cand) then t = cand break end
                 end
                 if not t then
-                    t = { target = item.target, kills = 0, sec = 0, mobLevel = item.mobLevel, elite = item.elite,
+                    t = { target = item.target, targetName = item.targetName, kills = 0, sec = 0, mobLevel = item.mobLevel, elite = item.elite,
                           spawnCount = item.spawnCount, site = item.site, needs = {} }
                     order[#order + 1] = t
                 end

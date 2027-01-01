@@ -280,6 +280,11 @@ function Estimate.SameTarget(a, b)
     if not syntheticTarget(a.target) and not syntheticTarget(b.target) then
         return a.target == b.target
     end
+    -- Fallback for synthetic targetIds: require the same normalized mob name plus elite, level, and site.
+    -- Never merge two objectives whose mob names differ (e.g. quest 226 Starving vs Rabid Dire Wolves).
+    if type(a.targetName) ~= "string" or a.targetName == "" or a.targetName ~= b.targetName then
+        return false
+    end
     if (a.elite == true) ~= (b.elite == true) then return false end
     if type(a.mobLevel) == "number" and type(b.mobLevel) == "number"
        and math.abs(a.mobLevel - b.mobLevel) > 1 then
@@ -323,7 +328,7 @@ function Estimate.Work(f, ctx)
                                  or (o.type == "item" and (o.mobLevelMin or o.mobLevelMax) ~= nil)
                 local Lr = Logic.Learn
                 local item = { objNo = k, type = o.type, need = left, mobLevel = M, elite = o.elite == true,
-                               target = (o.targetIds and o.targetIds[1]) or ("q" .. f.questId .. ":" .. k),
+                               target = (o.targetIds and o.targetIds[1]) or ("q" .. f.questId .. ":" .. k), targetName = o.targetName,
                                site = Estimate.SiteOf(o, ref), spawnCount = o.spawnCount, guess = {} }
                 if fromMobs then
                     if o.mobLevelGuessed or (not o.mobLevelMin and not o.mobLevelMax) then
@@ -529,7 +534,7 @@ function Estimate.Quest(f, ctx)
                 if Estimate.SameTarget(item, t) then entry = t break end
             end
             if not entry then
-                entry = { target = item.target, site = item.site, mobLevel = item.mobLevel, elite = item.elite,
+                entry = { target = item.target, targetName = item.targetName, site = item.site, mobLevel = item.mobLevel, elite = item.elite,
                           spawnCount = item.spawnCount, kills = item.kills, sec = item.secPerKill or 0,
                           spread = item.rate.spread or 0 }
                 ledger[#ledger + 1] = entry
