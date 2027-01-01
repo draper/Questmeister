@@ -20,6 +20,7 @@ local Estimate = {
     RUN_YARDS_PER_MIN = 420, ROUTE_PAD = 1.3,                   -- straight-line fallback leg
     OTHER_CONTINENT = 22, UNKNOWN_LEG = 8,
     FARM_SEARCH = 8,       -- seconds between kills while farming (start)
+    FARM_MIN_N = 15,       -- minimum kill samples before a cell can override model speed in FarmRate
 }
 Logic.Estimate = Estimate
 
@@ -644,8 +645,12 @@ function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite)
     -- Full-cycle kill cells already include recovery, looting, and the walk between pulls;
-    -- add search seconds only on the unfilled model path (T5).
-    local sec = k.tier ~= "T5" and k.value or (k.value + (o and Estimate.SearchSeconds(o) or Estimate.FARM_SEARCH))
+    -- require at least FARM_MIN_N samples before a measured cell overrides model speed (avoiding
+    -- winner's-curse bias from thin cells such as n=6), and apply WAIT_SHARE (10%) consistently
+    -- with quest objective time.
+    local search = o and Estimate.SearchSeconds(o) or Estimate.FARM_SEARCH
+    local sec = (k.tier ~= "T5" and (k.n or 0) >= Estimate.FARM_MIN_N) and k.value or (k.model + search)
+    sec = sec / (1 - Estimate.WAIT_SHARE)
     local per = Estimate.MobXp(M, L, elite)
     local rate = per / sec * 60
     local hour = rate * 60

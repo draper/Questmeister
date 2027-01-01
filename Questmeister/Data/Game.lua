@@ -596,6 +596,7 @@ end
 -- Turn-in: logged after QuestTimes has written its sample, so the quest's share time comes along.
 local function turnedIn(qid, xp)
     G.turnedAt, G.turnedId = G.Now(), qid
+    G.lastKillAt, G.lastKillMap = nil, nil
     G.recent = G.recent or {}
     G.recent[qid] = G.turnedAt
     if G.best then G.best[qid] = nil end

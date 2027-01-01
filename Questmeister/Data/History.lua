@@ -98,13 +98,16 @@ function H.Compact(store, drop, rates)
     local okFold, state = pcall(function()
         local st = rates.NewState(archived)
         if type(store.compactCarry) == "table" then
-            for k, v in pairs(store.compactCarry.lastT or {}) do st.lastT[k] = v end
-            for k, v in pairs(store.compactCarry.lastKill or {}) do st.lastKill[k] = v end
-            for k, v in pairs(store.compactCarry.lastKillMap or {}) do st.lastKillMap[k] = v end
-            for k, v in pairs(store.compactCarry.where or {}) do
-                st.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+            local cc = store.compactCarry
+            if type(cc.lastT) == "table" then for k, v in pairs(cc.lastT) do st.lastT[k] = v end end
+            if type(cc.lastKill) == "table" then for k, v in pairs(cc.lastKill) do st.lastKill[k] = v end end
+            if type(cc.lastKillMap) == "table" then for k, v in pairs(cc.lastKillMap) do st.lastKillMap[k] = v end end
+            if type(cc.where) == "table" then
+                for k, v in pairs(cc.where) do
+                    st.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+                end
             end
-            for k, v in pairs(store.compactCarry.dead or {}) do st.dead[k] = v end
+            if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end
         end
         for i = 1, drop do
             rates.Feed(st, list[i])

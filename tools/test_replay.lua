@@ -29,15 +29,14 @@ for _, world in ipairs({ { name = "model", perturbed = false }, { name = "pertur
         io.write(string.format("  %-12s engine %d, main %d, tracker %d, single %d, farm %d XP/hr\n", r.name, r.engine,
                                r.main, r.tracker, r.single, r.farm))
         ok(r.engine >= r.main * (1 - Sim.GATE.slower), world.name .. " " .. r.name .. ": not more than 5% slower than main")
-        local tie = world.perturbed and Sim.GATE.perturbedTie or Sim.GATE.tie
         for _, b in ipairs({ "tracker", "single", "farm" }) do
-            ok(r.engine >= r[b] * (1 - tie), world.name .. " " .. r.name .. ": not under the " .. b .. " baseline")
+            ok(r.engine >= r[b] * (1 - Sim.GATE.tie), world.name .. " " .. r.name .. ": not under the " .. b .. " baseline")
         end
         if not world.perturbed and r.predicted and r.simulated and r.simulated > 0 then
             ok(math.abs(r.predicted / r.simulated - 1) <= 0.15, r.name .. ": first bundle predicted within 15% of the replay")
         end
     end
-    local pass, _, gain = Sim.Gate(rows, world.perturbed)
+    local pass, _, gain = Sim.Gate(rows)
     ok(gain >= Sim.GATE.faster, string.format("%s: engine %.1f%% faster than main over the set (2%% needed)", world.name,
                                               gain * 100))
     ok(pass, world.name .. ": ship gate on the full set")

@@ -392,5 +392,16 @@ ok(QM.Data.Game.errors == 0, "no game edge errors (" .. tostring(QM.Data.Game.la
 ok(Bus.errors == 0, "no bus handler errors (" .. tostring(Bus.lastError) .. ")")
 ok(heard.TelemetryRecorded and heard.TelemetryRecorded >= 8, "every entry announced as TelemetryRecorded")
 
+-- Recheck 5 / Tess B: QUEST_TURNED_IN clears lastKillAt and lastKillMap so the next kill does not chain across turn-in
+now = now + 10
+fire("PARTY_KILL", "Player-1-0000ABCD", "Creature-0-1-2-3-306-0000B1")
+ok(G.lastKillAt ~= nil, "kill sets lastKillAt")
+now = now + 5
+fire("QUEST_TURNED_IN", 2, 200)
+ok(G.lastKillAt == nil and G.lastKillMap == nil, "QUEST_TURNED_IN clears lastKillAt and lastKillMap")
+now = now + 10
+fire("PARTY_KILL", "Player-1-0000ABCD", "Creature-0-1-2-3-307-0000B2")
+ok(last("kill").cycleSeconds == nil, "kill after QUEST_TURNED_IN does not record a chained cycleSeconds")
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

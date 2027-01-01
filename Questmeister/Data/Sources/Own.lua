@@ -123,8 +123,9 @@ local USE_WORDS = {
 }
 local COLLECT_WORDS = {
     "collect", "gather", "obtain", "bring", "find", "retrieve", "recover", "loot",
-    "harvest", "plunder", "fetch", "wants", "want", "needs", "need", "requires", "require", "get", "acquire", "steal", "salvage",
+    "harvest", "plunder", "fetch", "acquire", "steal", "salvage",
 }
+local SOFT_NEED_WORDS = { "wants", "want", "needs", "need", "requires", "require", "get" }
 local MOB_DROP_WORDS = {
     "hide", "hides", "skin", "skins", "pelt", "pelts", "fur", "furs", "ear", "ears",
     "head", "heads", "skull", "skulls", "fang", "fangs", "claw", "claws", "eye", "eyes",
@@ -246,7 +247,7 @@ function Own.ClassifyObjective(objText, name, tag)
     if hasWord(s, USE_WORDS) then
         return "spell", false
     end
-    if hasWord(s, COLLECT_WORDS) or hasPhrase(s, { "would like " }) then
+    if hasWord(s, COLLECT_WORDS) then
         return classifyItemPhrase(extractItemText(raw))
     end
     if hasWord(s, EVENT_WORDS) then
@@ -258,6 +259,10 @@ function Own.ClassifyObjective(objText, name, tag)
     if hasWord(s, TALK_WORDS) or hasPhrase(s, { "return to ", "seek out ", "check in " })
        or (hasWord(s, { "take", "give", "show" }) and hasPhrase(s, { " to " })) then
         return "talk", false
+    end
+    if (hasWord(s, SOFT_NEED_WORDS) or hasPhrase(s, { "would like " }))
+       and not hasPhrase(s, { "you to " }) and raw:find("%d+") then
+        return classifyItemPhrase(extractItemText(raw))
     end
     return "other", false
 end
@@ -277,36 +282,46 @@ function Own.ClassifyObjectives(objText, name, tag, count)
     local hasCollect = hasWord(s, COLLECT_WORDS)
 
     if hasKill and hasCollect then
-        local itemText = extractItemText(objText)
-        local collectParts = splitItemList(itemText)
-        local nCollect = #collectParts
-        if nCollect > 0 then
-            -- Find the kill prefix before the collect clause to see if kill targets are distinct objectives.
-            local lo = string.lower(objText)
-            local collectStart
-            for _, v in ipairs({ "bring back ", "bring ", "collect ", "gather ", "obtain ", "retrieve ", "recover ", "loot " }) do
-                local p = lo:find(v, 1, true)
-                if p and (not collectStart or p < collectStart) then collectStart = p end
+        -- Only treat a quest as mixed when a real collect verb clause is actually located.
+        local lo = string.lower(objText)
+        local collectStart
+        for _, v in ipairs({
+            "bring back ", "bring ", "collect ", "gather ", "obtain ", "retrieve ",
+            "recover ", "loot ", "plunder ", "fetch ", "acquire ", "steal ", "salvage ",
+        }) do
+            local p = lo:find(v, 1, true)
+            if p and (p == 1 or lo:sub(p - 1, p - 1):match("[%s%p]"))
+               and not (v == "bring " and lo:sub(p, p + 11) == "bring forth ")
+               and (not collectStart or p < collectStart) then
+                collectStart = p
             end
-            local killPrefix = collectStart and objText:sub(1, collectStart - 1) or ""
-            -- If killPrefix has no numbers AND nCollect >= count (e.g. quest 780: "kill Battleboars and bring back 8 Snouts and 8 Flanks"),
-            -- all objectives are the collected mob drops.
-            if not killPrefix:find("%d+") and nCollect >= count then
-                for i = 1, count do
+        end
+        if collectStart then
+            local collectClause = objText:sub(collectStart)
+            local itemText = extractItemText(collectClause)
+            local collectParts = splitItemList(itemText)
+            local nCollect = #collectParts
+            if nCollect > 0 then
+                local killPrefix = objText:sub(1, collectStart - 1)
+                -- If killPrefix has no numbers AND nCollect >= count (e.g. quest 780: "kill Battleboars and bring back 8 Snouts and 8 Flanks"),
+                -- all objectives are the collected mob drops.
+                if not killPrefix:find("%d+") and nCollect >= count then
+                    for i = 1, count do
+                        out[i] = { type = "item", mobDrop = true }
+                    end
+                    return out
+                end
+                -- Otherwise (e.g. quest 358, 202, 279, 289, 408): the first (count - nCollect) are kills,
+                -- and the remaining nCollect objectives are mob-drop collect items.
+                local nKill = math.max(0, count - nCollect)
+                for i = 1, nKill do
+                    out[i] = { type = "monster", mobDrop = true }
+                end
+                for i = nKill + 1, count do
                     out[i] = { type = "item", mobDrop = true }
                 end
                 return out
             end
-            -- Otherwise (e.g. quest 358, 202, 279, 289, 408): the first (count - nCollect) are kills,
-            -- and the remaining nCollect objectives are mob-drop collect items.
-            local nKill = math.max(0, count - nCollect)
-            for i = 1, nKill do
-                out[i] = { type = "monster", mobDrop = true }
-            end
-            for i = nKill + 1, count do
-                out[i] = { type = "item", mobDrop = true }
-            end
-            return out
         end
     elseif baseType == "item" or baseType == "object" then
         if count > 1 then

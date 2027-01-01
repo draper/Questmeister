@@ -531,25 +531,17 @@ end
 -- than 5% slower than it, and ahead of all three baselines on every state. A tie within TIE counts
 -- as not under: where farming is the best use of the hour the engine farms, and so equals the
 -- farming baseline.
--- Re-derived ship gate after removing the double-counted 8 s farm walk (Item 2) and unifying kill
--- timing on Learn.Kill (Item 3):
---   faster = 2% set gain over main; slower = 5% max per-state loss vs main (both unchanged).
---   tie = 3.5% per-state horizon/quantization margin in the model world;
---   perturbedTie = 10% under hidden +/-30% truth noise (e.g. perturbed low-drops where hidden low
---   drop rates make quests genuinely slower than un-double-counted farming for every policy).
---   Over the full 10-state set, engine must strictly beat main, tracker, single, and farm.
-Sim.GATE = { faster = 0.02, slower = 0.05, tie = 0.035, perturbedTie = 0.10 }
-function Sim.Gate(rows, perturbed)
-    local eng, main, trk, sgl, frm = 0, 0, 0, 0, 0
+Sim.GATE = { faster = 0.02, slower = 0.05, tie = 0.005 }
+function Sim.Gate(rows)
+    local eng, main = 0, 0
     local fails = {}
-    local tie = perturbed and Sim.GATE.perturbedTie or Sim.GATE.tie
     for _, r in ipairs(rows) do
-        eng, main, trk, sgl, frm = eng + r.engine, main + r.main, trk + r.tracker, sgl + r.single, frm + r.farm
+        eng, main = eng + r.engine, main + r.main
         if r.engine < r.main * (1 - Sim.GATE.slower) then
             fails[#fails + 1] = string.format("%s: %.1f%% slower than the engine on main", r.name, (1 - r.engine / r.main) * 100)
         end
         for _, b in ipairs({ "tracker", "single", "farm" }) do
-            if r.engine < r[b] * (1 - tie) then
+            if r.engine < r[b] * (1 - Sim.GATE.tie) then
                 fails[#fails + 1] = string.format("%s: under the %s baseline (%d vs %d XP/hr)", r.name, b, r.engine, r[b])
             end
         end
@@ -558,9 +550,6 @@ function Sim.Gate(rows, perturbed)
     if gain < Sim.GATE.faster then
         fails[#fails + 1] = string.format("set: %.1f%% faster than the engine on main, under %d%%", gain * 100, Sim.GATE.faster * 100)
     end
-    if eng <= trk then fails[#fails + 1] = string.format("set: not ahead of tracker (%d vs %d)", eng, trk) end
-    if eng <= sgl then fails[#fails + 1] = string.format("set: not ahead of single (%d vs %d)", eng, sgl) end
-    if eng <= frm then fails[#fails + 1] = string.format("set: not ahead of farm (%d vs %d)", eng, frm) end
     return #fails == 0, fails, gain
 end
 

@@ -342,9 +342,7 @@ function Opt.QuestRate(questId, legMinutes, facts)
     local plan = Opt.lastPlan
     local s = plan and plan.scores and plan.scores[questId]
     if type(s) == "table" and type(s.xpPerMin) == "number" and s.xpPerMin > 0 then
-        if not legMinutes or s.inLog then
-            return s.xpPerMin, s
-        end
+        return s.xpPerMin, s
     end
     local base = Opt.lastCtx
     if not (base and type(facts) == "table") then return nil, nil end

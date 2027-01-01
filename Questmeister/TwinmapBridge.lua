@@ -1990,7 +1990,7 @@ function Bridge.panelPickList(groups)
             note = noteClip(note .. " · no location")
         end
         local estimated = rec.xpSource == "level estimate"
-        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
+        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.legMinutes)
         note = withRate(note, rec.xp, rate)
         note = pickedNote(rec.questID, note)
         local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
@@ -2129,7 +2129,7 @@ function Bridge.panelPickList(groups)
                         end
                     end
                     local sec = sectionBucket(sections, index, used, "z-pick-", "Dungeons")
-                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.minutes)
+                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.legMinutes)
                     sec.rows[#sec.rows + 1] = {
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },

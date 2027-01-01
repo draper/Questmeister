@@ -270,10 +270,16 @@ do
     local rFilled, kFilled = E.FarmRate(22, false, { level = 23, cells = filledCells, rested = 0 })
     local rModel, kModel = E.FarmRate(22, false, { level = 23, cells = {}, rested = 0 })
     local per = E.MobXp(22, 23, false)
-    ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / kFilled.value * 60) < 0.01,
-        "item 2: filled FarmRate uses k.value alone without double-counting search")
-    ok(kModel.tier == "T5" and math.abs(rModel - per / (kModel.value + E.FARM_SEARCH) * 60) < 0.01,
-        "item 2: unfilled T5 FarmRate keeps model + FARM_SEARCH")
+    local waitDiv = 1 - E.WAIT_SHARE
+    ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / (kFilled.value / waitDiv) * 60) < 0.01,
+        "item 2/4: filled FarmRate (n>=FARM_MIN_N) uses k.value with WAIT_SHARE and no double-counted search")
+    ok(kModel.tier == "T5" and math.abs(rModel - per / ((kModel.model + E.FARM_SEARCH) / waitDiv) * 60) < 0.01,
+        "item 2/4: unfilled T5 FarmRate keeps model + FARM_SEARCH with WAIT_SHARE")
+    local thinCells = { ["kill:+1:normal"] = { key = "kill:+1:normal", n = 6, mean = 25.0, m2 = 30 } }
+    local rThin, kThin = E.FarmRate(24, false, { level = 23, cells = thinCells, rested = 0 })
+    local perPlus1 = E.MobXp(24, 23, false)
+    ok(kThin.n == 6 and math.abs(rThin - perPlus1 / ((kThin.model + E.FARM_SEARCH) / waitDiv) * 60) < 0.01,
+        "recheck 4: thin cell (n=6 < FARM_MIN_N=15) falls back to model speed in FarmRate")
 end
 
 -- Item 3: Estimate.Work uses Learn.Kill as single kill-speed source (matching FarmRate)
@@ -495,6 +501,115 @@ do
     })
     ok(stV1.cells["kill:-1:normal"] and stV1.cells["kill:-1:normal"].n == 1,
         "polish 4b: v2 Rates.FromEvents reads legacy v1 events cleanly without rewriting")
+end
+
+-- Recheck 1: Pure kill quests without a real collect verb stay monster (spot checks + full-DB invariant)
+do
+    local Own = QM.Data.Own
+    local pureKillIds = { 9, 12, 13, 14, 56, 57, 170, 185, 186, 187, 190, 191, 192, 194, 195, 196 }
+    local bad = {}
+    for _, qid in ipairs(pureKillIds) do
+        local f = Own.Facts(qid)
+        for _, o in ipairs(f and f.objectives or {}) do
+            if o.type ~= "monster" then bad[#bad + 1] = qid break end
+        end
+    end
+    ok(#bad == 0, "recheck 1: pure kill quests (9, 12-14, 56-57, 170, 185-187, 190-192, 194-196) stay monster (bad=" .. table.concat(bad, ",") .. ")")
+
+    -- Full-DB invariant: any quest whose objective text has a kill verb and no real collect verb stays monster
+    local strongCollect = { "bring ", "collect ", "gather ", "obtain ", "retrieve ", "recover ", "loot ", "fetch ", "acquire ", "steal ", "salvage ", "plunder " }
+    local killVerbs = { "kill", "slay", "defeat", "destroy", "eliminate", "execute", "exterminate", "hunt", "dispatch", "cull", "eradicate", "purge" }
+    local function hasAny(s, list, isPrefix)
+        for _, w in ipairs(list) do
+            if isPrefix then
+                local p = s:find(w, 1, true)
+                if p and s:sub(p - 1, p - 1):match("[%s%p]") and not (w == "bring " and s:sub(p, p + 11) == "bring forth ") then return true end
+            else
+                if s:find("[^%a]" .. w .. "[^%a]") then return true end
+            end
+        end
+        return false
+    end
+    local bestTbl, bestN = nil, 0
+    for _, v in pairs(QM.Data.Gen) do
+        if type(v) == "table" then
+            local n = 0; for _ in pairs(v) do n = n + 1 end
+            if n > bestN and v[9] then bestN, bestTbl = n, v end
+        end
+    end
+    local flipped = {}
+    for id in pairs(bestTbl) do
+        if type(id) == "number" then
+            local f = Own.Facts(id)
+            local txt = f and f.objectiveLines
+            if type(txt) == "string" and txt ~= "" and #(f.objectives or {}) > 0 then
+                local lo = " " .. string.lower(txt) .. " "
+                if hasAny(lo, killVerbs, false) and not hasAny(lo, strongCollect, true)
+                   and not lo:find("destroy") and not lo:find("use ") and not lo:find("cast ") then
+                    for _, o in ipairs(f.objectives) do
+                        if o.type == "item" then flipped[#flipped + 1] = id break end
+                    end
+                end
+            end
+        end
+    end
+    ok(#flipped == 0, "recheck 1: no pure-kill quest without a real collect verb is typed item (flipped=" .. tostring(#flipped) .. ")")
+end
+
+-- Recheck 3: Chain exemption applies ONLY when prerequisite is in bundle, dXp > 0, and bundle >= baseline
+do
+    local B, E = QM.Logic.Bundles, QM.Logic.Estimate
+    local pos = { uiMapId = 1420, x = 0.5, y = 0.5 }
+    local fSeed = {
+        questId = 99910, name = "Fast Seed", level = 20, xp = 2400,
+        giver = pos, turnIn = pos,
+        objectives = { { n = 1, type = "monster", count = 4, mobLevelMin = 20, mobLevelMax = 20, locations = { pos } } },
+    }
+    local fUnrelatedAfter = {
+        questId = 99911, name = "Weak Unrelated Followup", level = 20, xp = 400,
+        giver = pos, turnIn = pos,
+        objectives = { { n = 1, type = "monster", count = 12, mobLevelMin = 19, mobLevelMax = 19, locations = { { uiMapId = 1420, x = 0.8, y = 0.8 } } } },
+    }
+    local ctx = { level = 20, position = pos, cells = {}, rested = 0, baseline = 50, rules = { horizonMin = 60 } }
+    local sSeed = E.Quest(fSeed, ctx); sSeed.facts = fSeed
+    local sWeak = E.Quest(fUnrelatedAfter, ctx); sWeak.facts = fUnrelatedAfter; sWeak.after = { 88888 }
+    local built = B.Build({ sSeed, sWeak }, ctx)
+    ok(built[1] and #built[1].questIds == 1 and built[1].questIds[1] == 99910,
+        "recheck 3: weak candidate with unrelated after list is not exempted from GROW=0.9")
+end
+
+-- Tess C: History.Compact guards corrupt non-table compactCarry.lastT = 0
+do
+    local R, H = QM.Data.Rates, QM.Data.History
+    local store = H.Attach({
+        events = {
+            { type = "kill", t = 10, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", cycleSeconds = 35 },
+            { type = "kill", t = 50, char = "A", uiMapId = 1431, level = 23, mobLevel = 22, rank = "normal", cycleSeconds = 37 },
+        },
+        compactCarry = { lastT = 0, lastKill = "bad", lastKillMap = 1, where = 2, dead = false },
+    })
+    local dropped = H.Compact(store, 1, R)
+    ok(dropped == 1 and #store.events == 1,
+        "tess C: History.Compact succeeds when compactCarry subfields are corrupt non-tables")
+end
+
+-- Tess A: Twinmap pickup path parity (not-in-log quest 226 with minutes = nil, 4.6, or 21)
+do
+    local Opt = QM.Logic.Optimizer
+    local Own = QM.Data.Own
+    local q226 = Own.Facts(226)
+    local pos = { uiMapId = 1453, x = 0.616, y = 0.760 }
+    local plan = Opt.Compute({
+        player = { key = "Prissy-", level = 23, xp = 0, xpMax = 25500, rested = 0, position = pos,
+                   questLog = {}, completed = {}, abandoned = {}, class = "MAGE", faction = "A", race = "Skyborne", at = 0 },
+        facts = { q226 }, candidates = { { questId = 226, minutes = 4.6 } }, cells = {}, favor = {}, uiMapId = 1453,
+    })
+    local optRate = plan.scores[226] and plan.scores[226].xpPerMin
+    local rNil = Opt.QuestRate(226, nil, q226)
+    local rLeg = Opt.QuestRate(226, 4.6, q226)
+    local rFull = Opt.QuestRate(226, 21, q226)
+    ok(optRate and optRate > 0 and math.abs(rNil - optRate) < 1e-6 and math.abs(rLeg - optRate) < 1e-6 and math.abs(rFull - optRate) < 1e-6,
+        "tess A: Opt.QuestRate pickup parity matches plan.scores[226] regardless of minutes arg")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

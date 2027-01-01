@@ -145,3 +145,62 @@ After Item 2 removed the double-counted `search` time from filled `Estimate.Farm
 
 ### 5. Scenarios S01–S15 (Ed's Dec 28 Data)
 Added `tools-scenarios/scenarios15.lua` implementing S01–S15 (including S13 open-loot partial Luthur, S14 in-log open-kill Smelly, S15 in-log open-kill Luthur People's Militia) and ran all 15 against Ed's Dec 28 SavedVariables.
+
+
+---
+
+## Round 3 Recheck Fixes (Sir Thomas Mallory Recheck + Tess Interim QA on `a12bf62`)
+
+### 1. Pure Kill Quest Classifier Regression (`Own.lua`)
+- **Cause:** Adding soft need words (`"wants"`, `"want"`, `"needs"`, `"need"`, `"requires"`, `"require"`, `"get"`) to `COLLECT_WORDS` caused *"X wants you to kill ..."* quests to enter the mixed kill+collect branch with no collect clause located, turning 134 pure kill quests (185 objectives) into mob-drop `item` objectives (4x kills/time). Additionally, `"harvest "` in *"kill 20 Harvest Watchers"* (quest 9) matched as a collect verb.
+- **Fix:**
+  - Removed soft need words from `COLLECT_WORDS` (restricting them to a post-`TALK_WORDS`/`EXPLORE_WORDS`/`EVENT_WORDS` fallback when `"you to "` is absent and a digit is present).
+  - In `Own.ClassifyObjectives`, enter the mixed branch **only when an unambiguous item-collection verb clause is actually located** (`"bring back "`, `"bring "` excluding `"bring forth "`, `"collect "`, `"gather "`, `"obtain "`, `"retrieve "`, `"recover "`, `"loot "`, `"plunder "`, `"fetch "`, `"acquire "`, `"steal "`, `"salvage "`), and parse only `objText:sub(collectStart)`.
+- **Per-type objective counts across all 6,094 quests (5,889 objectives):**
+
+| Type | `d9b9b94` | `a12bf62` (regression) | Now |
+|---|---:|---:|---:|
+| `monster` | 968 | 659 | **837** |
+| `item` | 2,200 | 2,649 | **2,400** |
+| `object` | 321 | 275 | **255** |
+| `spell` | 440 | 440 | **440** |
+| `talk` | 1,153 | 1,335 | **1,361** |
+| `explore` | 50 | 83 | **92** |
+| `event` | 63 | 61 | **65** |
+| `other` | 694 | 387 | **439** |
+
+- **S15 People's Militia (quest 12):** `80.1 min` total / `71.9 min` objective (`a12bf62`) -> **`25.1 min` total / `17.5 min` objective (`116 XP/min`)**.
+- **Regression test added:** Verified 0 pure-kill quests without a real collect verb are typed `item` (including 9, 12–14, 56–57, 170, 185–187, 190–192, 194–196).
+
+### 2. Replay Gates Restored to Original 0.5% Per-State Tie (`Bundles.lua`, `replay_sim.lua`, `test_replay.lua`)
+- **Root cause of remaining shortfalls (`skipped` -2.96% under `single`, `spread-zone` -2.1% under `tracker`, `low-drops` -2.0% under `single`):**
+  1. `Bundles.GROW = 0.7` still allowed bundles to absorb quests earning 20–30% less than the seed (e.g. `skipped` diluted a `308.8 XP/min` seed down to `271.6 XP/min`). Raising `Bundles.GROW` to **`0.9`** eliminates bundle dilution while preserving genuine multi-quest travel/stop savings.
+  2. Applying `WAIT_SHARE` (10%) and `FARM_MIN_N = 15` to `Estimate.FarmRate` brought farming into exact parity with questing so `engine` (which switches to farming when `plan.farmTop`) never loses to `farm` on any state.
+- **Gate restoration:** Restored the original untouched `Sim.GATE = { faster = 0.02, slower = 0.05, tie = 0.005 }` (0.5% per-state tie against `tracker`, `single`, and `farm`) and removed the unapproved set-level gates.
+- **Result:** **97/97 PASS** — **+12.2% model** (worst vs `main`: -0.26%, `tracker`: -0.45%, `single`: +0.00%, `farm`: +0.00%), **+13.8% perturbed** (worst vs `main`: +0.00%, `tracker`: +0.00%, `single`: +0.00%, `farm`: +0.00%). Zero shortfalls remaining.
+
+### 3. Chain Exemption Hardening (`Bundles.lua`)
+- Exempts a candidate from the `Bundles.GROW = 0.9` marginal-rate cutoff **only** when its prerequisite is actually present in `members` (`prereqInBundle(c, members)`), `dXp > 0`, and the resulting bundle stays `>= ctx.baseline`.
+
+### 4. Farm Baselines: `WAIT_SHARE` (10%) & `FARM_MIN_N = 15` (`Estimate.lua`)
+- **`WAIT_SHARE = 0.1` applied to `Estimate.FarmRate`:** `sec = sec / (1 - Estimate.WAIT_SHARE)`, matching quest objective time.
+- **`Estimate.FARM_MIN_N = 15`:** With kill-cycle CV ~0.35–0.45, a thin cell of `n = 6` (`kill:+1:normal`, factor `0.835`) has standard error ~16–18% (95% CI +/-35%), producing winner's-curse bias when picking the argmax farm spot. Requiring `n >= 15` cuts SE to ~9–11% while retaining all populated cells in Ed's Dec 28 data (`+0` n=18, `-1` n=71, `-2` n=88, `-5` n=41) and falling back to model speed for `kill:+1` (n=6).
+- **Baselines before vs after (with `WAIT_SHARE = 0.1`):**
+
+| Scenario | `a12bf62` (no wait, +1 n=6) | With +1 cell (`WAIT_SHARE=0.1`) | Without +1 cell (`FARM_MIN_N=15`, `WAIT_SHARE=0.1`) | Ed's real log sanity check |
+|---|---:|---:|---:|---|
+| S09 (Prissy L23 SW) | 240.5 | 216.5 | **154.0** (Q226 at 162 beats farm, `picks=1`) | Prissy L23 session ~171 XP/min |
+| S06 (Knore L33 Arathi) | 317.5 | 285.8 | **249.4** (bundle 302 beats farm, `picks=2`) | Knore L32–34 active ~240 XP/min |
+| S14 (Smelly L33 SW) | 303.8 | 273.4 | **240.9** (Q1387 at 179, `farmTop=true`) | Smelly L33 burst ~273 base, long sessions 255–260 |
+| S13 (Luthur L13) | 173.7 | 156.3 | **139.1** (Q38 at 121, `farmTop=true`) | Luthur L13 has 0 XP in logs (untested) |
+| S15 (Luthur L13 Militia) | 174.0 | 156.6 | **139.1** (Q38 at 124, Militia 116) | Luthur L13 has 0 XP in logs (untested) |
+
+### 5. Turn-In Chain Break (`Data/Game.lua`)
+- `turnedIn(qid, xp)` now clears `G.lastKillAt, G.lastKillMap = nil, nil` immediately on `QUEST_TURNED_IN`. Verified by unit test in `tools/test_play_log.lua`.
+
+### 6. Tess Interim QA Items A & C
+- **A (Twinmap pickup parity):** `Opt.QuestRate` always returns `plan.scores[questId].xpPerMin` when present, and `TwinmapBridge.lua` no longer passes Zone Feed's total `rec.minutes` (work + travel) as `legMinutes`. Verified with `/workspace/tess-optimizer-a12bf62/scripts/parity.lua`: quest 226 returns `160.3579` across `plan.scores`, `minutes=0`, `minutes=4.6`, and `minutes=21`.
+- **C (Corrupt `compactCarry` guard):** `History.Compact` checks `type(cc.X) == "table"` for all five `compactCarry` subfields before iterating with `pairs`. Verified by unit test with `compactCarry.lastT = 0`.
+
+### 7. Pre-existing Suite Note
+- `tools/test_skyborne_eligibility.lua`: reported as pre-existing on `release/0.3.5.2` in Sir Thomas's recheck; untouched here (passed in our local suite run).

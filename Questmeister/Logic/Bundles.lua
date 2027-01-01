@@ -15,7 +15,7 @@ local Bundles = {
     SEEDS = 4,               -- seeds tried for each bundle
     SLICE = 4,               -- bundle scores between slice points
     NEAR = 12,               -- nearest quests tried as additions to a seed
-    GROW = 0.7,              -- an added quest must earn at least this share of the bundle's rate
+    GROW = 0.9,              -- an added quest must earn at least this share of the bundle's rate
     IMPROVE_STEPS = 200,     -- bounded improvement (swaps) per plan
     EXPLORE = 0.05,          -- exploration margin (7.5)
     SITE_YARDS = 150,        -- spawns this close share a site
@@ -359,14 +359,25 @@ local function nearPool(seed, pool, ctx)
     return out
 end
 
+local function prereqInBundle(c, members)
+    if type(c.after) ~= "table" or #c.after == 0 then return false end
+    for _, pre in ipairs(c.after) do
+        for _, m in ipairs(members) do
+            if m.questId == pre then return true end
+        end
+    end
+    return false
+end
+
 local function grow(seed, pool, ctx)
     pool = nearPool(seed, pool, ctx)
     local members = { seed }
     local cur = Bundles.Score(members, ctx)
     local horizon = (ctx.rules and ctx.rules.horizonMin) or 60
+    local base = ctx.baseline or 0
     while #members < Bundles.MAX_QUESTS do
         Logic.Pause()
-        local best, bestScore, bestMarg
+        local best, bestScore, bestMarg, bestChain
         for n, c in ipairs(pool) do
             if n % Bundles.SLICE == 0 then Logic.Pause() end
             local taken = false
@@ -376,17 +387,18 @@ local function grow(seed, pool, ctx)
                 trial[#trial + 1] = c
                 local b = Bundles.Score(trial, ctx)
                 local dXp = b.xp - cur.xp
-                if dXp > 0 then
+                if dXp > 0 and b.minutes <= horizon then
                     local dT = b.minutes - cur.minutes
                     local marg = dT > 0.01 and dXp / dT or math.huge
-                    if b.minutes <= horizon and (not bestMarg or marg > bestMarg) then
-                        best, bestScore, bestMarg = c, b, marg
+                    local isChain = prereqInBundle(c, members)
+                    if (isChain or marg >= cur.xpPerMin * Bundles.GROW) and b.xpPerMin >= base
+                       and (not bestMarg or marg > bestMarg) then
+                        best, bestScore, bestMarg, bestChain = c, b, marg, isChain
                     end
                 end
             end
         end
-        if not best or (not best.after and bestMarg < cur.xpPerMin * Bundles.GROW) then break end
-        if bestScore.xpPerMin < (ctx.baseline or 0) then break end
+        if not best then break end
         members[#members + 1] = best
         cur = bestScore
     end
