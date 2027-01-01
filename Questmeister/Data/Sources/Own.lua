@@ -438,6 +438,140 @@ local function reconcileUnits(units, n)
     return units
 end
 
+local PLURAL_TROPHY = {
+    heads = true, skulls = true, hearts = true, ears = true, scalps = true,
+    tusks = true, claws = true, fangs = true, hands = true, eyes = true,
+}
+
+local function isPluralTrophy(text)
+    local lo = " " .. string.lower(text or "") .. " "
+    for part in lo:gmatch("[^%a]their%s+(%a+)") do
+        if PLURAL_TROPHY[part] then return true end
+    end
+    return false
+end
+
+local function cleanMobName(s)
+    s = " " .. (s or "") .. " "
+    local cut = #s + 1
+    for _, w in ipairs({ "in", "at", "near", "within", "inside", "beneath", "then", "who", "along", "outside", "before", "after" }) do
+        local p = s:find("[^%a]" .. w .. "%s")
+        if p and p < cut then cut = p end
+    end
+    s = s:sub(1, cut - 1)
+    s = s:gsub("^%s+", ""):gsub("[%s,%.!;]+$", "")
+    s = s:gsub("^[Tt]he%s+", ""):gsub("^[Hh]is%s+", ""):gsub("^[Hh]er%s+", "")
+    s = s:gsub("^minion%s+", ""):gsub("^lieutenant%s+", "")
+    return s
+end
+
+-- Several named mobs, or a plural trophy such as "their heads": each head or mob is a kill at drop 1.
+local function assignMultipleTrophies(objText, count, live, out)
+    local plural = false
+    local trophyIndexes = {}
+    for i, u in ipairs(live) do
+        if u.kind == "collect" and out[i] and out[i].dropRate then
+            trophyIndexes[#trophyIndexes + 1] = i
+            if isPluralTrophy(u.text) then plural = true end
+        end
+    end
+    if #trophyIndexes == 0 then return out end
+
+    local names, seen = {}, {}
+    local otherKills = false
+    for _, u in ipairs(clauseUnits(objText)) do
+        if u.kind == "kill" then
+            local mob = cleanMobName(u.text)
+            local lo = string.lower(mob)
+            if u.counted then
+                otherKills = true
+            elseif mob:match("^%u") then
+                if not seen[lo] then
+                    seen[lo] = true
+                    names[#names + 1] = mob
+                end
+            elseif lo ~= "him" and lo ~= "her" and lo ~= "them" and lo ~= "it" then
+                otherKills = true
+            end
+        end
+    end
+
+    -- Separate item objectives that name their own mob ("Targ's Head, Muckrake's Head, ...").
+    local owned = 0
+    local loText = string.lower(objText)
+    for _, mob in ipairs(names) do
+        local lo = string.lower(mob)
+        local last = lo:match("([%a']+)$") or lo
+        if loText:find(lo .. "'s", 1, true) or loText:find(lo .. "' ", 1, true)
+           or loText:find("head of " .. lo, 1, true) then
+            owned = owned + 1
+        elseif last ~= lo and loText:find(last .. "'s", 1, true) then
+            owned = owned + 1
+        end
+    end
+
+    if not plural then
+        if #names < 2 then return out end
+        -- A trophy that belongs to one specific mob stays a single trophy.
+        if owned == 1 then return out end
+        if #trophyIndexes == 1 then
+            local u = live[trophyIndexes[1]]
+            local t = " " .. string.lower(u.text or "") .. " "
+            -- "his corpse" and similar singular references: only expand when every named mob
+            -- is otherwise lost, i.e. fewer objectives than named mobs.
+            if not (t:find("[^%a]their[^%a]") or t:find("[^%a]them[^%a]")) and count >= #names then
+                return out
+            end
+        elseif owned ~= #names then
+            return out
+        end
+    end
+
+    local N = #names
+    if plural and N == 1 then
+        -- Chogg'Zac: one named mob, two separate head objectives in the data.
+        N = math.max(2, count)
+    end
+    if N < 2 then return out end
+
+    local otherItems = false
+    for i, u in ipairs(live) do
+        if u.kind == "collect" and not (out[i] and out[i].dropRate) then otherItems = true end
+    end
+    if otherKills or otherItems or count > N then
+        -- Keep unrelated objectives; give the trophy objective any named mobs not kept as kills.
+        local kept = 0
+        for _, o in ipairs(out) do if o.type == "monster" then kept = kept + 1 end end
+        local i = trophyIndexes[1]
+        local share = math.max(1, (#names > 1 and #names or N) - (otherKills and 0 or kept))
+        if otherKills then share = math.max(2, #names) end
+        if #trophyIndexes == 1 and not otherKills and #names > 1 then
+            out[i].trophyKills = math.max(1, #names - kept)
+        elseif #trophyIndexes > 1 and not otherKills then
+            for j = 1, math.min(#trophyIndexes, #names) do
+                out[trophyIndexes[j]].trophyMob = names[j]
+                out[trophyIndexes[j]].trophyKills = 1
+            end
+        elseif otherKills and plural then
+            out[i].trophyKills = share
+        end
+        return out
+    end
+
+    local result = {}
+    local first = 1
+    for i = 1, count do
+        local size = math.floor(N / count) + ((i <= N % count) and 1 or 0)
+        result[i] = { type = "item", mobDrop = true, dropRate = 1, trophyKills = size }
+        -- Separate heads of one named mob keep distinct objective targets.
+        if #names > 1 and size == 1 then
+            result[i].trophyMob = names[first]
+        end
+        first = first + size
+    end
+    return result
+end
+
 local function AssignMixedClauses(objText, count)
     local units = clauseUnits(objText)
     local hasK, hasC = false, false
@@ -479,7 +613,7 @@ local function AssignMixedClauses(objText, count)
             out[i] = { type = t, mobDrop = m, dropRate = trophy and 1 or nil }
         end
     end
-    return out
+    return assignMultipleTrophies(objText, count, live, out)
 end
 
 -- Classifies each objective of a quest separately when the quest has multiple objectives
@@ -635,6 +769,12 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.targetName = tNames[i]
                 if cl.type == "item" then o.mobDrop = true end
                 if cl.dropRate then o.dropRate = cl.dropRate end
+                if cl.trophyKills then
+                    o.trophyKills = cl.trophyKills
+                    o.count = cl.trophyKills
+                    o.countGuessed = true
+                end
+                if cl.trophyMob then o.targetName = normalizeTargetName(cl.trophyMob) end
             end
             list[#list + 1] = o
         end
@@ -661,6 +801,12 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                 o.targetName = tNames[1]
                 if cl.type == "item" then o.mobDrop = true end
                 if cl.dropRate then o.dropRate = cl.dropRate end
+                if cl.trophyKills then
+                    o.trophyKills = cl.trophyKills
+                    o.count = cl.trophyKills
+                    o.countGuessed = true
+                end
+                if cl.trophyMob then o.targetName = normalizeTargetName(cl.trophyMob) end
             end
             list[1] = o
         end

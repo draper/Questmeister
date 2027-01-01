@@ -261,3 +261,17 @@ With GROW = 1.0, replay passes 97/97: +11.4% model and +14.0% perturbed versus m
 | S15 (Luthur L13 Militia) | 143 | no logged XP |
 
 **S09 Prissy farm preference: low confidence.** The plan prefers farming over quest 226 (164 XP/min), but the farm baseline of 197 XP/min is above her logged rate of about 171 XP/min.
+
+## Round 6: trophies from several named mobs and remaining saved-data guards
+
+The single named-trophy rule applies only when one named mob supplies the item. With several named mobs, each is counted as its own kill at drop 1. Separate objectives map to the individual mobs.
+
+- 519 The Crown of Will: one bundled objective now counts three kills (Targ, Muckrake, Glommus), previously one.
+- 879: three separate skull objectives map to Nak, Kuz and Lok Orcbane; previously two kills and one item, still three kills.
+- 3385: two named mobs, now two kills instead of one.
+- 95427 and 95562: the two objectives are the two heads of Chogg'Zac (Chogg's Head and Zac's Head). Each is now an item trophy at drop 1, instead of one monster objective and one item. The estimate counts two objectives even though both heads drop from the same named mob.
+- 7636 and 97404 remain monster. 6, 176 and 166 remain single trophies at drop 1.
+
+Saved-data guards now also repair an archived cell missing its key, a progress event whose count is a string, and a death cell whose n is a string.
+
+The change in kill time between no samples and the first sample remains. With no samples the model adds the walk between kills; once a full-cycle kill is recorded, that sample already includes the walk. All three kill-speed paths do this. A trial that faded the walking time gradually dropped replay to 95/97 (model +8.5%, perturbed +12.2%), so it was not kept.

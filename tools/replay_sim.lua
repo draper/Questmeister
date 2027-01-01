@@ -127,6 +127,9 @@ function Sim.Work(s, id, i)
         end
         local drop = o.type == "item" and (o.trueDrop or E.DROP) or 1
         kills = need / drop
+        if o.type == "item" and o.trophyKills and o.trophyKills > 1 and o.count < o.trophyKills then
+            kills = kills * o.trophyKills / o.count
+        end
         seconds = kills * tk + (o.type == "item" and need * Lr.MODEL_ACTION.item or 0)
         local S = o.spawnCount and o.spawnCount * density
         local before = s.killed[target] or 0

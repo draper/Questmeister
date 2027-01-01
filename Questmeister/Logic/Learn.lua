@@ -78,7 +78,7 @@ function Learn.Blend(cell, model, tier, k)
         n = 0
     end
     local spread = Learn.SPREAD[tier] or 1
-    if n >= 3 and cell and cell.m2 and cell.n and cell.n > 1 and m and m > 0 then
+    if n >= 3 and cell and type(cell.m2) == "number" and type(cell.n) == "number" and cell.n > 1 and m and m > 0 then
         spread = math.min(spread, math.sqrt(cell.m2 / (cell.n - 1)) / m)
     end
     return { model = model, measured = m, n = n, k = k, factor = factor, value = (model or 0) * factor,

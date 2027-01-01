@@ -679,5 +679,90 @@ do
     ok(okBoth and type(st) == "table", "corrupt save: both bad where and missing n load together")
 end
 
+-- Multiple named trophies and remaining corrupt-save cases
+do
+    local E = QM.Logic.Estimate
+    local function work(id, clientCount, progress)
+        local f = Own.Facts(id)
+        for _, o in ipairs(f.objectives) do
+            if clientCount then o.count = clientCount; o.countGuessed = nil end
+        end
+        return f, E.Work(f, { level = f.level or 20, cells = {}, who = { char = "A" },
+                              progress = progress and { [id] = progress } or nil })
+    end
+    local function summary(f, items)
+        local t, kills = {}, 0
+        for i, o in ipairs(f.objectives) do
+            t[#t + 1] = o.type .. (o.dropRate and ("@" .. tostring(o.dropRate)) or "")
+        end
+        for _, it in ipairs(items) do kills = kills + (it.kills or 0) end
+        return table.concat(t, ","), kills
+    end
+
+    local f519, w519 = work(519)
+    local s519, k519 = summary(f519, w519)
+    ok(s519 == "item@1" and k519 == 3, "519: one bundled trophy objective counts three named kills at drop 1 (" .. s519 .. ", kills=" .. k519 .. ")")
+    local _, w519client = work(519, 1)
+    ok(w519client[1] and w519client[1].kills == 3, "519: client count of one bundled item still counts three kills")
+    local _, w519done = work(519, 1, { [1] = 1 })
+    ok(#w519done == 0, "519: completed bundled trophy needs no more kills")
+
+    for _, id in ipairs({ 95427, 95562 }) do
+        local f, w = work(id)
+        local s, k = summary(f, w)
+        ok(s == "item@1,item@1" and #w == 2 and w[1].kills == 1 and w[2].kills == 1 and k == 2,
+            id .. ": plural heads map to two separate trophy objectives, one kill each (" .. s .. ", kills=" .. k .. ")")
+    end
+    local f879 = Own.Facts(879)
+    ok(#f879.objectives == 3 and f879.objectives[1].targetName == "nak" and f879.objectives[2].targetName == "kuz"
+       and f879.objectives[3].targetName == "lok orcbane",
+        "879: separate trophy objectives map to Nak, Kuz and Lok Orcbane")
+    local split = Own.ClassifyObjectives("Kill Targ, Muckrake, and Glommus and bring their heads to Melisara.", "x", nil, 3)
+    ok(#split == 3 and split[1].trophyMob == "Targ" and split[2].trophyMob == "Muckrake" and split[3].trophyMob == "Glommus"
+       and split[1].dropRate == 1 and split[2].dropRate == 1 and split[3].dropRate == 1,
+        "separate head objectives each map to their own named mob at drop 1")
+    for _, id in ipairs({ 7636, 97404 }) do
+        local f = Own.Facts(id)
+        ok(f and #f.objectives == 1 and f.objectives[1].type == "monster", id .. " remains a monster kill objective")
+    end
+    for _, id in ipairs({ 6, 176, 166 }) do
+        local f = Own.Facts(id)
+        local o = f and f.objectives[1]
+        ok(o and #f.objectives == 1 and o.type == "item" and o.mobDrop and o.dropRate == 1 and not o.trophyKills,
+            id .. " remains a single named-mob trophy at drop 1")
+    end
+
+    local R, Lr = QM.Data.Rates, QM.Logic.Learn
+    local st = R.FromEvents({}, {
+        ["kill:+0:normal"] = { n = 5, mean = 40, m2 = 10 },
+        ["travel:1429"] = { key = "travel:1429", n = 3, mean = 1, m2 = 0 },
+    }, nil)
+    local okList, list = pcall(R.List, st.cells)
+    ok(okList and #list == 2 and st.cells["kill:+0:normal"].key == "kill:+0:normal"
+       and st.cells["kill:+0:normal"].n == 5, "corrupt save: archived cell missing key takes the key it is stored under")
+
+    local progress = {}
+    for i = 1, 12 do
+        progress[i] = { type = "progress", t = i, char = "X", seconds = 10, count = "2", uiMapId = 1431, level = 23, objType = "object" }
+    end
+    local okP, stP = pcall(R.FromEvents, progress, {}, nil)
+    local foundP = false
+    if okP then for _, c in pairs(stP.cells) do if c.mean == 5 then foundP = true end end end
+    ok(okP and foundP, "corrupt save: numeric string progress count is read as a number")
+    local okBad = pcall(R.FromEvents, { { type = "progress", t = 1, char = "X", seconds = 10, count = "bad" },
+                                        { type = "progress", t = 2, char = "X", seconds = 10, count = {} } }, {}, nil)
+    ok(okBad, "corrupt save: non-numeric progress count is skipped")
+    local copy = {}
+    for i, e in ipairs(progress) do copy[i] = e end
+    local store = History.Attach({ version = 2, events = copy, archivedCells = {} })
+    local dropped = History.Compact(store, 5, R)
+    ok(dropped == 5, "corrupt save: progress count string does not prevent compaction")
+
+    local stD = R.FromEvents({}, { ["deaths:1429:11-15"] = { key = "deaths:1429:11-15", hours = 5, count = 1, n = "3", m2 = 0 } }, nil)
+    local d = stD.cells["deaths:1429:11-15"]
+    local okD = pcall(Lr.Deaths, Lr.Cells(R.List(stD.cells)), 1429, 12)
+    ok(okD and d and d.n == 3 and d.hours == 5, "corrupt save: death cell with string n is repaired to a number")
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

@@ -164,6 +164,9 @@ local function repairCell(c)
         if not hours then return nil end
         copy.hours = hours
         copy.count = tonumber(copy.count) or 0
+        if copy.n ~= nil then copy.n = tonumber(copy.n) end
+        if copy.m2 ~= nil then copy.m2 = tonumber(copy.m2) end
+        if copy.mean ~= nil then copy.mean = tonumber(copy.mean) end
         return copy
     end
     local n = tonumber(copy.n)
@@ -179,7 +182,10 @@ function R.CopyCells(src)
     local out = {}
     for k, c in pairs(type(src) == "table" and src or {}) do
         local copy = repairCell(c)
-        if copy then out[k] = copy end
+        if copy then
+            if type(copy.key) ~= "string" then copy.key = tostring(k) end
+            out[k] = copy
+        end
     end
     return out
 end
@@ -255,8 +261,8 @@ function R.Feed(state, ev)
         state.lastKillMap[who] = nil
         state.lastT[who] = nil
         state.dead[who] = nil
-    elseif typ == "progress" and type(ev.seconds) == "number" and (ev.count or 0) > 0 then
-        local per = ev.seconds / ev.count
+    elseif typ == "progress" and type(ev.seconds) == "number" and (tonumber(ev.count) or 0) > 0 then
+        local per = ev.seconds / tonumber(ev.count)
         if per > 0 and ev.seconds <= R.ACTION_MAX then
             for _, key in ipairs(R.ObjectiveKeys(who, ev.uiMapId or (here and here.uiMapId),
                                                  ev.level or (here and here.level), ev.talents, ev.objType, ev.class)) do
@@ -302,7 +308,12 @@ end
 -- The cells as a sorted list (RateTable.cells).
 function R.List(cells)
     local list = {}
-    for _, c in pairs(cells or {}) do list[#list + 1] = c end
+    for k, c in pairs(cells or {}) do
+        if type(c) == "table" then
+            if type(c.key) ~= "string" then c.key = tostring(k) end
+            list[#list + 1] = c
+        end
+    end
     table.sort(list, function(a, b) return a.key < b.key end)
     return list
 end

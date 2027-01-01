@@ -315,6 +315,20 @@ function Estimate.Work(f, ctx)
             local k = tonumber(o.n) or i   -- objective number, which can skip (1 and 3)
             local need = o.count
             local got = have and tonumber(have[k]) or 0
+            -- A bundled plural trophy can be listed by the client as one item; still count each mob.
+            local trophyKills = o.type == "item" and tonumber(o.trophyKills) or nil
+            if trophyKills and trophyKills > 1 then
+                if not need then
+                    need = trophyKills
+                elseif need > 0 and need < trophyKills then
+                    if got >= need then
+                        got = trophyKills
+                    else
+                        got = got / need * trophyKills
+                    end
+                    need = trophyKills
+                end
+            end
             if not need then
                 formulaMin = formulaMin + 3
                 why["no objective count"] = true
