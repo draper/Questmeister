@@ -19,7 +19,6 @@ local Estimate = {
     TURNIN_FIXED = 1.0, PICKUP_FIXED = 0.5, PER_QUEST = 0.3,   -- stop minutes (start)
     RUN_YARDS_PER_MIN = 420, ROUTE_PAD = 1.3,                   -- straight-line fallback leg
     OTHER_CONTINENT = 22, UNKNOWN_LEG = 8,
-    FARM_SEARCH = 8,       -- seconds between kills while farming (start)
 }
 Logic.Estimate = Estimate
 
@@ -368,8 +367,9 @@ function Estimate.Work(f, ctx)
                     end
                     local search = Estimate.SearchSeconds(o)
                     local ke = Lr.Kill(ctx.cells, gap, item.elite, search)
-                    -- Single kill-speed source shared with FarmRate and replay. The prior is the
-                    -- full cycle adjusted for this camp's spacing, the same time used with no samples.
+                    -- Single kill-speed source shared with FarmRate and replay. The full-cycle kill
+                    -- prior (walk and search included) is adjusted for this camp's spacing and is the
+                    -- same value used with no samples.
                     local tk = ke.value
                     item.search = search
                     local drop = 1
@@ -687,14 +687,14 @@ end
 
 -- ------------------------------------------------------------------ mob farming
 
--- XP per minute farming mobs of level M (6.9): calibrated kill time plus the walk between kills.
+-- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
 -- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
-    local search = o and Estimate.SearchSeconds(o) or Estimate.FARM_SEARCH
+    local search = o and Estimate.SearchSeconds(o) or nil
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
-    -- toward the full-cycle prior by n / (n + KILL_K). With no samples that prior is used unchanged.
+    -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
     -- WAIT_SHARE (10%) matches quest objective time.
     local sec = k.value
     sec = sec / (1 - Estimate.WAIT_SHARE)

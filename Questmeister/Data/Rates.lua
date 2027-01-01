@@ -238,7 +238,8 @@ function R.Feed(state, ev)
     end
     local typ = ev.type
     if typ == "kill" then
-        -- Full kill cycle (combat plus recovery/looting/pull-to-pull rest), matching ModelKillSeconds.
+        -- Full kill cycle (combat, recovery, looting, pull-to-pull rest, walking and search), matching
+        -- the full-cycle kill prior in ModelKillSeconds.
         -- Prefers explicit cycleSeconds recorded by the game edge; for older logs with killSeconds,
         -- reconstructs the full cycle from consecutive same-map kills within KILL_GAP so bare
         -- combat slices are never mixed into the full-cycle cell.

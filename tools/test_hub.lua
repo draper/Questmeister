@@ -19,10 +19,9 @@ local w = W.World(5)
 local z = W.Zone(w, 1, "Shimmering Flats", 0, 0, 28, 32)
 local hub = {}
 for i = 1, 5 do hub[i] = W.Npc(w, z, 0.50 + i * 0.004, 0.50) end
--- Rewards are high enough that every hub quest beats farming, so all five pickups are planned.
 local qs = {}
 for i = 1, 5 do
-    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 3500, giver = hub[i],
+    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 0, giver = hub[i],
         objectives = { { type = "monster", count = 8 + i, level = 30, site = W.Spot(z, 0.2 + i * 0.1, 0.85), spawns = 20 } } })
 end
 local gray = W.Quest(w, { name = "Old Hub Errand", level = 15, xp = 500, giver = hub[1], objectives = {} })
@@ -49,6 +48,28 @@ local function show(p, label)
         io.write("   bundle ", bi, " ", string.format("%.1f", b.xpPerMin * 60), " ", table.concat(t, " > "), "\n")
     end
     for _, st in ipairs(p.steps) do io.write("   step ", st.n, " ", st.questId, " ", st.stop, "\n") end
+end
+
+-- Set each quest so its total XP per minute is 1.25 times the no-data farming rate.
+-- FarmRate is XP per minute, so multiply by the quest's duration and subtract the mob XP.
+local firstObjective = qs[1].objectives[1]
+local farmLevel = (firstObjective.mobLevelMin + firstObjective.mobLevelMax) / 2
+local noDataFarm = E.FarmRate(farmLevel, false, { level = 30, cells = {}, rested = 0 }, firstObjective)
+local initial = plan({})
+for _, q in ipairs(qs) do
+    local sc = initial.scores[q.questId]
+    local otherXp = sc.xp.total - sc.xp.quest
+    q.xp = math.max(1, math.ceil(1.25 * noDataFarm * sc.minutes.total - otherXp))
+end
+
+do
+    local p = plan({})
+    local allBeat = math.abs(p.baselineXpPerMin - noDataFarm) < 0.01
+    for _, q in ipairs(qs) do
+        local sc = p.scores[q.questId]
+        if not sc or sc.xpPerMin <= p.baselineXpPerMin then allBeat = false end
+    end
+    ok(allBeat, "all five hub quests, including the fifth, beat the no-data farming rate")
 end
 
 -- One of the five already picked up.

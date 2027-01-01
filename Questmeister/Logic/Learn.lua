@@ -96,7 +96,9 @@ function Learn.Estimate(cells, keys, model, fill)
     return Learn.Blend(nil, model, "T5")
 end
 
--- Model seconds per kill at a level gap (start: 40 s at an even level, recovery included).
+-- Full-cycle kill prior at a level gap: 40 s at an even level, including combat, recovery,
+-- looting, walking and searching between kills. It is not a combat-only model time.
+-- Calibrated against Ed's log: even-level mean 40.27 s, n=27, Dec 31 2026.
 function Learn.ModelKillSeconds(gap, elite)
     gap = gap or 0
     local s
@@ -108,16 +110,17 @@ end
 -- Model seconds per non-kill objective action by type (start values). Kill and item objectives
 -- take their model from the kill time and the drop rate (Logic/Estimate.lua).
 Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, explore = 20, none = 20, item = 4 }
-Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
+Learn.SEARCH = 8     -- typical walking and search already included in the full-cycle kill prior
 
 -- The calibrated speeds one estimate needs, as RateEstimates.
 -- Kill speed uses one shrinkage rule for every sample count: weight n / (n + KILL_K) on the
--- measured cell, the rest on the model. KILL_K is set from the kill cells: within-cell CV is
+-- measured cell, the rest on the full-cycle kill prior. KILL_K is set from the kill cells: within-cell CV is
 -- about 0.53, and the spread of reliable cell factors around the model is about 0.15, so
 -- k = (0.53 / 0.15)^2 is about 12. A cell with no samples stays the model (T5).
--- ModelKillSeconds is a typical full cycle, including the typical walk between kills, and matches
--- recorded kill-to-kill cycles. A camp whose spacing differs from the typical one changes only by
--- that difference. Both sides are full cycles, and no-data estimates use this same prior.
+-- The no-data value and the shrinkage prior must be the same number, in the same units as the
+-- data. The former "model 40 plus search 8" double-counted the walk, because 40 s is already a
+-- full-cycle kill prior. A camp whose spacing differs from the typical one changes only by that
+-- difference.
 Learn.KILL_K = 12
 
 function Learn.Kill(cells, gap, elite, search)

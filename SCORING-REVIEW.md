@@ -221,7 +221,7 @@ Objectives that were not monster and now are: 19 (was 48). The drop is the word-
 Checked examples: 8501 stays a counted kill; 92470 is the counted kill plus the trophy; 92682 keeps the gathered apples and the bandit kill; 529 keeps both kills and the shipment as an object.
 
 ### 2. One kill-speed source
-FARM_MIN_N = 15 is removed. Learn.Kill shrinks every measured kill cell toward the model with weight n / (n + 12). Estimate.Work, Estimate.FarmRate and replay all read that value. With no samples, the model still adds the walk between kills.
+FARM_MIN_N = 15 is removed. Learn.Kill shrinks every measured kill cell toward the model with weight n / (n + 12). Estimate.Work, Estimate.FarmRate and replay all read that value. With no samples, that round still added the walk between kills (removed in Round 7; the 40 seconds is already a full-cycle kill prior).
 
 k = 12 comes from the Dec 28 kill cells: within-cell CV is about 0.48 to 0.64 (about 0.53), and reliable cells differ from the model by a factor spread of about 0.15, so (0.53 / 0.15)^2 is about 12.
 
@@ -279,10 +279,13 @@ The change in kill time between no samples and the first sample remains. With no
 
 ## Round 7: continuous kill time and remaining trophy progress
 
-Quest work, farming and replay use one full-cycle kill time with or without samples. Recorded
-kill cycles run from kill to kill and already include the walk between kills; Dec 31 even-level
-kills average 40.27 seconds (n=27). The full-cycle model is 40 seconds at an even level, so the
-no-data estimate at an even level is now 40 seconds instead of 48. A camp whose spawn spacing
+Quest work, farming and replay use one full-cycle kill prior with or without samples. The 40 seconds
+at an even level is a full-cycle kill prior (walk and search included), calibrated against Ed's log:
+even-level mean 40.27 s, n=27, Dec 31 2026. It is not a combat-only model time.
+The no-data estimate at an even level is now 40 seconds instead of 48.
+
+Principle: the no-data value and the shrinkage prior must be the same number, in the same units as
+the data. The former "model 40 plus search 8" double-counted the walk. A camp whose spawn spacing
 differs from the typical 8-second walk changes the prior by that difference, at every sample
 count. A sample equal to the prior therefore leaves the estimate unchanged.
 
@@ -291,10 +294,21 @@ Replay then passed 95/97 (model +8.5%, perturbed +12.2%), and several current sc
 changed. With the 40-second full-cycle prior, replay passes 97/97 (model +11.4%, perturbed +14.0%),
 and the routes of S01-S15 are unchanged.
 
-The hub test now gives its five quests 3500 XP instead of 2500, so that every one of them still
-beats the faster no-data farming rate and the test continues to check five hub pickups.
+The hub test sets the five quest rewards from the no-data FarmRate and each quest's duration, so
+that every quest earns 1.25 times the farming rate and the test continues to check five hub pickups
+when calibration changes.
 
 For a bundled trophy such as 519, separate client objectives each count as one finished head.
 After one of three heads, two kills remain; after all three, none remain. 95427 and 95562 count
 one Chogg'Zac kill for his two heads. A saved non-death cell with a stray hours or count field is
 repaired as a normal measured cell, and Rates.Add defaults missing numeric counters.
+
+## Round 8: full-cycle kill prior wording
+
+The 40-second value is the full-cycle kill prior (walk and search included), calibrated against
+Ed's log: even-level mean 40.27 s, n=27, Dec 31 2026. It is not a combat-only model time.
+The no-data value and the shrinkage prior must be the same number, in the same units as the data;
+"model 40 plus search 8" double-counted the walk. FARM_SEARCH was removed because no farming
+estimate uses a combat-only value to which search must be added. Earlier mentions of FARM_SEARCH
+in this document describe historical behavior. Spacing still adjusts the full-cycle prior by the
+difference between the camp's walking time and the typical walking time.
