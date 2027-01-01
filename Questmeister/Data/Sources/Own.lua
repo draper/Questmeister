@@ -563,9 +563,11 @@ local function assignMultipleTrophies(objText, count, live, out)
     for i = 1, count do
         local size = math.floor(N / count) + ((i <= N % count) and 1 or 0)
         result[i] = { type = "item", mobDrop = true, dropRate = 1, trophyKills = size }
-        -- Separate heads of one named mob keep distinct objective targets.
         if #names > 1 and size == 1 then
             result[i].trophyMob = names[first]
+        elseif #names == 1 and count > 1 then
+            -- Several trophy items from one named mob (Chogg'Zac's two heads): one kill.
+            result[i].trophyShared = names[1]
         end
         first = first + size
     end
@@ -775,6 +777,10 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                     o.countGuessed = true
                 end
                 if cl.trophyMob then o.targetName = normalizeTargetName(cl.trophyMob) end
+                if cl.trophyShared then
+                    o.trophyShared = "q" .. tostring(questId) .. ":trophy:" .. string.lower(cl.trophyShared)
+                    o.targetIds = { o.trophyShared }
+                end
             end
             list[#list + 1] = o
         end
@@ -807,6 +813,10 @@ local function decodeObjectives(questId, raw, objText, level, name, tag)
                     o.countGuessed = true
                 end
                 if cl.trophyMob then o.targetName = normalizeTargetName(cl.trophyMob) end
+                if cl.trophyShared then
+                    o.trophyShared = "q" .. tostring(questId) .. ":trophy:" .. string.lower(cl.trophyShared)
+                    o.targetIds = { o.trophyShared }
+                end
             end
             list[1] = o
         end

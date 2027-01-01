@@ -118,8 +118,8 @@ function Sim.Work(s, id, i)
         local M = ((o.mobLevelMin or f.level) + (o.mobLevelMax or o.mobLevelMin or f.level)) / 2
         local target = o.targetIds[1]
         local density = truth and truth.density[target] or 1
-        local ke = Lr.Kill(s.cells, M - L, o.elite)
-        local tk = ke.tier ~= "T5" and ke.value or (ke.value + Lr.SEARCH)
+        local ke = Lr.Kill(s.cells, M - L, o.elite, Lr.SEARCH)
+        local tk = ke.value
         -- True world: the kill itself at the objective's speed, the walk between spawns by density.
         if truth then
             local baseKill = math.max(1, tk - Lr.SEARCH)

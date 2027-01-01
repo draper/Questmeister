@@ -19,9 +19,10 @@ local w = W.World(5)
 local z = W.Zone(w, 1, "Shimmering Flats", 0, 0, 28, 32)
 local hub = {}
 for i = 1, 5 do hub[i] = W.Npc(w, z, 0.50 + i * 0.004, 0.50) end
+-- Rewards are high enough that every hub quest beats farming, so all five pickups are planned.
 local qs = {}
 for i = 1, 5 do
-    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 2500, giver = hub[i],
+    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 3500, giver = hub[i],
         objectives = { { type = "monster", count = 8 + i, level = 30, site = W.Spot(z, 0.2 + i * 0.1, 0.85), spawns = 20 } } })
 end
 local gray = W.Quest(w, { name = "Old Hub Errand", level = 15, xp = 500, giver = hub[1], objectives = {} })

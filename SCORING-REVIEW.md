@@ -275,3 +275,26 @@ The single named-trophy rule applies only when one named mob supplies the item. 
 Saved-data guards now also repair an archived cell missing its key, a progress event whose count is a string, and a death cell whose n is a string.
 
 The change in kill time between no samples and the first sample remains. With no samples the model adds the walk between kills; once a full-cycle kill is recorded, that sample already includes the walk. All three kill-speed paths do this. A trial that faded the walking time gradually dropped replay to 95/97 (model +8.5%, perturbed +12.2%), so it was not kept.
+
+
+## Round 7: continuous kill time and remaining trophy progress
+
+Quest work, farming and replay use one full-cycle kill time with or without samples. Recorded
+kill cycles run from kill to kill and already include the walk between kills; Dec 31 even-level
+kills average 40.27 seconds (n=27). The full-cycle model is 40 seconds at an even level, so the
+no-data estimate at an even level is now 40 seconds instead of 48. A camp whose spawn spacing
+differs from the typical 8-second walk changes the prior by that difference, at every sample
+count. A sample equal to the prior therefore leaves the estimate unchanged.
+
+Keeping the old 48-second no-data estimate and using it as the shrinkage prior was also tried.
+Replay then passed 95/97 (model +8.5%, perturbed +12.2%), and several current scenario routes
+changed. With the 40-second full-cycle prior, replay passes 97/97 (model +11.4%, perturbed +14.0%),
+and the routes of S01-S15 are unchanged.
+
+The hub test now gives its five quests 3500 XP instead of 2500, so that every one of them still
+beats the faster no-data farming rate and the test continues to check five hub pickups.
+
+For a bundled trophy such as 519, separate client objectives each count as one finished head.
+After one of three heads, two kills remain; after all three, none remain. 95427 and 95562 count
+one Chogg'Zac kill for his two heads. A saved non-death cell with a stray hours or count field is
+repaired as a normal measured cell, and Rates.Add defaults missing numeric counters.

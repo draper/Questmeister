@@ -318,14 +318,32 @@ function Estimate.Work(f, ctx)
             -- A bundled plural trophy can be listed by the client as one item; still count each mob.
             local trophyKills = o.type == "item" and tonumber(o.trophyKills) or nil
             if trophyKills and trophyKills > 1 then
-                if not need then
-                    need = trophyKills
-                elseif need > 0 and need < trophyKills then
-                    if got >= need then
-                        got = trophyKills
-                    else
-                        got = got / need * trophyKills
+                -- The client can list each head as its own objective while our data bundles them.
+                local slots, idx = {}, k
+                while #slots < trophyKills do
+                    local occupied = false
+                    for j, other in ipairs(f.objectives or {}) do
+                        if other ~= o and (tonumber(other.n) or j) == idx then occupied = true end
                     end
+                    if not occupied then slots[#slots + 1] = idx end
+                    idx = idx + 1
+                end
+                local separate = need ~= nil and need > 0 and need < trophyKills
+                if have then
+                    for j = 2, #slots do
+                        if tonumber(have[slots[j]]) ~= nil then separate = true end
+                    end
+                end
+                if separate then
+                    local perHead = (need and need > 0 and need < trophyKills) and need or 1
+                    local finished = 0
+                    for j = 1, #slots do
+                        local value = have and tonumber(have[slots[j]]) or 0
+                        if value >= perHead then finished = finished + 1 end
+                    end
+                    got = finished
+                end
+                if not need or (need > 0 and need < trophyKills) or separate then
                     need = trophyKills
                 end
             end
@@ -349,10 +367,10 @@ function Estimate.Work(f, ctx)
                         item.guess[#item.guess + 1] = "quest-level mob"
                     end
                     local search = Estimate.SearchSeconds(o)
-                    local ke = Lr.Kill(ctx.cells, gap, item.elite)
-                    -- Single kill-speed source shared with FarmRate: full-cycle cell when filled,
-                    -- model kill + search when unfilled (T5).
-                    local tk = ke.tier ~= "T5" and ke.value or (ke.value + search)
+                    local ke = Lr.Kill(ctx.cells, gap, item.elite, search)
+                    -- Single kill-speed source shared with FarmRate and replay. The prior is the
+                    -- full cycle adjusted for this camp's spacing, the same time used with no samples.
+                    local tk = ke.value
                     item.search = search
                     local drop = 1
                     if o.type == "item" then
@@ -362,7 +380,7 @@ function Estimate.Work(f, ctx)
                     item.kills = left / drop
                     local lootPad = o.type == "item" and Lr.MODEL_ACTION.item or 0
                     local val = tk / drop + lootPad
-                    local model = (ke.model + search) / drop + lootPad
+                    local model = ke.model / drop + lootPad
                     item.rate = {
                         key = ke.key,
                         tier = ke.tier,
@@ -388,7 +406,24 @@ function Estimate.Work(f, ctx)
                     item.seconds = item.seconds + item.wait
                 end
                 if item.rate.tier == "T4" or item.rate.tier == "T5" then item.guess[#item.guess + 1] = "model speeds" end
-                items[#items + 1] = item
+                -- Several trophies from the same named mob need only that one kill.
+                local shared = o.trophyShared
+                local previous
+                if shared then
+                    for _, it in ipairs(items) do
+                        if it.trophyShared == shared then previous = it break end
+                    end
+                end
+                if shared then item.trophyShared = shared end
+                if previous then
+                    if (item.kills or 0) > (previous.kills or 0) then
+                        for idx, it in ipairs(items) do
+                            if it == previous then items[idx] = item break end
+                        end
+                    end
+                else
+                    items[#items + 1] = item
+                end
             end
         end
     end
@@ -656,12 +691,12 @@ end
 -- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
-    local k = Logic.Learn.Kill(ctx.cells, M - L, elite)
-    -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
-    -- toward the model by n / (n + KILL_K). With no samples the model also gets the walk between
-    -- kills. WAIT_SHARE (10%) matches quest objective time.
     local search = o and Estimate.SearchSeconds(o) or Estimate.FARM_SEARCH
-    local sec = k.tier ~= "T5" and k.value or (k.model + search)
+    local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
+    -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
+    -- toward the full-cycle prior by n / (n + KILL_K). With no samples that prior is used unchanged.
+    -- WAIT_SHARE (10%) matches quest objective time.
+    local sec = k.value
     sec = sec / (1 - Estimate.WAIT_SHARE)
     local per = Estimate.MobXp(M, L, elite)
     local rate = per / sec * 60

@@ -115,11 +115,15 @@ Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
 -- measured cell, the rest on the model. KILL_K is set from the kill cells: within-cell CV is
 -- about 0.53, and the spread of reliable cell factors around the model is about 0.15, so
 -- k = (0.53 / 0.15)^2 is about 12. A cell with no samples stays the model (T5).
+-- ModelKillSeconds is a typical full cycle, including the typical walk between kills, and matches
+-- recorded kill-to-kill cycles. A camp whose spacing differs from the typical one changes only by
+-- that difference. Both sides are full cycles, and no-data estimates use this same prior.
 Learn.KILL_K = 12
 
-function Learn.Kill(cells, gap, elite)
+function Learn.Kill(cells, gap, elite, search)
     local key = Learn.KillKey(gap, elite)
     local model = Learn.ModelKillSeconds(gap, elite)
+    if search then model = math.max(1, model + search - Learn.SEARCH) end
     local c = cells and cells[key]
     local _, n = measured(c)
     if n > 0 then return Learn.Blend(c, model, "T3", Learn.KILL_K) end

@@ -84,6 +84,9 @@ end
 function R.Add(cells, key, value)
     if type(value) ~= "number" or value ~= value then return nil end
     local c = R.Cell(cells, key)
+    c.n = tonumber(c.n) or 0
+    c.mean = tonumber(c.mean) or 0
+    c.m2 = tonumber(c.m2) or 0
     c.n = c.n + 1
     local d = value - c.mean
     c.mean = c.mean + d / c.n
@@ -181,7 +184,18 @@ end
 function R.CopyCells(src)
     local out = {}
     for k, c in pairs(type(src) == "table" and src or {}) do
-        local copy = repairCell(c)
+        local copy
+        local deathKey = type(k) == "string" and k:sub(1, 7) == "deaths:"
+        if type(c) == "table" and type(k) == "string" and not deathKey and k:find(":", 1, true)
+           and (c.hours ~= nil or c.count ~= nil) then
+            -- Only death cells record hours; a stray hours or count field does not change a kill cell.
+            local clean = {}
+            for fk, fv in pairs(c) do clean[fk] = fv end
+            clean.hours, clean.count = nil, nil
+            copy = repairCell(clean)
+        else
+            copy = repairCell(c)
+        end
         if copy then
             if type(copy.key) ~= "string" then copy.key = tostring(k) end
             out[k] = copy

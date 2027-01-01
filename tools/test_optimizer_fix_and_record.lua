@@ -263,7 +263,7 @@ do
         .. tostring(c and c.n) .. ", mean=" .. tostring(c and c.mean) .. ")")
 end
 
--- Item 2: FarmRate uses k.value alone when filled (no double-counted walk); adds FARM_SEARCH on T5 model
+-- Item 2: FarmRate uses the same full-cycle kill time with or without samples
 do
     local E = QM.Logic.Estimate
     local filledCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 20, mean = 36.8, m2 = 100 } }
@@ -273,8 +273,9 @@ do
     local waitDiv = 1 - E.WAIT_SHARE
     ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / (kFilled.value / waitDiv) * 60) < 0.01,
         "item 2/4: filled FarmRate uses the shrunk Learn.Kill value with WAIT_SHARE and no double-counted search")
-    ok(kModel.tier == "T5" and math.abs(rModel - per / ((kModel.model + E.FARM_SEARCH) / waitDiv) * 60) < 0.01,
-        "item 2/4: unfilled T5 FarmRate keeps model + FARM_SEARCH with WAIT_SHARE")
+    local baseModel = QM.Logic.Learn.ModelKillSeconds(-1, false)
+    ok(kModel.tier == "T5" and math.abs(rModel - per / (baseModel / waitDiv) * 60) < 0.01,
+        "item 2/4: unfilled T5 FarmRate uses the full-cycle model prior with WAIT_SHARE")
     local thinCells = { ["kill:+1:normal"] = { key = "kill:+1:normal", n = 6, mean = 25.0, m2 = 30 } }
     local rThin, kThin = E.FarmRate(24, false, { level = 23, cells = thinCells, rested = 0 })
     local perPlus1 = E.MobXp(24, 23, false)
@@ -704,14 +705,29 @@ do
     ok(s519 == "item@1" and k519 == 3, "519: one bundled trophy objective counts three named kills at drop 1 (" .. s519 .. ", kills=" .. k519 .. ")")
     local _, w519client = work(519, 1)
     ok(w519client[1] and w519client[1].kills == 3, "519: client count of one bundled item still counts three kills")
-    local _, w519done = work(519, 1, { [1] = 1 })
-    ok(#w519done == 0, "519: completed bundled trophy needs no more kills")
+    local f519one, w519one = work(519, 1, { [1] = 1, [2] = 0, [3] = 0 })
+    local _, k519one = summary(f519one, w519one)
+    ok(k519one == 2, "519: after 1 of 3 heads in the quest log, 2 kills remain (" .. k519one .. ")")
+    local f519second, w519second = work(519, 1, { [1] = 0, [2] = 1, [3] = 0 })
+    local _, k519second = summary(f519second, w519second)
+    ok(k519second == 2, "519: collecting only the second head also leaves 2 kills (" .. k519second .. ")")
+    local f519done, w519done = work(519, 1, { [1] = 1, [2] = 1, [3] = 1 })
+    local _, k519done = summary(f519done, w519done)
+    ok(k519done == 0 and #w519done == 0, "519: after all 3 heads, 0 kills remain (" .. k519done .. ")")
+    local f519bundle, w519bundle = work(519, 3, { [1] = 3 })
+    local _, k519bundle = summary(f519bundle, w519bundle)
+    ok(k519bundle == 0, "519: completed bundled trophy needs no more kills")
 
     for _, id in ipairs({ 95427, 95562 }) do
         local f, w = work(id)
         local s, k = summary(f, w)
-        ok(s == "item@1,item@1" and #w == 2 and w[1].kills == 1 and w[2].kills == 1 and k == 2,
-            id .. ": plural heads map to two separate trophy objectives, one kill each (" .. s .. ", kills=" .. k .. ")")
+        ok(s == "item@1,item@1" and #w == 1 and k == 1,
+            id .. ": two trophy heads from Chogg'Zac count as one kill (" .. s .. ", kills=" .. k .. ")")
+        local f1, w1 = work(id, 1, { [1] = 1, [2] = 0 })
+        local _, k1 = summary(f1, w1)
+        local f2, w2 = work(id, 1, { [1] = 1, [2] = 1 })
+        local _, k2 = summary(f2, w2)
+        ok(k1 == 1 and k2 == 0, id .. ": remaining shared kill follows unfinished heads (" .. k1 .. ", " .. k2 .. ")")
     end
     local f879 = Own.Facts(879)
     ok(#f879.objectives == 3 and f879.objectives[1].targetName == "nak" and f879.objectives[2].targetName == "kuz"
@@ -762,6 +778,39 @@ do
     local d = stD.cells["deaths:1429:11-15"]
     local okD = pcall(Lr.Deaths, Lr.Cells(R.List(stD.cells)), 1429, 12)
     ok(okD and d and d.n == 3 and d.hours == 5, "corrupt save: death cell with string n is repaired to a number")
+end
+
+-- Continuous kill-time basis, and remaining saved-data guard
+do
+    local E, Lr, R = QM.Logic.Estimate, QM.Logic.Learn, QM.Data.Rates
+    local f = {
+        questId = 99921, name = "Prior Test", level = 20, xp = 1000,
+        objectives = { { n = 1, type = "monster", count = 1, mobLevelMin = 20, mobLevelMax = 20,
+                         locations = { { uiMapId = 1431, x = 0.5, y = 0.5 } } } },
+    }
+    local function questSec(cells)
+        local items = E.Work(f, { level = 20, cells = cells, who = { char = "A" } })
+        return items[1].rate.value
+    end
+    local none = questSec({})
+    local model = Lr.ModelKillSeconds(0, false)
+    local one = { ["kill:+0:normal"] = { key = "kill:+0:normal", n = 1, mean = model, m2 = 0 } }
+    local many = { ["kill:+0:normal"] = { key = "kill:+0:normal", n = 12, mean = model, m2 = 0 } }
+    local farmNone = E.FarmRate(20, false, { level = 20, cells = {}, rested = 0 })
+    local farmOne = E.FarmRate(20, false, { level = 20, cells = one, rested = 0 })
+    ok(near(none, model) and near(questSec(one), none) and near(questSec(many), none) and near(farmNone, farmOne),
+        "kill speed: no samples and samples at the prior give the same full-cycle time for quests and farming")
+
+    local ev = { { type = "kill", t = 1, cycleSeconds = 30, mobLevel = 20, level = 20 } }
+    local ok1, st1 = pcall(R.FromEvents, ev, { ["kill:+0:normal"] = { mean = 40, hours = 1 } }, nil)
+    local c1 = ok1 and st1.cells["kill:+0:normal"]
+    ok(ok1 and c1 and type(c1.n) == "number" and c1.hours == nil,
+        "corrupt save: kill cell with stray hours and no n does not throw")
+    local ok2, st2 = pcall(R.FromEvents, ev, { ["kill:+0:normal"] = { n = 3, mean = 40, m2 = 0, hours = 1 },
+                                               ["deaths:1431:21-25"] = { hours = 2, count = 1 } }, nil)
+    local c2 = ok2 and st2.cells["kill:+0:normal"]
+    ok(ok2 and c2 and c2.n == 4 and st2.cells["deaths:1431:21-25"].hours == 2,
+        "corrupt save: stray hours are removed from a kill cell while death cells keep their hours")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
