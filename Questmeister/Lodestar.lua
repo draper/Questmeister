@@ -713,9 +713,7 @@ local function makeRow(parent, i)
         LS.paintRowState(self)
         LS.syncWrapState()
         if GameTooltip then
-            pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide", 1, 1, 1)
-            pcall(GameTooltip.Show, GameTooltip)
+            pcall(LS.tooltip, self)
         end
     end)
     r:SetScript("OnLeave", function(self)
@@ -995,6 +993,31 @@ function LS.applySelMarks()
     if LS.hero then
         LS.applySelMark(LS.hero, true)
     end
+end
+
+function LS.questNote(e)
+    local N = QM.QuestNotes
+    if not (N and type(e) == "table" and N.Has(e.qid)) then
+        return nil
+    end
+    return N.Get(e.qid, e.lane, e.dest, e.row)
+end
+
+function LS.tooltip(self)
+    local help = "Click: make this the current objective · Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide"
+    local note = LS.questNote(self and self.entry)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    if note then
+        GameTooltip:SetText(tostring(self.entry.title or ""), 1, 1, 1, 1, true)
+        GameTooltip:AddLine(note.text, 1, 1, 1, true)
+        if note.detail then
+            GameTooltip:AddLine(note.detail, 0.8, 0.8, 0.8, true)
+        end
+        GameTooltip:AddLine(help, 0.8, 0.8, 0.8, true)
+    else
+        GameTooltip:SetText(help, 1, 1, 1)
+    end
+    GameTooltip:Show()
 end
 
 function LS.paintEntry(r, entry, mode, showDiv, number)
@@ -1372,9 +1395,7 @@ local function makeHero(f)
         LS.hover = self
         LS.syncWrapState()
         if GameTooltip then
-            pcall(GameTooltip.SetOwner, GameTooltip, self, "ANCHOR_LEFT")
-            pcall(GameTooltip.SetText, GameTooltip, "Click: make this the current objective · Right-click: details · Shift-click: pick · Ctrl-Shift-click: hide", 1, 1, 1)
-            pcall(GameTooltip.Show, GameTooltip)
+            pcall(LS.tooltip, self)
         end
     end)
     h:SetScript("OnLeave", function(self)
@@ -1530,7 +1551,30 @@ function LS.paintHeroLine2(here)
             h.line3:SetText(info.why)
         end
     end
-    h.line2:SetText(QM.Hero.line2(info, here, leg))
+    local line2 = QM.Hero.line2(info, here, leg)
+    local note = LS.questNote(e)
+    -- Flight legs keep their flight directions; the tooltip still has the note.
+    if note and not leg and not (info.route and info.route.flightText) then
+        local dist = line2:match("^(|cff%x%x%x%x%x%x%x%x.-|r)")
+        local maxW = LS.W - LS.HERO_TEXT_X - LS.LINE2_RIGHT
+        local chosen = nil
+        for _, variant in ipairs(note.compact or { note.text }) do
+            local candidate = (dist and (dist .. "  ") or "") .. "|cff9aa4af" .. variant .. "|r"
+            h.line2:SetText(candidate)
+            local okw, w = pcall(h.line2.GetStringWidth, h.line2)
+            if not okw or type(w) ~= "number" or w <= maxW then
+                chosen = candidate
+                break
+            end
+        end
+        if chosen then
+            line2 = chosen
+        else
+            -- No variant fits: keep the distance; the tooltip has the full note.
+            line2 = dist or line2
+        end
+    end
+    h.line2:SetText(line2)
     pcall(h.line2.SetTextColor, h.line2, LS.MUTE[1], LS.MUTE[2], LS.MUTE[3])
     -- 0.2.7.28: the live update rewrites line 2, so trim it here too; otherwise the place
     -- text runs under the lane chip.

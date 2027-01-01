@@ -174,7 +174,7 @@ C_Timer = {
 
 C_AddOns = {
     GetAddOnMetadata = function(name, field)
-        if field == "Version" then return (name == "Questmeister") and "0.3.5.1" or "1.15.0" end
+        if field == "Version" then return (name == "Questmeister") and "0.3.5.2" or "1.15.0" end
     end,
 }
 
