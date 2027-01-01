@@ -104,6 +104,12 @@ end
 local KILL_WORDS = {
     "kill", "slay", "defeat", "eliminate", "exterminate", "cull", "assassinate",
     "vanquish", "behead", "purge", "hunt", "slaughter", "dispatch",
+    "cleanse", "banish", "decimate", "decimation", "impale", "rid",
+}
+local KILL_PHRASES = {
+    "wipe out", "put an end to", "take down", "free the spirits", "put down",
+    "cut down", "bring down", "drive off", "drive out", "drive back",
+    "thin the", "thin out", "clear out", "fend off",
 }
 local DESTROY_OBJ_WORDS = {
     "crate", "crates", "barrel", "barrels", "totem", "totems", "crystal", "crystals",
@@ -113,18 +119,18 @@ local DESTROY_OBJ_WORDS = {
 }
 local USE_WORDS = {
     "throw", "use", "plant", "place", "light", "burn", "blow", "ring", "drink",
-    "cast", "activate", "summon", "pour", "sprinkle", "signal", "apply", "imbue", "douse",
+    "cast", "activate", "summon", "capture", "pour", "sprinkle", "signal", "apply", "imbue", "douse",
 }
 local COLLECT_WORDS = {
     "collect", "gather", "obtain", "bring", "find", "retrieve", "recover", "loot",
-    "harvest", "plunder", "fetch", "wants", "acquire", "steal", "salvage",
+    "harvest", "plunder", "fetch", "wants", "want", "needs", "need", "requires", "require", "get", "acquire", "steal", "salvage",
 }
 local MOB_DROP_WORDS = {
     "hide", "hides", "skin", "skins", "pelt", "pelts", "fur", "furs", "ear", "ears",
     "head", "heads", "skull", "skulls", "fang", "fangs", "claw", "claws", "eye", "eyes",
     "meat", "snout", "snouts", "mane", "manes", "tusk", "tusks", "tail", "tails",
     "wing", "wings", "feather", "feathers", "scale", "scales", "heart", "hearts",
-    "liver", "livers", "blood", "ichor", "venom", "gland", "glands", "tooth", "teeth",
+    "liver", "livers", "blood", "ichor", "ichors", "venom", "gland", "glands", "tooth", "teeth",
     "horn", "horns", "hoof", "hooves", "pouch", "pouches", "collar", "collars",
     "bandana", "bandanas", "medallion", "medallions", "insignia", "insignias",
     "knife", "knives", "blade", "blades", "bounty", "trophy", "trophies",
@@ -132,8 +138,11 @@ local MOB_DROP_WORDS = {
     "brooch", "plume", "plumes", "shell", "shells", "carapace", "carapaces", "chitin",
     "paw", "paws", "beak", "beaks", "talon", "talons", "rib", "ribs", "bone", "bones",
     "marrow", "organ", "organs", "brain", "brains", "tongue", "tongues", "whisker", "whiskers",
-    "quill", "quills", "bristle", "bristles", "flesh", "haunch", "flank", "shank", "loin",
-    "gizzard", "gizzards", "sac", "sacs", "essence", "essences", "slain", "killed", "corpse",
+    "quill", "quills", "bristle", "bristles", "flesh", "haunch", "haunches", "flank", "flanks",
+    "shank", "shanks", "loin", "loins", "gizzard", "gizzards", "sac", "sacs",
+    "essence", "essences", "pendant", "pendants", "candle", "candles", "orb", "orbs",
+    "charm", "charms", "talisman", "talismans", "amulet", "amulets", "necklace", "necklaces",
+    "core", "cores", "shard", "shards", "slain", "killed", "corpse",
     "overseer", "overseers", "enforcer", "enforcers", "matriarch", "matriarchs",
     "patriarch", "patriarchs", "bandit", "bandits", "gnoll", "gnolls", "murloc", "murlocs",
     "kobold", "kobolds", "wolf", "wolves", "bear", "bears", "boar", "boars",
@@ -145,6 +154,7 @@ local MOB_DROP_WORDS = {
     "gorilla", "gorillas", "yeti", "yetis", "giant", "giants", "elemental", "elementals",
     "golem", "golems", "skeleton", "skeletons", "ghoul", "ghouls", "zombie", "zombies",
     "defias", "syndicate", "scarlet", "witherbark", "dragonmaw", "pirate", "pirates",
+    "battleboar", "battleboars", "vulture", "goretusk",
 }
 local OBJECT_WORDS = {
     "trap", "traps", "crate", "crates", "chest", "chests", "barrel", "barrels",
@@ -155,10 +165,70 @@ local OBJECT_WORDS = {
     "tome", "book", "scroll", "ledger", "manifest", "letter", "note", "journal",
     "diary", "shipment", "supplies", "supply", "cargo", "goods", "tools", "parts",
     "gears", "wreckage", "debris", "relic", "artifact", "vase", "urn", "casket", "coffer",
+    "okra", "root", "roots",
 }
-local EXPLORE_WORDS = { "explore", "discover", "scout", "investigate", "survey", "chart", "locate" }
+local EXPLORE_WORDS = { "explore", "discover", "scout", "investigate", "survey", "chart", "locate", "search" }
 local EVENT_WORDS = { "escort", "protect", "defend", "survive", "guard", "accompany" }
 local TALK_WORDS = { "speak", "talk", "deliver", "report", "meet", "inform", "ask", "visit", "consult", "greet" }
+
+-- Extracts the item phrase from a collect sentence so giver/NPC names (e.g. "Zardeth the Black Claw")
+-- and turn-in NPC names don't falsely trigger MOB_DROP_WORDS.
+local function extractItemText(raw)
+    if type(raw) ~= "string" or raw == "" then return "" end
+    local lo = string.lower(raw)
+    local bestPos
+    local verbs = {
+        "wants you to bring back ", "wants you to bring him ", "wants you to bring her ",
+        "wants you to bring me ", "wants you to bring ", "wants you to collect ",
+        "wants you to gather ", "wants you to obtain ", "wants you to find ",
+        "wants you to retrieve ", "wants you to recover ", "wants you to loot ",
+        "wants you to harvest ", "wants you to fetch ", "wants you to steal ",
+        "bring back ", "bring him ", "bring her ", "bring me ", "bring ",
+        "collect ", "gather ", "obtain ", "retrieve ", "recover ", "loot ",
+        "harvest ", "plunder ", "fetch ", "acquire ", "steal ", "salvage ",
+        "find ", "would like ", "requires ", "require ", "get ", "wants ", "needs ", "want ", "need ",
+    }
+    for _, v in ipairs(verbs) do
+        local _, e = lo:find(v, 1, true)
+        if e and (not bestPos or e > bestPos) then bestPos = e end
+    end
+    local sub = bestPos and raw:sub(bestPos + 1) or raw
+    -- Trim trailing turn-in clauses ("to <NPC>", "for <NPC>", "and return ...", "then return ...")
+    sub = sub:gsub("%s+and%s+[Rr]eturn.*$", "")
+    sub = sub:gsub("%s+then%s+[Rr]eturn.*$", "")
+    sub = sub:gsub("%s+back%s+to%s+.*$", "")
+    sub = sub:gsub("%s+to%s+%u.*$", "")
+    sub = sub:gsub("%s+for%s+%u.*$", "")
+    return sub
+end
+
+local function classifyItemPhrase(phrase)
+    local s = " " .. string.lower(phrase or "") .. " "
+    if hasPhrase(s, { "from traps", "from crates", "from chests", "from boxes", "from barrels" }) then
+        return "object", false
+    end
+    if hasWord(s, MOB_DROP_WORDS) or hasPhrase(s, { "venture co" }) then
+        return "item", true
+    end
+    if hasWord(s, OBJECT_WORDS) then
+        return "object", false
+    end
+    return "item", false
+end
+
+local function splitItemList(itemText)
+    if type(itemText) ~= "string" or itemText == "" then return {} end
+    -- Replace ", and " and " and " with a sentinel comma for splitting item lists.
+    local norm = itemText:gsub("%.$", "")
+    norm = norm:gsub(",%s+and%s+", ",")
+    norm = norm:gsub("%s+and%s+", ",")
+    local parts = {}
+    for seg in norm:gmatch("[^,]+") do
+        local trimmed = seg:match("^%s*(.-)%s*$")
+        if trimmed ~= "" then parts[#parts + 1] = trimmed end
+    end
+    return parts
+end
 
 -- Classifies a quest's objective text into a canonical objective type and whether it drops from mobs.
 function Own.ClassifyObjective(objText, name, tag)
@@ -166,7 +236,7 @@ function Own.ClassifyObjective(objText, name, tag)
                 or (type(name) == "string" and name ~= "" and name) or nil
     if not raw then return "other", false end
     local s = " " .. string.lower(raw) .. " "
-    if hasWord(s, KILL_WORDS) or hasPhrase(s, { "wipe out", "put an end to" }) then
+    if hasWord(s, KILL_WORDS) or hasPhrase(s, KILL_PHRASES) then
         return "monster", true
     end
     if hasWord(s, { "destroy" }) then
@@ -176,14 +246,8 @@ function Own.ClassifyObjective(objText, name, tag)
     if hasWord(s, USE_WORDS) then
         return "spell", false
     end
-    if hasWord(s, COLLECT_WORDS) then
-        if hasWord(s, MOB_DROP_WORDS) or hasPhrase(s, { "venture co" }) then
-            return "item", true
-        end
-        if hasWord(s, OBJECT_WORDS) or hasPhrase(s, { "from traps", "from crates", "from chests", "from boxes", "from barrels" }) then
-            return "object", false
-        end
-        return "item", false
+    if hasWord(s, COLLECT_WORDS) or hasPhrase(s, { "would like " }) then
+        return classifyItemPhrase(extractItemText(raw))
     end
     if hasWord(s, EVENT_WORDS) then
         return "event", false
@@ -191,58 +255,131 @@ function Own.ClassifyObjective(objText, name, tag)
     if hasWord(s, EXPLORE_WORDS) then
         return "explore", false
     end
-    if hasWord(s, TALK_WORDS) or hasPhrase(s, { "return to " }) then
+    if hasWord(s, TALK_WORDS) or hasPhrase(s, { "return to ", "seek out ", "check in " })
+       or (hasWord(s, { "take", "give", "show" }) and hasPhrase(s, { " to " })) then
         return "talk", false
     end
     return "other", false
 end
 
+-- Classifies each objective of a quest separately when the quest has multiple objectives
+-- (e.g. mixed kill+collect quests like 358/780, or multi-item lists like quest 38).
+function Own.ClassifyObjectives(objText, name, tag, count)
+    count = tonumber(count) or 1
+    if count < 1 then count = 1 end
+    local baseType, baseMob = Own.ClassifyObjective(objText, name, tag)
+    local out = {}
+    for i = 1, count do out[i] = { type = baseType, mobDrop = baseMob } end
+    if type(objText) ~= "string" or objText == "" then return out end
+
+    local s = " " .. string.lower(objText) .. " "
+    local hasKill = hasWord(s, KILL_WORDS) or hasPhrase(s, KILL_PHRASES)
+    local hasCollect = hasWord(s, COLLECT_WORDS)
+
+    if hasKill and hasCollect then
+        local itemText = extractItemText(objText)
+        local collectParts = splitItemList(itemText)
+        local nCollect = #collectParts
+        if nCollect > 0 then
+            -- Find the kill prefix before the collect clause to see if kill targets are distinct objectives.
+            local lo = string.lower(objText)
+            local collectStart
+            for _, v in ipairs({ "bring back ", "bring ", "collect ", "gather ", "obtain ", "retrieve ", "recover ", "loot " }) do
+                local p = lo:find(v, 1, true)
+                if p and (not collectStart or p < collectStart) then collectStart = p end
+            end
+            local killPrefix = collectStart and objText:sub(1, collectStart - 1) or ""
+            -- If killPrefix has no numbers AND nCollect >= count (e.g. quest 780: "kill Battleboars and bring back 8 Snouts and 8 Flanks"),
+            -- all objectives are the collected mob drops.
+            if not killPrefix:find("%d+") and nCollect >= count then
+                for i = 1, count do
+                    out[i] = { type = "item", mobDrop = true }
+                end
+                return out
+            end
+            -- Otherwise (e.g. quest 358, 202, 279, 289, 408): the first (count - nCollect) are kills,
+            -- and the remaining nCollect objectives are mob-drop collect items.
+            local nKill = math.max(0, count - nCollect)
+            for i = 1, nKill do
+                out[i] = { type = "monster", mobDrop = true }
+            end
+            for i = nKill + 1, count do
+                out[i] = { type = "item", mobDrop = true }
+            end
+            return out
+        end
+    elseif baseType == "item" or baseType == "object" then
+        if count > 1 then
+            local parts = splitItemList(extractItemText(objText))
+            if #parts == count then
+                for i = 1, count do
+                    local t, m = classifyItemPhrase(parts[i])
+                    out[i] = { type = t, mobDrop = m }
+                end
+                return out
+            end
+        end
+    end
+    return out
+end
+
 local function decodeObjectives(questId, raw, objText, level, name, tag)
-    local objType, mobDrop = Own.ClassifyObjective(objText, name, tag)
     local isDungeon = (tag == "dungeon" or tag == "raid") or nil
     local isElite = (tag == "elite") or nil
-    local list = {}
+    local rawItems = {}
     if type(raw) == "string" and raw ~= "" then
         for item in raw:gmatch("[^;]+") do
             local ns, ms, xs, ys = item:match("^(%d+)@(%d+):([%d%.]+):([%d%.]+)$")
             local n, m, x, y = tonumber(ns), tonumber(ms), frac(xs), frac(ys)
             if n and m and x and y then
-                local o = {
-                    questId = questId,
-                    n = n,
-                    type = objType,
-                    locations = { { uiMapId = m, x = x, y = y } },
-                    dungeon = isDungeon,
-                    elite = isElite,
-                }
-                if mobDrop and level then
-                    o.mobLevelMin = level
-                    o.mobLevelMax = level
-                    o.targetIds = { "q" .. tostring(questId) .. ":" .. tostring(n) }
-                    if objType == "item" then o.mobDrop = true end
-                end
-                list[#list + 1] = o
+                rawItems[#rawItems + 1] = { n = n, m = m, x = x, y = y }
             end
+        end
+    end
+    local count = #rawItems > 0 and #rawItems or (type(objText) == "string" and objText ~= "" and 1 or 0)
+    local classes = count > 0 and Own.ClassifyObjectives(objText, name, tag, count) or {}
+    local list = {}
+    if #rawItems > 0 then
+        for i, ri in ipairs(rawItems) do
+            local cl = classes[i] or { type = "other", mobDrop = false }
+            local o = {
+                questId = questId,
+                n = ri.n,
+                type = cl.type,
+                locations = { { uiMapId = ri.m, x = ri.x, y = ri.y } },
+                dungeon = isDungeon,
+                elite = isElite,
+            }
+            if cl.mobDrop and level then
+                o.mobLevelMin = level
+                o.mobLevelMax = level
+                o.mobLevelGuessed = true
+                o.targetIds = { "q" .. tostring(questId) .. ":" .. tostring(ri.n) }
+                if cl.type == "item" then o.mobDrop = true end
+            end
+            list[#list + 1] = o
         end
     end
     if type(objText) == "string" and objText ~= "" then
         if #list > 0 then
             list[1].text = objText
         else
+            local cl = classes[1] or { type = "other", mobDrop = false }
             local o = {
                 questId = questId,
                 n = 1,
-                type = objType,
+                type = cl.type,
                 text = objText,
                 locations = {},
                 dungeon = isDungeon,
                 elite = isElite,
             }
-            if mobDrop and level then
+            if cl.mobDrop and level then
                 o.mobLevelMin = level
                 o.mobLevelMax = level
+                o.mobLevelGuessed = true
                 o.targetIds = { "q" .. tostring(questId) .. ":1" }
-                if objType == "item" then o.mobDrop = true end
+                if cl.type == "item" then o.mobDrop = true end
             end
             list[1] = o
         end
