@@ -15,7 +15,7 @@ local Bundles = {
     SEEDS = 4,               -- seeds tried for each bundle
     SLICE = 4,               -- bundle scores between slice points
     NEAR = 12,               -- nearest quests tried as additions to a seed
-    GROW = 0.0,              -- an added quest must earn at least this share of the bundle's rate
+    GROW = 0.7,              -- an added quest must earn at least this share of the bundle's rate
     IMPROVE_STEPS = 200,     -- bounded improvement (swaps) per plan
     EXPLORE = 0.05,          -- exploration margin (7.5)
     SITE_YARDS = 150,        -- spawns this close share a site
@@ -375,10 +375,13 @@ local function grow(seed, pool, ctx)
                 local trial = { unpack(members) }
                 trial[#trial + 1] = c
                 local b = Bundles.Score(trial, ctx)
-                local dT = b.minutes - cur.minutes
-                local marg = dT > 0.01 and (b.xp - cur.xp) / dT or math.huge
-                if b.minutes <= horizon and (not bestMarg or marg > bestMarg) then
-                    best, bestScore, bestMarg = c, b, marg
+                local dXp = b.xp - cur.xp
+                if dXp > 0 then
+                    local dT = b.minutes - cur.minutes
+                    local marg = dT > 0.01 and dXp / dT or math.huge
+                    if b.minutes <= horizon and (not bestMarg or marg > bestMarg) then
+                        best, bestScore, bestMarg = c, b, marg
+                    end
                 end
             end
         end
@@ -454,7 +457,7 @@ function Bundles.Build(scores, ctx)
         local tried = 0
         for _, seed in ipairs(pool) do
             if tried >= Bundles.SEEDS then break end
-            if not seed.after then
+            if not seed.after and (seed.xp and seed.xp.total or 0) > 0 then
                 tried = tried + 1
                 local b = grow(seed, pool, ctx)
                 if not best or b.xpPerMin > best.xpPerMin then best = b end
@@ -488,6 +491,7 @@ function Bundles.Build(scores, ctx)
     -- cached tables.
     for i, b in ipairs(out) do out[i] = Bundles.Copy(b) end
     if #out >= 2 and out[2].xpPerMin >= out[1].xpPerMin * (1 - Bundles.EXPLORE)
+       and out[2].xpPerMin >= (ctx.baseline or 0)
        and out[2].uncertainty > out[1].uncertainty then
         out[1], out[2] = out[2], out[1]
         out[1].explore = true
