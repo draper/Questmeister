@@ -53,7 +53,7 @@ S.Objective = {
     mobLevelMin = "number?", mobLevelMax = "number?", elite = "boolean?", spawnCount = "number?",
     itemId = "number?", itemSources = "number?", itemStarts = "number?",
     spawnSpacing = "number?", spawnSpacingMap = "number?", spawnRef = "table?", spawnSpacingYards = "number?",
-    mobDrop = "boolean?", dungeon = "boolean?",
+    mobDrop = "boolean?", dungeon = "boolean?", mobLevelGuessed = "boolean?",
     rules = { type = oneOf({ monster = 1, object = 1, item = 1, reputation = 1, killcredit = 1, spell = 1, event = 1, talk = 1, explore = 1, other = 1 }) },
 }
 S.Actor = {
@@ -163,7 +163,7 @@ S.SessionEvent = {
     rested = "number?", killSeconds = "number?", cycleSeconds = "number?",
     -- trip / recording fields: logged-in time since accept, movement form, other XP, plan picks
     loggedInSeconds = "number?", form = "string?", source = "string?", amount = "number?",
-    pick = "{number}?", mobXp = "number?", minutes = "number?",
+    pick = "{number}?", items = "{number}?", mobXp = "number?", minutes = "number?",
     travelMin = "number?", objMin = "number?", stopsMin = "number?", riskMin = "number?", baseline = "number?",
     -- progress: objective number, how many more, seconds since the quest's last action
     objNo = "number?", count = "number?", need = "number?", seconds = "number?",

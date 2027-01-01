@@ -525,9 +525,11 @@ end
 -- Vendor: money gained while a merchant is open, logged once when it closes.
 local function moneyNow() return num(safe(GetMoney)) end
 local function merchantShow()
+    G.lastKillAt, G.lastKillMap = nil, nil
     G.merchant = { money = moneyNow(), slots = freeBagSlots() }
 end
 local function merchantClosed()
+    G.lastKillAt, G.lastKillMap = nil, nil
     local m = G.merchant
     G.merchant = nil
     if not m or not m.money then return end
@@ -734,15 +736,35 @@ function G.MoveForm()
     return "walk"
 end
 
+local function collectLootQuestItems()
+    local n = num(safe(GetNumLootItems)) or 0
+    if n <= 0 then return nil end
+    local ids, seen = {}, {}
+    for i = 1, n do
+        local _, _, _, _, _, _, isQuestItem, questId = safe(GetLootSlotInfo, i)
+        if isQuestItem or (type(questId) == "number" and questId > 0) then
+            local link = str(safe(GetLootSlotLink, i))
+            local itemId = link and tonumber(string.match(link, "item:(%d+)"))
+            if itemId and not seen[itemId] then
+                seen[itemId] = true
+                ids[#ids + 1] = itemId
+            end
+        end
+    end
+    return #ids > 0 and ids or nil
+end
+
 local function lootOpened()
     G.lootAt = G.Now()
+    G.lootItems = collectLootQuestItems()
 end
 
 local function lootClosed()
     if not G.lootAt then return end
     local secs = math.floor(math.max(0, G.Now() - G.lootAt) * 100 + 0.5) / 100
-    G.lootAt = nil
-    record(event("loot", { seconds = secs, uiMapId = G.ZoneMap() }))
+    local items = G.lootItems
+    G.lootAt, G.lootItems = nil, nil
+    record(event("loot", { seconds = secs, uiMapId = G.ZoneMap(), items = items }))
 end
 
 local function samplePosition()
@@ -989,6 +1011,7 @@ local handlers = {
         G.lastAction = G.lastAction or {}
         G.lastAction[qid] = now
         G.MarkOpenQuest(qid, now)
+        G.lastKillAt, G.lastKillMap = nil, nil
         record(event("accept", { questId = qid, loggedInSeconds = 0 }))
     end,
     QUEST_LOG_UPDATE = logUpdate,

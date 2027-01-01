@@ -88,28 +88,38 @@ function H.Compact(store, drop, rates)
     if drop > #list then drop = #list end
     if drop <= 0 then return 0 end
     rates = rates or (QM.Data and QM.Data.Rates)
-    if type(rates) == "table" and type(rates.NewState) == "function" and type(rates.Feed) == "function" then
-        store.archivedCells = type(store.archivedCells) == "table" and store.archivedCells or {}
-        local state = rates.NewState(store.archivedCells)
+    if type(rates) ~= "table" or type(rates.NewState) ~= "function" or type(rates.Feed) ~= "function" then
+        return 0
+    end
+    local archived = type(store.archivedCells) == "table" and store.archivedCells or {}
+    local okFold, state = pcall(function()
+        local st = rates.NewState(archived)
         if type(store.compactCarry) == "table" then
-            state.lastT = store.compactCarry.lastT or state.lastT
-            state.lastKill = store.compactCarry.lastKill or state.lastKill
-            state.lastKillMap = store.compactCarry.lastKillMap or state.lastKillMap
-            state.where = store.compactCarry.where or state.where
-            state.dead = store.compactCarry.dead or state.dead
+            for k, v in pairs(store.compactCarry.lastT or {}) do st.lastT[k] = v end
+            for k, v in pairs(store.compactCarry.lastKill or {}) do st.lastKill[k] = v end
+            for k, v in pairs(store.compactCarry.lastKillMap or {}) do st.lastKillMap[k] = v end
+            for k, v in pairs(store.compactCarry.where or {}) do
+                st.where[k] = type(v) == "table" and { uiMapId = v.uiMapId, level = v.level } or v
+            end
+            for k, v in pairs(store.compactCarry.dead or {}) do st.dead[k] = v end
         end
         for i = 1, drop do
-            rates.Feed(state, list[i])
+            rates.Feed(st, list[i])
         end
-        store.archivedCells = state.cells
-        store.compactCarry = {
-            lastT = state.lastT,
-            lastKill = state.lastKill,
-            lastKillMap = state.lastKillMap,
-            where = state.where,
-            dead = state.dead,
-        }
-    end
+        if type(rates.CapCell) == "function" then
+            for _, c in pairs(st.cells) do rates.CapCell(c) end
+        end
+        return st
+    end)
+    if not okFold or type(state) ~= "table" then return 0 end
+    store.archivedCells = state.cells
+    store.compactCarry = {
+        lastT = state.lastT,
+        lastKill = state.lastKill,
+        lastKillMap = state.lastKillMap,
+        where = state.where,
+        dead = state.dead,
+    }
     local kept = {}
     for i = drop + 1, #list do kept[#kept + 1] = list[i] end
     store.events = kept

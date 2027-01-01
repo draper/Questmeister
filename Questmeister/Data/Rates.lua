@@ -14,6 +14,9 @@ local R = {
     K = 3,                 -- pseudo-samples that hold the factor near 1 (starting value)
     KILL_GAP = 120,        -- seconds; a longer gap between kills is not combat time
     KILL_MAX = 120,        -- seconds; a longer measured kill is left out (the active-gap rule, 8.2)
+    KILL_CAP = 75,         -- seconds; kept kill cycles cap here so 60-120 s travel tails don't skew the mean
+    ARCHIVE_CAP_N = 200,   -- max archived Welford sample weight per cell so recent play keeps moving the blend
+    ARCHIVE_CAP_HOURS = 50, -- max archived death-exposure hours per cell
     ACTION_MAX = 120,      -- seconds; a longer wait for one objective action is left out (8.2)
     ACTIVE_GAP = 120,      -- seconds; a longer gap between log events is not play time
 }
@@ -130,6 +133,25 @@ function R.AddTravel(cells, uiMapId, actualMinutes, modelMinutes)
     return R.Add(cells, R.TravelKey(uiMapId), actualMinutes / modelMinutes)
 end
 
+-- Caps an archived cell's effective sample weight while preserving its mean and variance (or rate).
+function R.CapCell(c, maxN, maxHours)
+    if type(c) ~= "table" then return c end
+    maxN = maxN or R.ARCHIVE_CAP_N
+    maxHours = maxHours or R.ARCHIVE_CAP_HOURS
+    if c.hours ~= nil then
+        if type(c.hours) == "number" and c.hours > maxHours and maxHours > 0 then
+            local scale = maxHours / c.hours
+            c.count = (c.count or 0) * scale
+            c.hours = maxHours
+        end
+    elseif type(c.n) == "number" and c.n > maxN and maxN > 0 then
+        local scale = maxN / c.n
+        c.m2 = (c.m2 or 0) * scale
+        c.n = maxN
+    end
+    return c
+end
+
 function R.CopyCells(src)
     local out = {}
     for k, c in pairs(type(src) == "table" and src or {}) do
@@ -190,6 +212,7 @@ function R.Feed(state, ev)
             end
         end
         if type(secs) == "number" and secs > 0 and secs <= R.KILL_MAX then
+            if secs > R.KILL_CAP then secs = R.KILL_CAP end
             R.Add(cells, R.KillKey(ev.mobLevel, ev.level, ev.rank), secs)
         end
         state.lastKill[who] = ev.t
@@ -204,7 +227,7 @@ function R.Feed(state, ev)
         state.lastKillMap[who] = nil
     elseif typ == "revive" then
         state.dead[who] = nil
-    elseif typ == "zone" then
+    elseif typ == "zone" or typ == "turnin" or typ == "accept" or typ == "vendor" then
         state.lastKill[who] = nil
         state.lastKillMap[who] = nil
     elseif typ == "login" or typ == "logout" then
