@@ -21,6 +21,32 @@ local H = {
 }
 QM.Data.History = H
 
+-- A save compacted before farming sessions were tracked no longer has the events needed to
+-- rebuild farming totals. Its farming totals are treated as no-data, so characters use the prior.
+local function markLegacyFarming(store, rates)
+    local cc = store.compactCarry
+    if type(cc) == "table" and cc.farmLegacy == true then return true end
+    local compacted = (tonumber(store.archivedCount) or 0) > 0
+    if cc ~= nil then compacted = true end
+    if type(store.archivedCells) == "table" and next(store.archivedCells) ~= nil then compacted = true end
+    if not compacted then return false end
+    if type(cc) == "table" and type(cc.farmOpen) == "table" then return false end
+    if type(cc) ~= "table" then
+        cc = {}
+        store.compactCarry = cc
+    end
+    cc.farmLegacy = true
+    cc.farmOpen = {}
+    rates = rates or (QM.Data and QM.Data.Rates)
+    if type(store.archivedCells) == "table" then
+        local prefix = type(rates) == "table" and rates.FARM_PREFIX or "farmactive:"
+        for k in pairs(store.archivedCells) do
+            if type(k) == "string" and k:sub(1, #prefix) == prefix then store.archivedCells[k] = nil end
+        end
+    end
+    return true
+end
+
 -- Makes sure the store has its lists. Migration from v1 to v2 sets version = 2 and initializes
 -- archivedCells, archivedCount, openQuests, and playClock while keeping existing v1 events as
 -- they are (not rewritten); all v2 readers accept old events without the new fields.
@@ -33,6 +59,7 @@ function H.Attach(store)
     if type(store.archivedCount) ~= "number" then store.archivedCount = 0 end
     if type(store.openQuests) ~= "table" then store.openQuests = {} end
     if type(store.playClock) ~= "table" then store.playClock = {} end
+    markLegacyFarming(store)
     store.version = H.VERSION
     return store
 end
@@ -94,6 +121,7 @@ function H.Compact(store, drop, rates)
     if type(rates) ~= "table" or type(rates.NewState) ~= "function" or type(rates.Feed) ~= "function" then
         return 0
     end
+    local legacyFarm = markLegacyFarming(store, rates)
     local archived = type(store.archivedCells) == "table" and store.archivedCells or {}
     local okFold, state = pcall(function()
         local st = rates.NewState(archived)
@@ -114,7 +142,8 @@ function H.Compact(store, drop, rates)
                 end
             end
             if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end
-            if type(cc.farmOpen) == "table" and type(rates.CleanFarmOpen) == "function" then st.farmOpen = rates.CleanFarmOpen(cc.farmOpen) end
+            if legacyFarm then st.farmDisabled = true; st.farmOpen = {} end
+            if not legacyFarm and type(cc.farmOpen) == "table" and type(rates.CleanFarmOpen) == "function" then st.farmOpen = rates.CleanFarmOpen(cc.farmOpen) end
         end
         for i = 1, drop do
             rates.Feed(st, list[i])
@@ -133,6 +162,7 @@ function H.Compact(store, drop, rates)
         where = state.where,
         dead = state.dead,
         farmOpen = state.farmOpen,
+        farmLegacy = state.farmDisabled and true or nil,
     }
     local kept = {}
     for i = drop + 1, #list do kept[#kept + 1] = list[i] end

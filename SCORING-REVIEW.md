@@ -344,3 +344,59 @@ On those combined logs the characters are:
 - Smelly: 5 sessions, raw 0.6908, shrunk 0.7338
 
 The scenario snapshots are the Dec 28 log only, so their per-character fractions are the ones rebuilt from that log: Knore 0.7532, Prissy 0.7571, Smelly 0.7791.
+
+## Round 11: kill-only calibration
+
+The logged farming baselines were recomputed without turn-in and exploration XP. The rested
+bonus is also removed from the comparable kill-only rate, because the farm baseline used here
+is calculated without rested XP. The rested field records twice the bonus XP, so base kill XP is
+XP minus half of that field. The previously recorded in-chain reference for Smelly (about 273)
+is on this unrested basis.
+
+Combined logs through Dec 31 2026, qualifying farming sessions (first kill to last kill).
+"All XP" includes the recorded XP of kills plus any turn-in that ended the farming session.
+In-chain XP counts only kills after the first kill of each chain, over chain time.
+
+| Character | Sessions | All XP/min | Kill XP/min as awarded | Kill-only XP/min without rested bonus | In-chain kill XP/min without rested bonus | Reference scenario | Model farm baseline, combined logs | Difference |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| Smelly | 5 | 370.0 | 336.5 | 209.9 | 272.8 | S14 | 203.0 | -3.3% |
+| Knore | 3 | 384.9 | 322.8 | 237.7 | 256.8 | S06 | 223.2 | -6.1% |
+| Prissy | 1 | 136.2 | 136.2 | 68.1 | 79.6 | S09 | 165.8 | not gated |
+| Luthur | 0 | - | - | - | - | S01 | 119.1 | not gated |
+
+Some whole logged-in sessions match the earlier Smelly reference of 255-260 XP/min and include non-kill XP. On Dec 27
+at 11:03, Smelly gained 260.2 XP/min in total, including 7950 turn-in XP; recorded kill XP as
+awarded was 195.2 XP/min. Smelly's kill-only farming rate of 209.9 is within 190-215, so the
+current active fraction and its 0.7518 prior are kept, with shrinkage n/(n+12).
+
+Both characters with at least three qualifying sessions are within ±10% at the reference
+scenarios used previously. This is not true of every comparison: evaluating FarmRate at the
+level of each logged mob gives Knore 200.7 XP/min (-15.6%) and Smelly 192.5 (-8.3%). The
+December 28 snapshot used by the scenarios also differs: Smelly's three sessions there give
+263.2 kill-only XP/min, against a scenario baseline of 215.5 in S14.
+
+Prissy's earlier reference of about 171 XP/min came from a December 26 session in which most of
+the XP gain was not recorded against kills. Her single qualifying session, mostly against
+lower-level mobs, recorded 68.1 kill-only XP/min. It is not treated as a reliable target.
+
+Saves that were compacted before farming sessions were tracked treat farming totals as no-data
+and use the pooled prior. Farming totals are not rebuilt from the remaining events of those
+saves. Saves compacted after farming tracking began keep their stored farming totals.
+
+| Scenario | Plan XP/min | Farm baseline XP/min | Kill-only logged target XP/min |
+|---|---:|---:|---|
+| S01 town: Luthur in Stormwind | 134 | 119 | none logged |
+| S02 town: Smelly in Stormwind | 180 | 223 | 209.9 |
+| S03 open zone: Smelly in Desolace | 866 | 182 | 209.9 |
+| S04 open zone: Knore in Desolace | 730 | 176 | 237.7 |
+| S05 cross-continent: Prissy in the Barrens | 138 | 98 | 68.1 (1 session) |
+| S06 multi-quest: Knore in Arathi | 291 | 218 | 237.7 |
+| S07 zone border: Knore in northern Wetlands | 347 | 210 | 237.7 |
+| S08 town: Knore in Stormwind | 239 | 207 | 237.7 |
+| S09 town: Prissy in Stormwind | 164 | 166 | 68.1 (1 session) |
+| S10 Horde synthetic Barrens | 189 | 168 | none (synthetic) |
+| S11 Horde synthetic Durotar | 142 | 117 | none (synthetic) |
+| S12 Alliance synthetic Barrens | 134 | 116 | none (synthetic) |
+| S13 open loot partial: Luthur | 131 | 119 | none logged |
+| S14 in-log open kill: Smelly | 180 | 215 | 209.9 |
+| S15 in-log open kill: Luthur People's Militia | 134 | 119 | none logged |

@@ -187,5 +187,47 @@ do
     ok(near(E.WAIT_SHARE, 0.1), "quest objective time keeps WAIT_SHARE")
 end
 
+do
+    local function session()
+        local ev = {}
+        local last = run(ev, "A", 0, 21, 48)
+        ev[#ev + 1] = { t = last + 5, type = "turnin", char = "A" }
+        return ev
+    end
+    local function priorOnly(st)
+        local f, n = Lr.ActiveFraction(st.cells, "A")
+        return st.cells["farmactive:A"] == nil and next(st.farmOpen) == nil and n == 0 and near(f, Lr.ACTIVE_PRIOR)
+    end
+    local store = H.Attach({
+        version = 2, archivedCount = 500, events = session(),
+        archivedCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 3, mean = 40, m2 = 0 } },
+        compactCarry = { lastT = {}, lastKill = {}, lastKillMap = {}, where = {}, dead = {} },
+    })
+    local st = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+    ok(priorOnly(st) and st.cells["kill:-1:normal"] ~= nil,
+        "a save compacted before farming tracking uses the prior and keeps other rate cells")
+    H.Attach(store)
+    H.Compact(store, 3, R)
+    H.Compact(store, #store.events, R)
+    st = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+    ok(priorOnly(st) and store.compactCarry.farmLegacy == true,
+        "further compaction of an older compacted save keeps farming at the prior")
+    for _, pack in ipairs({
+        { archivedCount = 10 },
+        { archivedCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 3, mean = 40, m2 = 0 } } },
+        { archivedCount = 10, compactCarry = "bad" },
+    }) do
+        pack.events = session()
+        H.Attach(pack)
+        local loaded = R.FromEvents(pack.events, pack.archivedCells, pack.compactCarry)
+        ok(priorOnly(loaded), "an older compacted save without a farming boundary uses the prior")
+    end
+    local fresh = H.Attach({ version = 1, events = session() })
+    H.Attach(fresh)
+    local loaded = R.FromEvents(fresh.events, fresh.archivedCells, fresh.compactCarry)
+    ok(loaded.cells["farmactive:A"] and loaded.cells["farmactive:A"].sessions == 1,
+        "an uncompacted older save still measures its farming sessions")
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

@@ -403,7 +403,7 @@ function R.Feed(state, ev)
         state.where[who] = here
     end
     local typ = ev.type
-    if ev.char then
+    if ev.char and not state.farmDisabled then
         if typ == "kill" then
             farmKill(state, ev, who)
         elseif typ == "accept" or typ == "turnin" or typ == "login" or typ == "logout" then
@@ -490,7 +490,13 @@ function R.FromEvents(events, archivedCells, compactCarry)
         if type(compactCarry.dead) == "table" then
             for k, v in pairs(compactCarry.dead) do state.dead[k] = v end
         end
-        if type(compactCarry.farmOpen) == "table" then
+        if compactCarry.farmLegacy == true then
+            state.farmDisabled = true
+            state.farmOpen = {}
+            for k in pairs(state.cells) do
+                if type(k) == "string" and k:sub(1, #R.FARM_PREFIX) == R.FARM_PREFIX then state.cells[k] = nil end
+            end
+        elseif type(compactCarry.farmOpen) == "table" then
             state.farmOpen = state.farmOpen or {}
             for k, v in pairs(compactCarry.farmOpen) do
                 if type(k) == "string" and type(v) == "table" and type(v.chains) == "table" then
