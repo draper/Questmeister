@@ -247,9 +247,9 @@ function Estimate.SiteOf(o, ref)
     return best
 end
 
-Estimate.SEARCH_MIN = 2      -- seconds between kills at the densest camps (start)
-Estimate.SEARCH_MAX = 45     -- seconds between kills where spawns are far apart (start)
-Estimate.SEARCH_PAD = 1.3    -- path longer than the straight line between spawns
+Estimate.SEARCH_MIN = Logic.Learn.SEARCH_MIN      -- seconds between kills at the densest camps (start)
+Estimate.SEARCH_MAX = Logic.Learn.SEARCH_MAX     -- seconds between kills where spawns are far apart (start)
+Estimate.SEARCH_PAD = Logic.Learn.SEARCH_PAD    -- path longer than the straight line between spawns
 
 -- Seconds walking between kills for an objective, from the spacing of its spawns in the game data
 -- (mean nearest-neighbour distance, yards). The flat Learn.SEARCH when the spacing is unknown.
@@ -293,12 +293,7 @@ function Estimate.SameTarget(a, b)
 end
 
 function Estimate.SearchSeconds(o)
-    local y = o and o.spawnSpacingYards
-    if type(y) ~= "number" or y <= 0 then return Logic.Learn.SEARCH end
-    local sec = y * Estimate.SEARCH_PAD / 7
-    if sec < Estimate.SEARCH_MIN then sec = Estimate.SEARCH_MIN end
-    if sec > Estimate.SEARCH_MAX then sec = Estimate.SEARCH_MAX end
-    return sec
+    return Logic.Learn.SearchSeconds(o)
 end
 
 -- Work items for the objectives still to do. Each: { objNo, type, target, kills, actions, need,
@@ -688,18 +683,36 @@ end
 -- ------------------------------------------------------------------ mob farming
 
 -- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
+-- A character with at least four qualifying farming sessions whose calibration passes uses its
+-- farming active fraction. Everyone else uses WAIT_SHARE. Quest objective time keeps WAIT_SHARE.
 -- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
     local search = o and Estimate.SearchSeconds(o) or nil
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
-    -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
-    -- WAIT_SHARE (10%) matches quest objective time.
+    -- toward the full-cycle kill prior, adjusted for spawn spacing, by n / (n + KILL_K), and
+    -- clamps it to Learn.MIN-Learn.MAX. The calibration gate uses this same kill time.
+    -- Only a character whose calibration passes uses its shrunk active fraction. No-data and
+    -- uncalibrated characters use WAIT_SHARE.
     local sec = k.value
-    sec = sec / (1 - Estimate.WAIT_SHARE)
-    local per = Estimate.MobXp(M, L, elite)
-    local rate = per / sec * 60
+    local frac = 1 - Estimate.WAIT_SHARE
+    local char = ctx.who and ctx.who.char
+    local calibrated = false
+    if type(char) == "string" and char ~= "" then
+        local cal = Logic.Learn.FarmCalibration(ctx.cells, char, Estimate.MobXp)
+        if cal.pass and type(cal.fraction) == "number" and cal.fraction == cal.fraction and cal.fraction > 0 then
+            frac = cal.fraction
+            calibrated = true
+        end
+    end
+    local rate
+    if calibrated then
+        rate = Logic.Learn.FarmRateAt(k, M, L, elite, frac, Estimate.MobXp)
+    else
+        sec = sec / frac
+        rate = Estimate.MobXp(M, L, elite) / sec * 60
+    end
     local hour = rate * 60
     if (ctx.rested or 0) > 0 and hour > 0 then rate = rate * (1 + math.min(1, ctx.rested / hour)) end
     return rate, k

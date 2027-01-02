@@ -21,6 +21,36 @@ local H = {
 }
 QM.Data.History = H
 
+-- A save compacted before farming sessions were tracked no longer has the events needed to
+-- rebuild farming totals for the archived part. That part stays no-data. Events already stored
+-- when the save is first seen are not rebuilt either. Events recorded after that are tracked.
+-- farmSkip counts how many of the current events are still those earlier events.
+local function markLegacyFarming(store, rates)
+    local cc = store.compactCarry
+    if type(cc) == "table" and cc.farmSkip ~= nil then return cc.farmLegacy == true end
+    local already = type(cc) == "table" and cc.farmLegacy == true
+    local compacted = (tonumber(store.archivedCount) or 0) > 0
+    if cc ~= nil then compacted = true end
+    if type(store.archivedCells) == "table" and next(store.archivedCells) ~= nil then compacted = true end
+    if not already and not compacted then return false end
+    if not already and type(cc) == "table" and type(cc.farmOpen) == "table" then return false end
+    if type(cc) ~= "table" then
+        cc = {}
+        store.compactCarry = cc
+    end
+    cc.farmLegacy = true
+    cc.farmSkip = type(store.events) == "table" and #store.events or 0
+    if type(cc.farmOpen) ~= "table" then cc.farmOpen = {} end
+    if not already and type(store.archivedCells) == "table" then
+        rates = rates or (QM.Data and QM.Data.Rates)
+        local prefix = type(rates) == "table" and rates.FARM_PREFIX or "farmactive:"
+        for k in pairs(store.archivedCells) do
+            if type(k) == "string" and k:sub(1, #prefix) == prefix then store.archivedCells[k] = nil end
+        end
+    end
+    return true
+end
+
 -- Makes sure the store has its lists. Migration from v1 to v2 sets version = 2 and initializes
 -- archivedCells, archivedCount, openQuests, and playClock while keeping existing v1 events as
 -- they are (not rewritten); all v2 readers accept old events without the new fields.
@@ -33,6 +63,19 @@ function H.Attach(store)
     if type(store.archivedCount) ~= "number" then store.archivedCount = 0 end
     if type(store.openQuests) ~= "table" then store.openQuests = {} end
     if type(store.playClock) ~= "table" then store.playClock = {} end
+    markLegacyFarming(store)
+    local rates = QM.Data and QM.Data.Rates
+    if rates and type(rates.CopyCells) == "function" and type(rates.TrimFarmWindow) == "function"
+       and type(store.archivedCells) == "table" then
+        for k, c in pairs(store.archivedCells) do
+            if type(k) == "string" and k:sub(1, #rates.FARM_PREFIX) == rates.FARM_PREFIX and type(c) == "table"
+               and type(c.cal) == "table" and type(c.cal.entries) == "table"
+               and #c.cal.entries > rates.FARM_MAX_SESSIONS then
+                local copied = rates.CopyCells({ [k] = c })[k]
+                if copied then store.archivedCells[k] = copied end
+            end
+        end
+    end
     store.version = H.VERSION
     return store
 end
@@ -94,6 +137,7 @@ function H.Compact(store, drop, rates)
     if type(rates) ~= "table" or type(rates.NewState) ~= "function" or type(rates.Feed) ~= "function" then
         return 0
     end
+    markLegacyFarming(store, rates)
     local archived = type(store.archivedCells) == "table" and store.archivedCells or {}
     local okFold, state = pcall(function()
         local st = rates.NewState(archived)
@@ -114,10 +158,14 @@ function H.Compact(store, drop, rates)
                 end
             end
             if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end
+            if type(cc.farmOpen) == "table" and type(rates.CleanFarmOpen) == "function" then st.farmOpen = rates.CleanFarmOpen(cc.farmOpen) end
+            local skip = tonumber(cc.farmSkip)
+            if skip and skip > 0 then st.farmSkip = skip end
         end
         for i = 1, drop do
             rates.Feed(st, list[i])
         end
+        if type(rates.FlushFarm) == "function" then rates.FlushFarm(st) end
         if type(rates.CapCell) == "function" then
             for _, c in pairs(st.cells) do rates.CapCell(c) end
         end
@@ -131,6 +179,15 @@ function H.Compact(store, drop, rates)
         lastKillMap = state.lastKillMap,
         where = state.where,
         dead = state.dead,
+        farmOpen = state.farmOpen,
+        farmLegacy = type(store.compactCarry) == "table" and store.compactCarry.farmLegacy == true or nil,
+        farmSkip = (function()
+            local skip = type(store.compactCarry) == "table" and tonumber(store.compactCarry.farmSkip) or nil
+            if not skip then return nil end
+            skip = skip - drop
+            if skip < 0 then skip = 0 end
+            return skip
+        end)(),
     }
     local kept = {}
     for i = drop + 1, #list do kept[#kept + 1] = list[i] end

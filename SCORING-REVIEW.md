@@ -330,3 +330,212 @@ empty, so they no longer produce a NaN farming rate.
 The no-data farm baseline runs high against kill-only logged targets (254 vs Smelly 209.9 and
 Knore 237.7). The earlier 171 and 255–260 figures included turn-in and rested XP. The fix is
 tracked in #39 / #42.
+
+## Round 10: farming active fraction (superseded by round 12 where they differ)
+
+Farming no longer divides kill time by 1 - WAIT_SHARE. It divides by the farming active fraction, the share of a farming session spent in kill chains. Quest objective time still uses WAIT_SHARE.
+
+A kill chain is consecutive kills by one character on one map, no more than 120 seconds apart, and it breaks at a vendor visit, death, zone change, login or logout. A farming session merges chains across interruptions of up to 10 minutes. It ends at a quest accept or turn-in, at login or logout, or when the next kill is more than 10 minutes after the previous chain. A session counts only when it lasts at least 15 minutes and has at least 20 kills. The active fraction is chain time divided by merged session time.
+
+The pooled prior is 0.7518, from 9 qualifying sessions in the play logs through Dec 31 2026 (chain time 203.4 minutes, merged session time 270.6 minutes). A character's own sessions shrink toward that prior by n / (n + 12), where n is that character's qualifying sessions.
+
+Per-character totals are stored as rate cells named farmactive:<character>, so they stay with archived cells through history compaction. An unfinished session is carried in the compaction boundary and is not counted until it ends. Saved logs that still contain their events rebuild these totals from the events. Corrupt totals and corrupt carried sessions are ignored.
+
+On those combined logs the characters are:
+
+- Knore: 3 sessions, raw 0.8528, shrunk 0.7720
+- Prissy: 1 session, raw 0.8208, shrunk 0.7571
+- Smelly: 5 sessions, raw 0.6908, shrunk 0.7338
+
+The scenario snapshots are the Dec 28 log only, so their per-character fractions are the ones rebuilt from that log: Knore 0.7532, Prissy 0.7571, Smelly 0.7791.
+
+## Round 11: kill-only calibration (superseded by round 12 where they differ)
+
+The logged farming baselines were recomputed without turn-in and exploration XP. The rested
+bonus is also removed from the comparable kill-only rate, because the farm baseline used here
+is calculated without rested XP. The rested field records twice the bonus XP, so base kill XP is
+XP minus half of that field. The previously recorded in-chain reference for Smelly (about 273)
+is on this unrested basis.
+
+Combined logs through Dec 31 2026, qualifying farming sessions (first kill to last kill).
+"All XP" includes the recorded XP of kills plus any turn-in that ended the farming session.
+In-chain XP counts only kills after the first kill of each chain, over chain time.
+
+| Character | Sessions | All XP/min | Kill XP/min as awarded | Kill-only XP/min without rested bonus | In-chain kill XP/min without rested bonus | Reference scenario | Model farm baseline, combined logs | Difference |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| Smelly | 5 | 370.0 | 336.5 | 209.9 | 272.8 | S14 | 203.0 | -3.3% |
+| Knore | 3 | 384.9 | 322.8 | 237.7 | 256.8 | S06 | 223.2 | -6.1% |
+| Prissy | 1 | 136.2 | 136.2 | 68.1 | 79.6 | S09 | 165.8 | not gated |
+| Luthur | 0 | - | - | - | - | S01 | 119.1 | not gated |
+
+Some whole logged-in sessions match the earlier Smelly reference of 255-260 XP/min and include non-kill XP. On Dec 27
+at 11:03, Smelly gained 260.2 XP/min in total, including 7950 turn-in XP; recorded kill XP as
+awarded was 195.2 XP/min. Smelly's kill-only farming rate of 209.9 is within 190-215, so the
+current active fraction and its 0.7518 prior are kept, with shrinkage n/(n+12).
+
+Both characters with at least three qualifying sessions are within ±10% at the reference
+scenarios used previously. This is not true of every comparison: evaluating FarmRate at the
+level of each logged mob gives Knore 200.7 XP/min (-15.6%) and Smelly 192.5 (-8.3%). The
+December 28 snapshot used by the scenarios also differs: Smelly's three sessions there give
+263.2 kill-only XP/min, against a scenario baseline of 215.5 in S14.
+
+Prissy's earlier reference of about 171 XP/min came from a December 26 session in which most of
+the XP gain was not recorded against kills. Her single qualifying session, mostly against
+lower-level mobs, recorded 68.1 kill-only XP/min. It is not treated as a reliable target.
+
+Saves that were compacted before farming sessions were tracked treat farming totals as no-data
+and use WAIT_SHARE. Farming totals are not rebuilt from the remaining events of those
+saves. Saves compacted after farming tracking began keep their stored farming totals.
+
+| Scenario | Plan XP/min | Farm baseline XP/min | Kill-only logged target XP/min |
+|---|---:|---:|---|
+| S01 town: Luthur in Stormwind | 134 | 119 | none logged |
+| S02 town: Smelly in Stormwind | 180 | 223 | 209.9 |
+| S03 open zone: Smelly in Desolace | 866 | 182 | 209.9 |
+| S04 open zone: Knore in Desolace | 730 | 176 | 237.7 |
+| S05 cross-continent: Prissy in the Barrens | 138 | 98 | 68.1 (1 session) |
+| S06 multi-quest: Knore in Arathi | 291 | 218 | 237.7 |
+| S07 zone border: Knore in northern Wetlands | 347 | 210 | 237.7 |
+| S08 town: Knore in Stormwind | 239 | 207 | 237.7 |
+| S09 town: Prissy in Stormwind | 164 | 166 | 68.1 (1 session) |
+| S10 Horde synthetic Barrens | 189 | 168 | none (synthetic) |
+| S11 Horde synthetic Durotar | 142 | 117 | none (synthetic) |
+| S12 Alliance synthetic Barrens | 134 | 116 | none (synthetic) |
+| S13 open loot partial: Luthur | 131 | 119 | none logged |
+| S14 in-log open kill: Smelly | 180 | 215 | 209.9 |
+| S15 in-log open kill: Luthur People's Militia | 134 | 119 | none logged |
+
+## Round 12: per-character calibration gate (superseded by round 13 where they differ)
+
+Farming uses a character's active fraction only when that character has at least three qualifying
+farming sessions and the model, evaluated at each logged player level and mob level, is within
+±10% of the logged kill-only rate across whole farming sessions. The model uses the shrunk
+fraction and the measured kill time that FarmRate applies.
+Every other character uses WAIT_SHARE. A character with fewer than three sessions counts as
+no-data. The gate is recalculated from the saved data as new sessions are recorded.
+
+Each character's farming cell also stores kill-only XP without the rested bonus and the time spent
+on each mob level, player level and elite status. Compaction preserves this data for completed and
+open sessions. Corrupt calibration data, or farming totals saved without calibration data, fall
+back to WAIT_SHARE.
+
+Combined logs through Dec 31 2026 (XP/min). Model values below are the candidate active-fraction
+predictions before applying the gate.
+
+| Character | Sessions | Logged in-chain | Model in-chain | Logged session | Model session | % error (in-chain / session) | Gate result |
+|---|---:|---:|---:|---:|---:|---|---|
+| Knore | 3 | 256.82 | 256.25 | 219.03 | 199.32 | -0.23% / -9.00% | PASS; active fraction 0.7720 |
+| Smelly | 5 | 272.83 | 254.74 | 188.46 | 195.16 | -6.63% / +3.56% | PASS; active fraction 0.7338 |
+| Prissy | 1 | - | - | - | - | - | no-data; WAIT_SHARE |
+
+Both characters with enough sessions pass. The session check uses the shrunk active fraction
+that FarmRate applies, at each logged player and mob level. Both the gate and calibrated FarmRate
+use the measured full-cycle kill time when samples exist. The first kill of each chain is left out
+of the logged session XP, because its cycle is before the recorded session span, and the modeled
+rate likewise covers the kills after each chain starts. The in-chain values are for information.
+
+The December 28 snapshot has one session for Knore and three for Smelly. In that snapshot Smelly is
+-16.62% in-chain and -26.72% across sessions, so all characters in the standard scenarios use
+WAIT_SHARE.
+
+Replay contested case: the simulated farming rate is derived independently of FarmRate from the
+pooled kill-only logs (derivation in tools/test_replay.lua), giving 138.02 XP/min at level 18.
+With the pooled prior (212 XP/min at the level 30 hub), the perturbed contested case gives the
+engine 7588 XP/hr against 7768 XP/hr for farming and fails. No-data farming therefore uses
+WAIT_SHARE. With WAIT_SHARE, replay passes 98/98 with the other gates unchanged.
+
+Only the contested case uses this logged reference. The other cases set their true farming rate
+from FarmRate on their own cells, so their farm baseline follows the same kill speed the engine
+uses. Contested is the no-data case where questing and farming are close, and it is the case used
+to compare the no-data farm rate with logged kill-only farming. Applying the logged reference to
+all cases replaces those cases' own truth. The chains case has follow-up quests and the rested
+case has a large rested pool, and both then fail the farm baseline checks (10 failures).
+
+The reference is first scaled to an even-level mob at the simulated player's level. It is then
+scaled to the mob level being farmed by that mob's XP relative to an even-level mob, and by this
+world's kill time relative to the even-level model kill time. Without that second scale, a level
+19 mob and a level 16 mob both returned 690.13 XP. With the replay attached, they are 653.45 and
+520.67.
+
+L3 is left as it is. The calibration gate calls Learn.Kill without SearchSeconds, while a farm
+spot can pass SearchSeconds into FarmRate. Search is added only on the unfilled model path, and
+changing the gate to include it would mix search time into the farming-fraction check.
+
+The pooled prior 0.7518 and k = 12 are written in both Rates.lua and Learn.lua. Data and Logic
+cannot share a constant across the layer boundary, so a test checks that the two copies match.
+
+At the level 30 test hub, no-data farming is 254.22 XP/min. With fixed 2500 XP rewards, Raceway
+1-4 are selected and Raceway 5 is dropped. Solo break-even rewards for Raceway 1-5 are 2826,
+2645, 2572, 2621 and 2782 XP. With the combined logged rates, Smelly's hub baseline is 230.25
+XP/min and all five quests are selected; solo break-evens are 2301, 2109, 2014, 2029 and 2146 XP.
+Knore's hub baseline is 242.23 XP/min and all five quests are selected; solo break-evens are
+2515, 2324, 2234, 2261 and 2395 XP. Prissy uses 268.13 XP/min with those logged rates and keeps
+Raceway 1-4; solo break-evens are 2979, 2789, 2711, 2762 and 2932 XP.
+
+| Scenario | Plan XP/min | Farm baseline, Dec 28 log | Farm baseline, combined logs | Mode, combined logs | Kill-only logged target |
+|---|---:|---:|---:|---|---|
+| S01 town: Luthur in Stormwind | 124 | 143 | 142.6 | WAIT_SHARE | none |
+| S02 town: Smelly in Stormwind | 180 | 257 | 229 | active fraction | 209.9 |
+| S03 open zone: Smelly in Desolace | 866 | 210 | 166 | active fraction | 209.9 |
+| S04 open zone: Knore in Desolace | 730 | 210 | 175 | active fraction | 237.7 |
+| S05 cross-continent: Prissy in the Barrens | 138 | 117 | 114.6 | WAIT_SHARE | no-data |
+| S06 multi-quest: Knore in Arathi | 291 | 260 | 243 | active fraction | 237.7 |
+| S07 zone border: Knore in northern Wetlands | 347 | 251 | 235 | active fraction | 237.7 |
+| S08 town: Knore in Stormwind | 239 | 248 | 212 | active fraction | 237.7 |
+| S09 town: Prissy in Stormwind | 164 | 197 | 197.1 | WAIT_SHARE | no-data |
+| S10 Horde synthetic Barrens | 186 | 201 | 201.5 | WAIT_SHARE | none |
+| S11 Horde synthetic Durotar | 142 | 140 | 140.6 | WAIT_SHARE | none |
+| S12 Alliance synthetic Barrens | 134 | 139 | 136.4 | WAIT_SHARE | none |
+| S13 open loot partial: Luthur | 121 | 142 | 142.3 | WAIT_SHARE | none |
+| S14 in-log open kill: Smelly | 180 | 249 | 221 | active fraction | 209.9 |
+| S15 in-log open kill: Luthur People's Militia | 124 | 143 | 142.6 | WAIT_SHARE | none |
+
+## Round 13: stable per-character calibration
+
+The calibration gate is deterministic. A character needs at least four qualifying farming
+sessions. The full fit and every leave-one-out fit must be within ±10% of the logged kill-only
+rate. Each fit recomputes the shrunk active fraction from its sessions and evaluates each logged
+player and mob level using the same kill time that FarmRate and Estimate.Work apply. The first
+kill of each chain is excluded from logged XP. If any check fails, the character uses WAIT_SHARE.
+
+Measured kill time shrinks toward the model kill time by n / (n + 12) and is clamped to
+0.7–1.5 times the model. These are the existing Learn.Blend bounds, so farming and quest kill
+estimates agree and a single unusually fast or slow sample cannot dominate a recommendation.
+Spawn spacing adjusts the model through Learn.Kill. When a kill is recorded at a farm spot whose
+quest objective supplies spawn spacing, that spacing is saved with the farming session. The gate
+uses the saved spacing for the full fit and every leave-one-out fit. A spot without known spacing
+uses the default, as FarmRate does. The currently compiled quest data does not supply spawn
+spacing, so its farm spots use the default in both places. Older logs without recorded spacing
+also remain unchanged and use the default.
+
+Each stored farming cell keeps one record per session. XP and time are stored only together.
+A session without usable calibration adds neither. When a character has older totals without
+per-session calibration, the next session with calibration starts that character's farming
+totals again, so the numerator and denominator cover the same sessions.
+
+Each character keeps only its 20 most recent qualifying farming sessions. This is five times the
+minimum of four, and each leave-one-out fit of a full window still has 19 sessions. The window
+represents at least five hours of qualifying farming and still follows changes in recent play.
+When a session leaves the window, its XP and time leave the totals together, for both the active
+fraction and calibration. Loading and compacting an older save trims it to the same window without
+changing the retained sessions; repeating either operation makes no further change.
+
+Combined logs through Dec 31 2026, candidate active-fraction predictions:
+
+| Character | Sessions | Full fit | Leave-one-out errors | Gate result |
+|---|---:|---:|---|---|
+| Knore | 3 | -8.37% | -8.88%, -4.54%, -13.38% (offline only) | WAIT_SHARE |
+| Smelly | 5 | +2.14% | +6.03%, +2.94%, +28.53%, -3.56%, -13.18% | WAIT_SHARE |
+| Prissy | 1 | -17.30% | - | WAIT_SHARE |
+
+No character currently passes. Calibration turns on automatically for a character once its
+logged farming sessions meet the gate. In-chain error remains informational: the gate checks
+the whole-session rate that FarmRate applies, where a kill-speed error and a fraction error can
+partly offset each other.
+
+tools/farm_robustness.lua is an offline QA tool. It reports sensitivity to kill time and KILL_K
+and a bootstrap with a fixed seed. The addon does not run the bootstrap.
+
+On both the December 28 log and the combined logs, S01–S15 now produce the same plans, baselines
+and picks as 38fd49d. The level 30 hub also matches 38fd49d: 268.13 XP/min for Knore, Smelly and
+Prissy on the combined logs, with Raceway 1–4 selected.

@@ -28,6 +28,38 @@ function D.Stamp(spot)
     return spot
 end
 
+-- The farm spots last supplied to the optimizer, used to record the spacing of each kill.
+local farmSpots, farmSpotOrder, farmSpotsWithSpacing = {}, {}, false
+local function finiteNumber(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function rememberFarmSpots(f)
+    local id = f.questId or f
+    local entries = {}
+    for _, o in ipairs(f.objectives or {}) do
+        local M = o.mobLevelMin and o.mobLevelMax and (o.mobLevelMin + o.mobLevelMax) / 2 or o.mobLevelMin
+        local target = o.targetIds and o.targetIds[1]
+        if M and target and not o.elite and (o.type == "monster" or o.type == "killcredit" or o.type == "item") then
+            local spacing = o.spawnSpacingYards
+            if not finiteNumber(spacing) or spacing <= 0 then spacing = nil end
+            for _, loc in ipairs(o.locations or {}) do
+                entries[#entries + 1] = { target = tostring(target), loc = loc, spacing = spacing,
+                    min = o.mobLevelMin, max = o.mobLevelMax or o.mobLevelMin }
+            end
+            if spacing then farmSpotsWithSpacing = true end
+        end
+    end
+    if farmSpots[id] == nil then
+        if #farmSpotOrder >= 200 then
+            local old = table.remove(farmSpotOrder, 1)
+            farmSpots[old] = nil
+        end
+        farmSpotOrder[#farmSpotOrder + 1] = id
+    end
+    farmSpots[id] = entries
+end
+
 function D.StampFacts(f)
     D.Stamp(f.giver)
     D.Stamp(f.turnIn)
@@ -45,7 +77,92 @@ function D.StampFacts(f)
             end
         end
     end
+    rememberFarmSpots(f)
     return f
+end
+
+local function spotDistance(a, b)
+    if a.world and b.world and a.world.instance == b.world.instance then
+        local dx = (a.world.wx or 0) - (b.world.wx or 0)
+        local dy = (a.world.wy or 0) - (b.world.wy or 0)
+        return math.sqrt(dx * dx + dy * dy)
+    end
+    if a.uiMapId ~= nil and a.uiMapId == b.uiMapId and finiteNumber(a.x) and finiteNumber(a.y)
+       and finiteNumber(b.x) and finiteNumber(b.y) then
+        local dx, dy = a.x - b.x, a.y - b.y
+        return math.sqrt(dx * dx + dy * dy) * 3000
+    end
+    return nil
+end
+
+local function loadActiveFarmSpots()
+    local env = D.env
+    local api = env and env.playerApi
+    local Own = QM.Data.Own
+    if not (api and type(api.questLog) == "function" and Own and type(Own.Facts) == "function") then return end
+    local ok, rows = pcall(api.questLog)
+    if not ok or type(rows) ~= "table" then return end
+    for _, row in ipairs(rows) do
+        local id = type(row) == "table" and tonumber(row.questID)
+        if id and farmSpots[id] == nil then
+            local f = Own.Facts(id)
+            if f then D.StampFacts(f) end
+        end
+    end
+end
+
+local function recordFarmSpacing(ev)
+    if ev.type ~= "kill" or ev.spawnSpacingYards ~= nil then return end
+    local env = D.env or {}
+    -- Load newly accepted quests as well as the initial log after a reload.
+    if not D.farmSpotsLoaded then
+        D.farmSpotsLoaded = true
+        loadActiveFarmSpots()
+    end
+    if not farmSpotsWithSpacing then return end
+    local pos = { uiMapId = ev.uiMapId, x = ev.x, y = ev.y }
+    if (pos.x == nil or pos.y == nil) and type(env.spot) == "function" then
+        local ok, current = pcall(env.spot)
+        if ok and type(current) == "table" then
+            pos = { uiMapId = current.uiMapId, x = current.x, y = current.y }
+        end
+    end
+    D.Stamp(pos)
+    local npc = ev.mobId and ("npc:" .. tostring(ev.mobId)) or nil
+    local level = tonumber(ev.mobLevel) or (tonumber(ev.level) and tonumber(ev.level) - 1)
+    local elite = ev.rank == "elite" or ev.rank == "rareelite" or ev.rank == "worldboss"
+    if elite then return end
+    local exact, general = {}, {}
+    for _, id in ipairs(farmSpotOrder) do
+        for _, spot in ipairs(farmSpots[id] or {}) do
+            local loc = spot.loc
+            local sameMap = loc.uiMapId == ev.uiMapId or loc.uiMapId == pos.uiMapId
+                or (loc.world and pos.world and loc.world.instance == pos.world.instance and spotDistance(pos, loc) <= 300)
+            if sameMap then
+                if npc and spot.target == npc then
+                    exact[#exact + 1] = spot
+                else
+                    local real = spot.target:sub(1, 4) == "npc:"
+                    if (not real or not npc) and level and level >= spot.min - 1 and level <= spot.max + 1 then
+                        general[#general + 1] = spot
+                    end
+                end
+            end
+        end
+    end
+    local candidates = #exact > 0 and exact or general
+    local best, bestD
+    local first, agree = nil, true
+    for i, spot in ipairs(candidates) do
+        if i == 1 then first = spot
+        elseif first.spacing ~= spot.spacing then agree = false end
+        local d = spotDistance(pos, spot.loc)
+        if d and (bestD == nil or d < bestD) then best, bestD = spot, d end
+    end
+    -- Prefer the nearest farm spot for this mob. Without a position, use spacing only when
+    -- every matching spot has the same value.
+    if not best and agree then best = first end
+    if best and best.spacing then ev.spawnSpacingYards = best.spacing end
 end
 
 function D.Stop()
@@ -57,6 +174,8 @@ function D.Start(env)
     D.Stop()
     env = env or {}
     D.env = env
+    farmSpots, farmSpotOrder, farmSpotsWithSpacing = {}, {}, false
+    D.farmSpotsLoaded = nil
     env.store = QM.Data.History.Attach(env.store)
     D.rates = QM.Data.Rates.FromEvents(env.store.events, env.store.archivedCells, env.store.compactCarry)
     local p = port()
@@ -164,6 +283,7 @@ function D.Start(env)
 
     on("RatesRead", function(q)
         local R = QM.Data.Rates
+        if type(R.FlushFarm) == "function" then R.FlushFarm(D.rates) end
         local cells = D.rates.cells
         local out = {}
         if q and type(q.keys) == "table" then
@@ -295,7 +415,20 @@ end
 -- One play log entry: stored, folded into the rates, and announced.
 function D.Record(ev)
     local env = D.env
-    if not env or not QM.Data.History.Record(env.store, ev, QM.Data.Rates) then return false end
+    if not env then return false end
+    if type(ev) == "table" then
+        if ev.type == "accept" then
+            local id = tonumber(ev.questId)
+            local Own = QM.Data.Own
+            if id and Own and type(Own.Facts) == "function" then
+                local f = Own.Facts(id)
+                if f then D.StampFacts(f) end
+            end
+        elseif ev.type == "kill" then
+            recordFarmSpacing(ev)
+        end
+    end
+    if not QM.Data.History.Record(env.store, ev, QM.Data.Rates) then return false end
     if D.rates then QM.Data.Rates.Feed(D.rates, ev) end
     local p = port()
     p.Publish("TelemetryRecorded", ev)
