@@ -60,8 +60,11 @@ local function measured(c)
         if (c.hours or 0) <= 0 then return nil, 0 end
         return (c.count or 0) / c.hours, math.floor(c.hours)
     end
-    if (c.n or 0) <= 0 then return nil, 0 end
-    return c.mean, c.n
+    local n = tonumber(c.n or 0)
+    if not n or n ~= n or n <= 0 or n == math.huge then return nil, 0 end
+    local m = tonumber(c.mean)
+    if not m or m ~= m or m == math.huge or m == -math.huge then return nil, 0 end
+    return m, n
 end
 
 -- One RateEstimate: the blend of a cell and the model, clamped. tier names the cell used.
@@ -121,6 +124,8 @@ Learn.SEARCH = 8     -- typical walking and search already included in the full-
 -- data. The former "model 40 plus search 8" double-counted the walk, because 40 s is already a
 -- full-cycle kill prior. A camp whose spacing differs from the typical one changes only by that
 -- difference.
+-- The confidence tier changes from T5 to T3 at the first sample, even when that sample equals the
+-- prior and the estimated kill time does not change.
 Learn.KILL_K = 12
 
 function Learn.Kill(cells, gap, elite, search)

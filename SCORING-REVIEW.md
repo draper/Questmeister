@@ -294,9 +294,11 @@ Replay then passed 95/97 (model +8.5%, perturbed +12.2%), and several current sc
 changed. With the 40-second full-cycle prior, replay passes 97/97 (model +11.4%, perturbed +14.0%),
 and the routes of S01-S15 are unchanged.
 
-The hub test sets the five quest rewards from the no-data FarmRate and each quest's duration, so
-that every quest earns 1.25 times the farming rate and the test continues to check five hub pickups
-when calibration changes.
+The hub test sets the five quest rewards from the no-data FarmRate and each quest's duration only
+to check pickup ordering. Those derived rewards (about 3772-4136 XP) are higher than typical level
+30 rewards (median 2450 XP, p75 3050 XP). A separate fixed case with 2500 XP per quest checks
+selection: Raceway 1-4 are kept and Raceway 5 is dropped at the no-data farm baseline of about
+254 XP/min. Another check confirms that bundles below the farm baseline are filtered out.
 
 For a bundled trophy such as 519, separate client objectives each count as one finished head.
 After one of three heads, two kills remain; after all three, none remain. 95427 and 95562 count
@@ -312,3 +314,15 @@ The no-data value and the shrinkage prior must be the same number, in the same u
 estimate uses a combat-only value to which search must be added. Earlier mentions of FARM_SEARCH
 in this document describe historical behavior. Spacing still adjusts the full-cycle prior by the
 difference between the camp's walking time and the typical walking time.
+
+## Round 9: realistic hub rewards and invalid sample counts
+
+With no samples the kill-time confidence tier is T5. At the first sample it changes to T3, even
+when that sample equals the prior and the estimated time stays at 40 seconds. This tier change is
+left as it is.
+
+Saved rate cells with a negative or non-finite sample count, or a non-numeric one, are treated as
+empty, so they no longer produce a NaN farming rate.
+
+The no-data farm baseline is known to run hot: for Prissy in S09 the model gives 197 XP/min,
+against about 171 XP/min logged. Farming still uses WAIT_SHARE. The fix is tracked in #39.

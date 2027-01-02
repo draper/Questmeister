@@ -131,7 +131,7 @@ function W.Cells(char, uiMapId, level, f, n)
     local function typed(objType, mean)
         add(table.concat({ "objective", char, tostring(uiMapId), band, "0/31/20", objType }, ":"), mean, n)
     end
-    typed("monster", (Lr.ModelKillSeconds(0, false) + Lr.SEARCH) * f)
+    typed("monster", Lr.ModelKillSeconds(0, false) * f) -- full-cycle kill prior, walk and search included
     typed("object", Lr.MODEL_ACTION.object * f)
     return cells
 end

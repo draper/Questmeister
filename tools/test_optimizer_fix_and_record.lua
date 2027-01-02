@@ -813,5 +813,65 @@ do
         "corrupt save: stray hours are removed from a kill cell while death cells keep their hours")
 end
 
+-- Off-prior kill samples and invalid saved sample counts
+do
+    local E, Lr, R = QM.Logic.Estimate, QM.Logic.Learn, QM.Data.Rates
+    local prior = Lr.ModelKillSeconds(0, false)
+    local expectedOne = { [30] = 39.230769, [48] = 40.615385, [60] = 41.538462 }
+    local baseFarm = E.FarmRate(20, false, { level = 20, cells = {}, rested = 0 })
+    for _, sample in ipairs({ 30, 48, 60 }) do
+        local previous = prior
+        local gradual = true
+        local oneFarm
+        for _, n in ipairs({ 1, 3, 12, 48 }) do
+            local cells = { ["kill:+0:normal"] = { key = "kill:+0:normal", n = n, mean = sample, m2 = 0 } }
+            local k = Lr.Kill(cells, 0, false)
+            local want = (n * sample + 12 * prior) / (n + 12)
+            local moved = (sample < prior) and k.value < previous or (sample > prior) and k.value > previous
+            local between = k.value >= math.min(prior, sample) and k.value <= math.max(prior, sample)
+            if not (near(k.value, want) and moved and between) then gradual = false end
+            if n == 1 then
+                oneFarm = E.FarmRate(20, false, { level = 20, cells = cells, rested = 0 })
+                if not near(k.value, expectedOne[sample]) then gradual = false end
+                if math.abs(k.value - prior) >= math.abs(sample - prior) / 5 then gradual = false end
+            end
+            previous = k.value
+        end
+        local farmMoved = (sample < prior) and oneFarm > baseFarm or (sample > prior) and oneFarm < baseFarm
+        ok(gradual and farmMoved,
+            "kill speed: one sample at " .. sample .. " s moves gradually from 40 s, and more samples move further toward it")
+    end
+
+    local bad = {
+        { label = "-1", value = -1 }, { label = "-12", value = -12 },
+        { label = "NaN", value = 0 / 0 }, { label = "infinity", value = math.huge },
+        { label = "negative infinity", value = -math.huge }, { label = "text", value = "garbage" },
+        { label = "negative text", value = "-3" }, { label = "table", value = {} },
+        { label = "boolean", value = true },
+    }
+    local function finite(x) return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge end
+    local evs = {
+        { type = "kill", t = 10, cycleSeconds = 30, mobLevel = 20, level = 20, rank = "normal" },
+        { type = "kill", t = 40, cycleSeconds = 30, mobLevel = 20, level = 20, rank = "normal" },
+    }
+    for _, b in ipairs(bad) do
+        local function cell() return { key = "kill:+0:normal", n = b.value, mean = 40, m2 = 0 } end
+        local key = "kill:+0:normal"
+        local okLoad, loaded = pcall(R.FromEvents, {}, { [key] = cell() }, nil)
+        local okFeed, fed = pcall(R.FromEvents, evs, { [key] = cell() }, nil)
+        local lc = okLoad and loaded.cells[key]
+        local fc = okFeed and fed.cells[key]
+        local okDirect, direct = pcall(E.FarmRate, 20, false, { level = 20, cells = { [key] = cell() }, rested = 0 })
+        local okAdd, added = pcall(R.Add, { [key] = cell() }, key, 30)
+        local loadFarm = lc and E.FarmRate(20, false, { level = 20, cells = Lr.Cells(R.List(loaded.cells)), rested = 0 })
+        local feedFarm = fc and E.FarmRate(20, false, { level = 20, cells = Lr.Cells(R.List(fed.cells)), rested = 0 })
+        ok(okLoad and okFeed and lc and fc and lc.n == 0 and fc.n == 2 and near(fc.mean, 30)
+           and near(loadFarm, baseFarm) and finite(feedFarm)
+           and okDirect and near(direct, baseFarm)
+           and okAdd and added.n == 1 and near(added.mean, 30),
+           "corrupt save: n = " .. b.label .. " is ignored and FarmRate stays a finite number")
+    end
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

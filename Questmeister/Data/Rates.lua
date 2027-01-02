@@ -80,13 +80,22 @@ function R.Cell(cells, key)
     return c
 end
 
+local function finite(v)
+    local x = tonumber(v)
+    if x and x == x and x ~= math.huge and x ~= -math.huge then return x end
+    return nil
+end
+
 -- One measured value (Welford update).
 function R.Add(cells, key, value)
     if type(value) ~= "number" or value ~= value then return nil end
     local c = R.Cell(cells, key)
-    c.n = tonumber(c.n) or 0
-    c.mean = tonumber(c.mean) or 0
-    c.m2 = tonumber(c.m2) or 0
+    local n = finite(c.n)
+    local mean = finite(c.mean)
+    c.n = (n and n >= 0 and mean) and n or 0
+    c.mean = mean or 0
+    local m2 = finite(c.m2)
+    c.m2 = (c.n > 0 or n == 0) and m2 and m2 >= 0 and m2 or 0
     c.n = c.n + 1
     local d = value - c.mean
     c.mean = c.mean + d / c.n
@@ -157,7 +166,8 @@ end
 
 -- A saved cell is usable only when its counters are numbers. Missing or non-numeric n is
 -- repaired to 0 when the mean is still a number (the cell then counts as empty); otherwise
--- the cell is dropped. A missing m2 is repaired to 0. Death cells need numeric hours.
+-- the cell is dropped. Negative or non-finite n is repaired the same way. A missing m2 is
+-- repaired to 0. Death cells need numeric hours.
 local function repairCell(c)
     if type(c) ~= "table" then return nil end
     local copy = {}
@@ -167,17 +177,21 @@ local function repairCell(c)
         if not hours then return nil end
         copy.hours = hours
         copy.count = tonumber(copy.count) or 0
-        if copy.n ~= nil then copy.n = tonumber(copy.n) end
+        if copy.n ~= nil then
+            copy.n = finite(copy.n)
+            if copy.n and copy.n < 0 then copy.n = 0 end
+        end
         if copy.m2 ~= nil then copy.m2 = tonumber(copy.m2) end
         if copy.mean ~= nil then copy.mean = tonumber(copy.mean) end
         return copy
     end
-    local n = tonumber(copy.n)
-    local mean = tonumber(copy.mean)
+    local n = finite(copy.n)
+    local mean = finite(copy.mean)
     if not mean then return nil end
     copy.mean = mean
-    copy.n = n or 0
-    copy.m2 = tonumber(copy.m2) or 0
+    copy.n = (n and n >= 0) and n or 0
+    local m2 = finite(copy.m2)
+    copy.m2 = (copy.n > 0 and m2 and m2 >= 0) and m2 or 0
     return copy
 end
 
