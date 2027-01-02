@@ -164,6 +164,7 @@ function D.Start(env)
 
     on("RatesRead", function(q)
         local R = QM.Data.Rates
+        if type(R.FlushFarm) == "function" then R.FlushFarm(D.rates) end
         local cells = D.rates.cells
         local out = {}
         if q and type(q.keys) == "table" then

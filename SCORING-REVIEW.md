@@ -405,7 +405,7 @@ saves. Saves compacted after farming tracking began keep their stored farming to
 | S14 in-log open kill: Smelly | 180 | 215 | 209.9 |
 | S15 in-log open kill: Luthur People's Militia | 134 | 119 | none logged |
 
-## Round 12: per-character calibration gate
+## Round 12: per-character calibration gate (superseded by round 13 where they differ)
 
 Farming uses a character's active fraction only when that character has at least three qualifying
 farming sessions and the model, evaluated at each logged player level and mob level, is within
@@ -489,3 +489,43 @@ Raceway 1-4; solo break-evens are 2979, 2789, 2711, 2762 and 2932 XP.
 | S13 open loot partial: Luthur | 121 | 142 | 142.3 | WAIT_SHARE | none |
 | S14 in-log open kill: Smelly | 180 | 249 | 221 | active fraction | 209.9 |
 | S15 in-log open kill: Luthur People's Militia | 124 | 143 | 142.6 | WAIT_SHARE | none |
+
+## Round 13: stable per-character calibration
+
+The calibration gate is deterministic. A character needs at least four qualifying farming
+sessions. The full fit and every leave-one-out fit must be within ±10% of the logged kill-only
+rate. Each fit recomputes the shrunk active fraction from its sessions and evaluates each logged
+player and mob level using the same kill time that FarmRate and Estimate.Work apply. The first
+kill of each chain is excluded from logged XP. If any check fails, the character uses WAIT_SHARE.
+
+Measured kill time shrinks toward the model kill time by n / (n + 12) and is clamped to
+0.7–1.5 times the model. These are the existing Learn.Blend bounds, so farming and quest kill
+estimates agree and a single unusually fast or slow sample cannot dominate a recommendation.
+Spawn spacing adjusts the model through Learn.Kill. As before, the gate uses default spacing
+because individual farming sessions do not store a farm spot's spacing; FarmRate applies the
+spacing of the farm spot.
+
+Each stored farming cell keeps one record per session. XP and time are stored only together.
+A session without usable calibration adds neither. When a character has older totals without
+per-session calibration, the next session with calibration starts that character's farming
+totals again, so the numerator and denominator cover the same sessions.
+
+Combined logs through Dec 31 2026, candidate active-fraction predictions:
+
+| Character | Sessions | Full fit | Leave-one-out errors | Gate result |
+|---|---:|---:|---|---|
+| Knore | 3 | -8.37% | -8.88%, -4.54%, -13.38% (offline only) | WAIT_SHARE |
+| Smelly | 5 | +2.14% | +6.03%, +2.94%, +28.53%, -3.56%, -13.18% | WAIT_SHARE |
+| Prissy | 1 | -17.30% | - | WAIT_SHARE |
+
+No character currently passes. Calibration turns on automatically for a character once its
+logged farming sessions meet the gate. In-chain error remains informational: the gate checks
+the whole-session rate that FarmRate applies, where a kill-speed error and a fraction error can
+partly offset each other.
+
+tools/farm_robustness.lua is an offline QA tool. It reports sensitivity to kill time and KILL_K
+and a bootstrap with a fixed seed. The addon does not run the bootstrap.
+
+On both the December 28 log and the combined logs, S01–S15 now produce the same plans, baselines
+and picks as 38fd49d. The level 30 hub also matches 38fd49d: 268.13 XP/min for Knore, Smelly and
+Prissy on the combined logs, with Raceway 1–4 selected.

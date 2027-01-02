@@ -214,13 +214,13 @@ do
         return chainXp / 19, frac, (sessionXp - chainXp) / 2
     end
 
-    local xp, frac, startXp = xpFor(3)
-    local ev = sessions("A", 3, xp, startXp)
+    local xp, frac, startXp = xpFor(4)
+    local ev = sessions("A", 4, xp, startXp)
     local st = R.FromEvents(ev)
     local cal = Lr.FarmCalibration(st.cells, "A", E.MobXp)
-    ok(cal.sessions == 3 and cal.pass, "a character with three sessions within 10% passes calibration")
+    ok(cal.sessions == 4 and cal.pass and cal.leaveOneOut and #cal.leaveOneOut == 4, "a character with four consistent sessions within 10% passes calibration")
     local c = st.cells["farmactive:A"]
-    ok(c.cal and near(c.cal.xp, 57 * xp) and near(c.cal.chainXp, 57 * xp),
+    ok(c.cal and near(c.cal.xp, 76 * xp) and near(c.cal.chainXp, 76 * xp),
         "calibration counts kill XP only and excludes quest turn-in XP")
     local withChar, kc = E.FarmRate(29, false, { level = 30, cells = st.cells, rested = 0, who = { char = "A" } })
     ok(near(withChar, per / (kc.value / frac) * 60, 1e-6),
@@ -239,11 +239,17 @@ do
         "a character with one farming session counts as no-data and uses WAIT_SHARE")
     ok(not Lr.FarmCalibration(two.cells, "A", E.MobXp).pass and waitRate(two.cells),
         "a character with two farming sessions uses WAIT_SHARE")
-    local off = R.FromEvents(sessions("A", 3, xp * 1.5, startXp * 1.5))
+    local xp3, _, start3 = xpFor(3)
+    local three = R.FromEvents(sessions("A", 3, xp3, start3))
+    local threeFit = Lr.FarmSessionCheck(three.cells, three.cells["farmactive:A"].cal.entries, E.MobXp, "A")
+    ok(threeFit and math.abs(threeFit.error) <= 0.10
+        and not Lr.FarmCalibration(three.cells, "A", E.MobXp).pass and waitRate(three.cells),
+        "a character with three sessions within 10% fails calibration and uses WAIT_SHARE")
+    local off = R.FromEvents(sessions("A", 4, xp * 1.5, startXp * 1.5))
     ok(not Lr.FarmCalibration(off.cells, "A", E.MobXp).pass and waitRate(off.cells),
         "a character whose rate is more than 10% off uses WAIT_SHARE")
 
-    local other = R.FromEvents(sessions("B", 3, xp * 1.5, startXp * 1.5))
+    local other = R.FromEvents(sessions("B", 4, xp * 1.5, startXp * 1.5))
     for k, cell in pairs(other.cells) do
         if k == "farmactive:B" then st.cells[k] = cell end
     end
@@ -255,11 +261,11 @@ do
     ok(near(anonymous, per / (anonymousKill.value / (1 - E.WAIT_SHARE)) * 60, 1e-6),
         "FarmRate without a character uses WAIT_SHARE")
 
-    local totalXp = 57 * xp
-    local rested = R.FromEvents(sessions("A", 3, xp, startXp, 2))
+    local totalXp = 76 * xp
+    local rested = R.FromEvents(sessions("A", 4, xp, startXp, 2))
     ok(near(rested.cells["farmactive:A"].cal.xp, totalXp), "calibration removes the rested bonus from kill XP")
 
-    local delayed = sessions("A", 3, xp, startXp)
+    local delayed = sessions("A", 4, xp, startXp)
     local live = R.NewState()
     for _, e in ipairs(delayed) do
         local saved = e.xp
@@ -290,13 +296,13 @@ do
 end
 
 
--- M1: 3 sessions, each 5 chains of 5 kills, spaced at the full-cycle kill prior.
+-- M1: 4 sessions, each 5 chains of 5 kills, spaced at the full-cycle kill prior.
 do
     -- Tess's repro spaces kills at 44.36 s and records that cycle, so Learn.Kill blends toward it.
     local kSecs = 44.36
     local xp = E.MobXp(30, 30, false)
     local evs, t = {}, 1000
-    for _ = 1, 3 do
+    for _ = 1, 4 do
         for _ = 1, 5 do
             for k = 0, 4 do
                 evs[#evs + 1] = { type = "kill", t = t + k * kSecs, char = "M1-", level = 30, mobLevel = 30,
@@ -315,10 +321,11 @@ do
     -- the kill rate times the chain share. The gate checks the shrunk fraction that is applied.
     local raw = c.chain / c.span
     local applied = E.FarmRate(30, false, { level = 30, cells = st.cells, rested = 0, who = { char = "M1-" } })
-    ok(cal.sessions == 3 and cal.pass and math.abs(cal.inChainError) <= 0.01
-        and near(c.cal.xp, 3 * 5 * 4 * xp) and near(cal.logged, xp / kSecs * 60 * raw)
-        and near(cal.model, xp / kSecs * 60 * cal.fraction) and near(applied, cal.model),
-        string.format("exact-speed 3x5x5 farming excludes chain-start XP and checks the shrunk fraction (%.2f%%, %.2f%%)",
+    local expectedKill = Lr.Kill(st.cells, 0, false).value
+    ok(cal.sessions == 4 and cal.pass and math.abs(cal.error) <= 0.10
+        and near(c.cal.xp, 4 * 5 * 4 * xp) and near(cal.logged, xp / kSecs * 60 * raw)
+        and near(cal.model, xp / expectedKill * 60 * cal.fraction) and near(applied, cal.model),
+        string.format("exact-speed 4x5x5 farming excludes chain-start XP and checks the shrunk fraction (%.2f%%, %.2f%%)",
             (cal.inChainError or 0) * 100, (cal.error or 0) * 100))
 end
 
@@ -417,7 +424,7 @@ do
         { mob = 29, secs = 32, chains = 2 },
         { mob = 30, secs = 50, chains = 2 },
     }
-    for _ = 1, 3 do
+    for _ = 1, 4 do
         for _, g in ipairs(groups) do
             for _ = 1, g.chains do
                 for k = 0, 5 do
@@ -440,7 +447,7 @@ do
     local total, weights = 0, 0
     for _, m in pairs(c.cal.mobs) do
         local k = Lr.Kill(st.cells, m.mob - m.level, false)
-        total = total + E.MobXp(m.mob, m.level, false) / k.measured * 60 * frac * m.weighted
+        total = total + E.MobXp(m.mob, m.level, false) / k.value * 60 * frac * m.weighted
         weights = weights + m.weighted
     end
     local expected = total / weights
@@ -449,14 +456,16 @@ do
         local cell = copy["farmactive:Eq-"]
         local sessionXp = expected * cell.span / 60 / factor
         cell.cal.xp, cell.cal.chainXp = sessionXp, sessionXp
+        for _, e in ipairs(cell.cal.entries) do
+            e.xp, e.chainXp = sessionXp / #cell.cal.entries, sessionXp / #cell.cal.entries
+        end
         return copy
     end
     local cells = at(1)
     local cal = Lr.FarmCalibration(cells, "Eq-", E.MobXp)
     local applied, w = 0, 0
     for _, m in pairs(cells["farmactive:Eq-"].cal.mobs) do
-        local rate = E.FarmRate(m.mob, false, { level = m.level, cells = cells, rested = 0, who = { char = "Eq-" } },
-            { spawnSpacingYards = 40 })
+        local rate = E.FarmRate(m.mob, false, { level = m.level, cells = cells, rested = 0, who = { char = "Eq-" } })
         applied = applied + rate * m.weighted
         w = w + m.weighted
     end
@@ -479,6 +488,305 @@ do
         if not Lr.FarmCalibration(at(factor), "Eq-", E.MobXp).pass then fallback = false end
     end
     ok(fallback, "applied farming rate outside 10% in either direction falls back to WAIT_SHARE")
+end
+
+-- Regression checks for calibrated kill time, consistent session totals, and leave-one-out stability.
+do
+    local function session(char, index, xp)
+        local ev, start = {}, 1000 + (index - 1) * 3000
+        for i = 0, 20 do
+            ev[#ev + 1] = { type = "kill", t = start + i * 50, char = char, level = 30, mobLevel = 30,
+                xp = xp, rested = 0, uiMapId = 1443 }
+        end
+        ev[#ev + 1] = { type = "logout", t = start + 1050, char = char }
+        return ev
+    end
+    local function feed(st, ev)
+        for _, e in ipairs(ev) do R.Feed(st, e) end
+        return st
+    end
+    local per = E.MobXp(30, 30, false)
+    local function matchingXp(count)
+        local frac = (count + Lr.ACTIVE_K * Lr.ACTIVE_PRIOR) / (count + Lr.ACTIVE_K)
+        return per / Lr.Kill({}, 0, false).value * 50 * frac
+    end
+    local function calibrated(char, count, st)
+        st = st or R.NewState()
+        count = count or 4
+        for j = 1, count do feed(st, session(char, j, matchingXp(count))) end
+        return st
+    end
+    local function gate(st, char)
+        return Lr.FarmCalibration(Lr.Cells(R.List(st.cells)), char, E.MobXp)
+    end
+    local function farm(st, char, mob, spacing)
+        return E.FarmRate(mob or 30, false, { level = 30, cells = Lr.Cells(R.List(st.cells)), rested = 0,
+            who = { char = char } }, spacing and { spawnSpacingYards = spacing } or nil)
+    end
+    local function consistent(st, char)
+        local c = st.cells["farmactive:" .. char]
+        if not c or not c.cal or type(c.cal.entries) ~= "table" or #c.cal.entries ~= c.sessions then return false end
+        local xp, chainXp, chain, span = 0, 0, 0, 0
+        for _, e in ipairs(c.cal.entries) do
+            xp, chainXp, chain, span = xp + e.xp, chainXp + e.chainXp, chain + e.chain, span + e.span
+        end
+        return near(xp, c.cal.xp, 1e-5) and near(chainXp, c.cal.chainXp, 1e-5)
+            and near(chain, c.chain, 1e-5) and near(span, c.span, 1e-5)
+    end
+
+    local function setXp(st, char, factors)
+        local c = st.cells["farmactive:" .. char]
+        c.cal.xp, c.cal.chainXp = 0, 0
+        for i, e in ipairs(c.cal.entries) do
+            e.xp = matchingXp(#c.cal.entries) * 20 * factors[i]
+            e.chainXp = e.xp
+            c.cal.xp = c.cal.xp + e.xp
+            c.cal.chainXp = c.cal.chainXp + e.chainXp
+        end
+    end
+
+    local unstable = calibrated("G-", 4)
+    local actual = Lr.Kill({}, 0, false).value / Lr.Kill(unstable.cells, 0, false).value
+    setXp(unstable, "G-", { 0.93 * actual, 0.93 * actual, 0.93 * actual, 1.45 * actual })
+    local g = gate(unstable, "G-")
+    local outside = false
+    for _, err in ipairs(g.leaveOneOut or {}) do
+        if math.abs(err) > 0.10 then outside = true end
+    end
+    local unstableRate, uk = farm(unstable, "G-")
+    ok(g.sessions == 4 and g.error and math.abs(g.error) <= 0.10 and #g.leaveOneOut == 4 and outside
+        and not g.pass and near(unstableRate, per / (uk.value / (1 - E.WAIT_SHARE)) * 60, 1e-6),
+        "four sessions fail calibration when one leave-one-out fit is outside 10%")
+    local again = gate(unstable, "G-")
+    local deterministic = again.pass == g.pass and again.leaveOneOut and #again.leaveOneOut == 4
+    for i = 1, 4 do
+        if not g.leaveOneOut or not again.leaveOneOut or again.leaveOneOut[i] ~= g.leaveOneOut[i] then deterministic = false end
+    end
+    ok(deterministic, "repeated calibration gives the same leave-one-out results")
+
+    -- Each leave-one-out fit recomputes the shrunk fraction from the remaining sessions.
+    local varied = calibrated("V-", 4)
+    local vc = varied.cells["farmactive:V-"]
+    local first = vc.cal.entries[1]
+    -- Make one session less active by extending its span and its weights.
+    first.span = first.span + 300
+    vc.span = vc.span + 300
+    for k, m in pairs(first.mobs) do
+        local before = m.weighted
+        m.weighted = m.secs * first.span / first.chain
+        vc.cal.mobs[k].weighted = vc.cal.mobs[k].weighted + m.weighted - before
+    end
+    local vg = gate(varied, "V-")
+    local looOk = vg.leaveOneOut and #vg.leaveOneOut == 4 and consistent(varied, "V-")
+    for i = 1, 4 do
+        local chain, span, xp, weighted = 0, 0, 0, 0
+        for j, e in ipairs(vc.cal.entries) do
+            if j ~= i then
+                chain, span, xp = chain + e.chain, span + e.span, xp + e.xp
+                for _, m in pairs(e.mobs) do weighted = weighted + m.weighted end
+            end
+        end
+        local f = (3 * (chain / span) + Lr.ACTIVE_K * Lr.ACTIVE_PRIOR) / (3 + Lr.ACTIVE_K)
+        local expected = (per / Lr.Kill(varied.cells, 0, false).value * f * 60) / (xp / span * 60) - 1
+        if not looOk or weighted <= 0 or not near(vg.leaveOneOut[i], expected, 1e-6) then looOk = false end
+    end
+    ok(looOk, "each leave-one-out fit uses the shrunk fraction and kill time of the remaining sessions")
+
+    for _, sample in ipairs({ 0.1, 4 }) do
+        local st = calibrated("H-", 4)
+        local key = Lr.KillKey(2, false)
+        st.cells[key] = { key = key, n = 1, mean = sample, m2 = 0 }
+        local model = Lr.ModelKillSeconds(2, false)
+        local shrunk = (sample + 12 * model) / 13
+        local cal = gate(st, "H-")
+        local rate, k = farm(st, "H-", 32)
+        local xp32 = E.MobXp(32, 30, false)
+        ok(cal.pass and near(k.value, shrunk) and near(rate, xp32 / shrunk * cal.fraction * 60, 1e-6)
+            and rate <= xp32 / (0.7 * model) * cal.fraction * 60
+            and rate < xp32 / model * 60 * 1.1,
+            string.format("a single %.1f s kill sample gives a shrunk and sane calibrated FarmRate (%.2f XP/min)", sample, rate))
+
+        -- The same sample is used by the gate when that mob level is part of the farming sessions.
+        local st2 = calibrated("H-", 4)
+        local c = st2.cells["farmactive:H-"]
+        st2.cells[Lr.KillKey(0, false)] = { key = Lr.KillKey(0, false), n = 1, mean = sample, m2 = 0 }
+        local even = Lr.ModelKillSeconds(0, false)
+        local evenShrunk = (sample + 12 * even) / 13
+        local frac = Lr.ActiveFraction(st2.cells, "H-")
+        local expected = per / evenShrunk * frac * 60
+        local total = expected * c.span / 60
+        c.cal.xp, c.cal.chainXp = total, total
+        for _, e in ipairs(c.cal.entries) do e.xp, e.chainXp = total / 4, total / 4 end
+        local cal2 = gate(st2, "H-")
+        ok(cal2.pass and near(cal2.model, expected, 1e-6) and near(farm(st2, "H-"), expected, 1e-6),
+            string.format("the calibration gate uses the same shrunk kill time for a single %.1f s sample", sample))
+
+        st.cells[key] = { key = key, n = 1000, mean = sample, m2 = 0 }
+        local clamped, ck = farm(st, "H-", 32)
+        ok(gate(st, "H-").pass and near(ck.value, 0.7 * model)
+            and near(clamped, xp32 / (0.7 * model) * cal.fraction * 60, 1e-6),
+            string.format("many %.1f s kill samples clamp calibrated FarmRate at 0.7 times the model", sample))
+
+        local nearRate = farm(st, "H-", 32, 10)
+        local farRate = farm(st, "H-", 32, 200)
+        st.cells[key] = { key = key, n = 1, mean = sample, m2 = 0 }
+        local spaced, sk = farm(st, "H-", 32, 200)
+        local spacedModel = math.max(1, model + E.SearchSeconds({ spawnSpacingYards = 200 }) - Lr.SEARCH)
+        ok(gate(st, "H-").pass and nearRate > farRate
+            and near(sk.value, (sample + 12 * spacedModel) / 13)
+            and near(spaced, xp32 / sk.value * cal.fraction * 60, 1e-6),
+            string.format("calibrated FarmRate accounts for spawn spacing after a %.1f s sample", sample))
+    end
+    do
+        local st = calibrated("H-", 4)
+        st.cells[Lr.KillKey(2, false)] = { key = Lr.KillKey(2, false), n = 1000, mean = 500, m2 = 0 }
+        local rate, k = farm(st, "H-", 32)
+        local cal = gate(st, "H-")
+        ok(cal.pass and near(k.value, 1.5 * Lr.ModelKillSeconds(2, false))
+            and near(rate, E.MobXp(32, 30, false) / k.value * cal.fraction * 60, 1e-6),
+            "very slow kill samples clamp calibrated FarmRate at 1.5 times the model")
+    end
+
+    -- Older totals without calibration are replaced by the sessions that do have calibration.
+    local legacy = {
+        ["farmactive:M-"] = { key = "farmactive:M-", sessions = 3, span = 3000, chain = 2250 },
+    }
+    local mixed = R.FromEvents({}, legacy, { farmOpen = {} })
+    calibrated("M-", 4, mixed)
+    local mc = mixed.cells["farmactive:M-"]
+    local mg = gate(mixed, "M-")
+    local mx = 4 * 20 * matchingXp(4)
+    ok(mc.sessions == 4 and near(mc.span, 4000) and near(mc.chain, 4000) and near(mc.cal.xp, mx, 1e-5)
+        and consistent(mixed, "M-") and mg.pass and near(mg.logged, mx / 4000 * 60, 1e-5),
+        "calibration numerator and denominator use the identical sessions after older uncalibrated totals")
+
+    -- A carried session with missing or corrupt calibration adds neither XP nor time.
+    for index, bad in ipairs({ false, { xp = math.huge, chainXp = 1, mobs = {} } }) do
+        local base = calibrated("C-", 4)
+        local open = { chains = { { first = 20000, last = 21000, kills = 25, secs = 1000 } }, kills = 25 }
+        if bad then open.cal = bad end
+        local st = R.FromEvents({ { type = "logout", t = 21100, char = "C-" } }, base.cells,
+            { farmOpen = { ["C-"] = open } })
+        local c = st.cells["farmactive:C-"]
+        local cal = gate(st, "C-")
+        ok(c.sessions == 4 and near(c.span, 4000) and near(c.chain, 4000) and near(c.cal.xp, mx, 1e-5)
+            and consistent(st, "C-") and cal.pass and near(cal.logged, c.cal.xp / c.span * 60, 1e-5),
+            "a carried session without usable calibration adds no time or XP (" .. index .. ")")
+    end
+    do
+        local st = calibrated("C-", 4)
+        local bad = session("C-", 5, 100)
+        bad[5].xp = math.huge
+        feed(st, bad)
+        -- Invalid event XP is treated like any other invalid XP value, consistently across both totals.
+        local c = st.cells["farmactive:C-"]
+        ok(consistent(st, "C-") and near(c.cal.xp, mx + 19 * 100, 1e-5),
+            "invalid kill XP keeps calibration numerator and denominator on the same sessions")
+
+        local saved = R.CopyCells(calibrated("C-", 4).cells)
+        saved["farmactive:C-"].span = saved["farmactive:C-"].span + 1000
+        saved["farmactive:C-"].sessions = 5
+        saved["farmactive:C-"].chain = saved["farmactive:C-"].chain + 1000
+        ok(not Lr.FarmCalibration(saved, "C-", E.MobXp).pass,
+            "previously saved totals that mix different session sets do not pass calibration")
+    end
+
+    -- Delayed XP updates the stored session and does not leak into the next or previous session.
+    do
+        local st = R.NewState()
+        local one = session("D-", 1, matchingXp(4))
+        local last = one[21]
+        local finalXp = last.xp
+        last.xp = nil
+        feed(st, one)
+        last.xp = finalXp
+        R.FlushFarm(st)
+        local c = st.cells["farmactive:D-"]
+        local firstGood = consistent(st, "D-") and near(c.cal.entries[1].xp, finalXp * 20, 1e-5)
+
+        local two = session("D-", 2, matchingXp(4))
+        local restored
+        for i, e in ipairs(two) do
+            local before = e.xp
+            if e.type == "kill" then e.xp = nil end
+            R.Feed(st, e)
+            if e.type == "kill" then e.xp = before end
+            if i == 2 then
+                R.FlushFarm(st)
+                restored = near(c.cal.entries[1].xp, finalXp * 20, 1e-5)
+            end
+        end
+        R.FlushFarm(st)
+        ok(firstGood and restored and consistent(st, "D-") and near(c.cal.entries[1].xp, finalXp * 20, 1e-5)
+            and near(c.cal.entries[2].xp, matchingXp(4) * 20, 1e-5),
+            "delayed XP is added only to the stored session of that kill")
+
+        local store = H.Attach({ events = {} })
+        for j = 1, 4 do
+            for _, e in ipairs(session("P-", j, matchingXp(4))) do store.events[#store.events + 1] = e end
+        end
+        H.Compact(store, 30, R)
+        local rebuilt = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+        ok(consistent(rebuilt, "P-") and gate(rebuilt, "P-").pass,
+            "compaction preserves the individual sessions used by leave-one-out checks")
+    end
+
+    do
+        local ev = { { type = "kill", t = "bad", char = "S-" } }
+        -- Two legacy positions: the invalid event and the vendor event.
+        ev[#ev + 1] = { type = "vendor", t = 1, char = "S-" }
+        for _, e in ipairs(session("S-", 1, 100)) do ev[#ev + 1] = e end
+        local st = R.FromEvents(ev, {}, { farmOpen = {}, farmSkip = 2 })
+        local c = st.cells["farmactive:S-"]
+        ok(c and c.sessions == 1 and near(c.span, 1000) and (st.farmSkip or 0) == 0,
+            "skipping earlier farming events counts an event with an invalid timestamp")
+    end
+
+    do
+        local store = { events = {} }
+        local ev = session("R-", 1, 100)
+        local last = ev[21]
+        last.xp = nil
+        store.events = ev
+        QM.Data.Port.Start({ store = store })
+        local logic = QM.Bus.Port("Logic")
+        local got
+        local token = logic.Subscribe("RatesLoaded", function(m) got = m end)
+        last.xp = 100
+        logic.Publish("RatesRead", {})
+        local c = got and Lr.Cells(got.cells)["farmactive:R-"]
+        ok(c and c.cal and near(c.cal.xp, 2000) and c.cal.entries and near(c.cal.entries[1].xp, 2000),
+            "reading rates includes kill XP received after the farming session ended")
+        if token then QM.Bus.Unsubscribe(token) end
+        QM.Data.Port.Stop()
+    end
+
+    local shipped = true
+    local toc = io.open(REPO .. "/Questmeister/Questmeister.toc", "r")
+    if toc then
+        for line in toc:lines() do
+            line = line:gsub("\r", "")
+            if line ~= "" and line:sub(1, 1) ~= "#" then
+                local name = line:gsub("\\", "/")
+                local f = io.open(REPO .. "/Questmeister/" .. name, "r")
+                if name:lower():find("farm_robustness", 1, true) then shipped = false end
+                if f then
+                    local content = f:read("*a"):lower()
+                    f:close()
+                    if content:find("bootstrap", 1, true) or content:find("farm_robustness", 1, true) then
+                        shipped = false
+                    end
+                end
+            end
+        end
+        toc:close()
+    else
+        shipped = false
+    end
+    ok(shipped, "the shipped addon does not include or run the bootstrap diagnostics")
+
+    ok(_G.farmNumber == nil and _G.farmTotals == nil and _G.copyFarmCal == nil,
+        "farming storage helpers are not global functions")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

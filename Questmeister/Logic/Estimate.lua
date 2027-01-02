@@ -688,7 +688,7 @@ end
 -- ------------------------------------------------------------------ mob farming
 
 -- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
--- A character with at least three qualifying farming sessions whose calibration passes uses its
+-- A character with at least four qualifying farming sessions whose calibration passes uses its
 -- farming active fraction. Everyone else uses WAIT_SHARE. Quest objective time keeps WAIT_SHARE.
 -- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
@@ -696,10 +696,10 @@ function Estimate.FarmRate(M, elite, ctx, o)
     local search = o and Estimate.SearchSeconds(o) or nil
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
-    -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
-    -- Only a character whose calibration passes uses its shrunk active fraction, with the same
-    -- measured kill time that the calibration gate checks. No-data and uncalibrated characters
-    -- use WAIT_SHARE.
+    -- toward the full-cycle kill prior, adjusted for spawn spacing, by n / (n + KILL_K), and
+    -- clamps it to Learn.MIN-Learn.MAX. The calibration gate uses this same kill time.
+    -- Only a character whose calibration passes uses its shrunk active fraction. No-data and
+    -- uncalibrated characters use WAIT_SHARE.
     local sec = k.value
     local frac = 1 - Estimate.WAIT_SHARE
     local char = ctx.who and ctx.who.char

@@ -243,7 +243,7 @@ R.FARM_PREFIX = "farmactive:"
 
 local function farmKey(char) return R.FARM_PREFIX .. tostring(char) end
 
-function farmNumber(v)
+farmNumber = function(v)
     if type(v) == "number" then
         if v == v and v ~= math.huge and v ~= -math.huge then return v end
         return nil
@@ -254,7 +254,7 @@ function farmNumber(v)
 end
 
 -- A stored farming total is usable only with a positive session count and positive times.
-function farmTotals(c)
+farmTotals = function(c)
     if type(c) ~= "table" then return nil end
     local sessions = farmNumber(c.sessions)
     local chain = farmNumber(c.chain)
@@ -274,13 +274,11 @@ local function killBaseXp(ev)
 end
 
 -- Per-mob chain time and kill-only XP used to check a character's calibration.
-function copyFarmCal(src)
-    if type(src) ~= "table" or type(src.mobs) ~= "table" then return nil end
-    local xp, chainXp = farmNumber(src.xp), farmNumber(src.chainXp)
-    if not xp or not chainXp or xp < 0 or chainXp < 0 or chainXp > xp + 0.001 then return nil end
+local function copyFarmMobs(src)
+    if type(src) ~= "table" then return nil end
     local mobs = {}
     local n = 0
-    for k, m in pairs(src.mobs) do
+    for k, m in pairs(src) do
         n = n + 1
         if n > 2000 or type(k) ~= "string" or type(m) ~= "table" then return nil end
         local level, mob = farmNumber(m.level), farmNumber(m.mob)
@@ -290,7 +288,41 @@ function copyFarmCal(src)
         end
         mobs[k] = { level = level, mob = mob, elite = m.elite == true, secs = secs, weighted = weighted }
     end
-    return { xp = xp, chainXp = chainXp, mobs = mobs }
+    return mobs
+end
+
+local function farmPair(src)
+    local xp, chainXp = farmNumber(src.xp), farmNumber(src.chainXp)
+    if not xp or not chainXp or xp < 0 or chainXp < 0 or chainXp > xp + 0.001 then return nil end
+    return xp, chainXp
+end
+
+copyFarmCal = function(src)
+    if type(src) ~= "table" or type(src.mobs) ~= "table" then return nil end
+    local xp, chainXp = farmPair(src)
+    if not xp then return nil end
+    local mobs = copyFarmMobs(src.mobs)
+    if not mobs then return nil end
+    local out = { xp = xp, chainXp = chainXp, mobs = mobs }
+    -- Individual sessions are needed for the leave-one-out checks. A bad list disables those
+    -- checks without discarding the farming cell.
+    if type(src.entries) == "table" then
+        local entries = {}
+        local valid = true
+        for i, e in ipairs(src.entries) do
+            if type(e) ~= "table" then valid = false break end
+            local ex, ec = farmPair(e)
+            local ch, sp = farmNumber(e.chain), farmNumber(e.span)
+            local em = copyFarmMobs(e.mobs)
+            if not ex or not ch or not sp or not em or ch < 0 or sp <= 0 or ch > sp * 1.001 then
+                valid = false
+                break
+            end
+            entries[i] = { xp = ex, chainXp = ec, chain = ch, span = sp, mobs = em }
+        end
+        if valid then out.entries = entries end
+    end
+    return out
 end
 
 -- XP can arrive shortly after the kill is logged, and other events can be recorded in between.
@@ -308,6 +340,10 @@ local function flushFarm(state, who)
         if p.linked then
             p.cal.xp = p.cal.xp + delta
             p.cal.chainXp = p.cal.chainXp + delta
+            if p.entry then
+                p.entry.xp = p.entry.xp + delta
+                p.entry.chainXp = p.entry.chainXp + delta
+            end
         end
         p.counted = p.counted + delta
     end
@@ -319,6 +355,9 @@ function R.FlushFarm(state)
     for who in pairs(state.farmPending) do keys[#keys + 1] = who end
     for _, who in ipairs(keys) do flushFarm(state, who) end
 end
+
+-- Calibration tables created by this state can be extended without copying every earlier session.
+local ownedFarmCal = setmetatable({}, { __mode = "kv" })
 
 local function closeFarm(state, who)
     local open = state.farmOpen and state.farmOpen[who]
@@ -338,38 +377,50 @@ local function closeFarm(state, who)
     end
     if span >= R.FARM_MIN_SPAN and kills >= R.FARM_MIN_KILLS and span > 0 then
         local key = farmKey(who)
+        local pending = state.farmPending and state.farmPending[who]
+        local openCal = copyFarmCal(open.cal)
+        -- Only sessions with calibration data contribute XP or time to the stored totals.
+        if not openCal then
+            if pending and open.cal ~= nil and pending.cal == open.cal then state.farmPending[who] = nil end
+            return
+        end
         local c = state.cells[key]
         if not farmTotals(c) then
             c = { key = key, sessions = 0, chain = 0, span = 0 }
             state.cells[key] = c
         end
-        local priorCal = copyFarmCal(c.cal)
-        local openCal = copyFarmCal(open.cal)
-        if openCal and (c.sessions == 0 or priorCal or c.cal == nil) then
-            -- A session with no chained kills has no chain time. Keep earlier calibration and
-            -- add this session's span so later sessions can still be checked.
-            if priorCal or chain > 0 or c.sessions == 0 then
-                priorCal = priorCal or { xp = 0, chainXp = 0, mobs = {} }
-                priorCal.xp = priorCal.xp + openCal.xp
-                priorCal.chainXp = priorCal.chainXp + openCal.chainXp
-                if chain > 0 then
-                    for k, m in pairs(openCal.mobs) do
-                        local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
-                        t.secs = t.secs + m.secs
-                        t.weighted = t.weighted + m.secs * span / chain
-                        priorCal.mobs[k] = t
-                    end
-                else
-                    priorCal.gapSpan = (priorCal.gapSpan or 0) + span
-                end
-                c.cal = priorCal
-            end
-        elseif not openCal and priorCal then
-            c.cal = priorCal
+        local priorCal
+        if type(c.cal) == "table" and ownedFarmCal[c.cal] == state then
+            priorCal = c.cal
+        else
+            priorCal = copyFarmCal(c.cal)
         end
-        local pending = state.farmPending and state.farmPending[who]
+        -- Earlier totals without per-session calibration cannot be compared with new XP.
+        -- Start the farming totals again from the new sessions that have calibration data.
+        if not priorCal or type(priorCal.entries) ~= "table" or #priorCal.entries ~= c.sessions then
+            c.sessions, c.chain, c.span = 0, 0, 0
+            priorCal = { xp = 0, chainXp = 0, mobs = {}, entries = {} }
+        end
+        local entry = { xp = openCal.xp, chainXp = openCal.chainXp, chain = chain, span = span, mobs = {} }
+        priorCal.xp = priorCal.xp + openCal.xp
+        priorCal.chainXp = priorCal.chainXp + openCal.chainXp
+        -- A session with no chained kills contributes its span and has no per-mob chain time.
+        if chain > 0 then
+            for k, m in pairs(openCal.mobs) do
+                local w = m.secs * span / chain
+                entry.mobs[k] = { level = m.level, mob = m.mob, elite = m.elite, secs = m.secs, weighted = w }
+                local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
+                t.secs = t.secs + m.secs
+                t.weighted = t.weighted + w
+                priorCal.mobs[k] = t
+            end
+        end
+        priorCal.entries[#priorCal.entries + 1] = entry
+        c.cal = priorCal
+        ownedFarmCal[priorCal] = state
         if pending and pending.cal == open.cal then
-            if type(c.cal) == "table" then pending.cal = c.cal else state.farmPending[who] = nil end
+            pending.cal = c.cal
+            pending.entry = entry
         end
         c.sessions = c.sessions + 1
         c.chain = c.chain + chain
@@ -400,15 +451,7 @@ local function farmKill(state, ev, who)
     linked = linked and type(s.chains[#s.chains]) == "table"
     if type(s.cal) == "table" and type(s.cal.mobs) == "table" and type(s.cal.xp) == "number" and type(s.cal.chainXp) == "number" then
         local cal = s.cal
-        local x = ev.xp
-        if type(x) ~= "number" or x ~= x or x < 0 then x = killBaseXp(ev)
-        else
-            local rested = ev.rested
-            if type(rested) == "number" and rested > 0 then
-                if rested > x then rested = x end
-                x = x - rested / 2
-            end
-        end
+        local x = killBaseXp(ev)
         if linked then
             cal.xp = cal.xp + x
             cal.chainXp = cal.chainXp + x
@@ -438,6 +481,7 @@ local function farmKill(state, ev, who)
             state.farmPending[who] = pending
         end
         pending.ev, pending.cal, pending.counted, pending.linked = ev, cal, x, linked
+        pending.entry = nil
         pending.seenXp, pending.seenRested = nil, nil
     end
     if linked then
@@ -528,6 +572,12 @@ function R.NewState(archivedCells)
 end
 
 function R.Feed(state, ev)
+    -- Count every stored position, including an invalid event, as compaction does.
+    local skipFarm = false
+    if state.farmSkip and state.farmSkip > 0 then
+        state.farmSkip = state.farmSkip - 1
+        skipFarm = true
+    end
     if type(ev) ~= "table" or type(ev.t) ~= "number" then return end
     local cells, who = state.cells, ev.char or "?"
     state.lastKillMap = state.lastKillMap or {}
@@ -548,11 +598,6 @@ function R.Feed(state, ev)
         state.where[who] = here
     end
     local typ = ev.type
-    local skipFarm = false
-    if state.farmSkip and state.farmSkip > 0 then
-        state.farmSkip = state.farmSkip - 1
-        skipFarm = true
-    end
     if ev.char and not skipFarm then
         flushFarm(state, who)
         if typ == "kill" then

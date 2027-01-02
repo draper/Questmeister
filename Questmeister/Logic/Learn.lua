@@ -165,18 +165,15 @@ function Learn.ActiveFraction(cells, char)
     return shrunk, sessions, raw
 end
 
--- A character uses its active fraction only after at least three qualifying sessions and only
--- when the per-mob rate that FarmRate applies reproduces its logged kill-only rate over whole
--- farming sessions within 10%. Otherwise farming uses WAIT_SHARE.
-Learn.ACTIVE_MIN_SESSIONS = 3
+-- A character uses its active fraction only after at least four qualifying sessions and only
+-- when the per-mob rate that FarmRate applies reproduces its logged kill-only rate within 10%,
+-- for all sessions and with each single session left out. Otherwise farming uses WAIT_SHARE.
+Learn.ACTIVE_MIN_SESSIONS = 4
 Learn.ACTIVE_TOLERANCE = 0.10
 
--- Calibrated farming uses the measured full-cycle kill time when there are samples, or the
--- Learn.Kill estimate otherwise. The calibration gate and FarmRate share this value.
+-- FarmRate and the calibration gate use the same shrunk, clamped and spacing-adjusted kill time
+-- as Estimate.Work. Learn.Blend already applies KILL_K and the 0.7-1.5 bounds.
 function Learn.FarmKillSeconds(k)
-    if type(k.measured) == "number" and k.measured > 0 and (k.n or 0) > 0 then
-        return k.measured
-    end
     return k.value
 end
 
@@ -185,49 +182,123 @@ function Learn.FarmRateAt(k, mob, level, elite, fraction, mobXp)
     return mobXp(mob, level, elite) / Learn.FarmKillSeconds(k) * fraction * 60
 end
 
-local function computeFarmCalibration(cells, char, mobXp)
-    local frac, sessions = Learn.ActiveFraction(cells, char)
-    local result = { pass = false, sessions = sessions, fraction = frac }
-    if sessions < Learn.ACTIVE_MIN_SESSIONS or type(mobXp) ~= "function" then return result end
-    local c = farmCell(cells, Learn.FARM_PREFIX .. char)
-    local cal = c and c.cal
-    if type(cal) ~= "table" or type(cal.mobs) ~= "table" then return result end
-    local xp, chainXp = farmNum(cal.xp), farmNum(cal.chainXp)
-    local chain, span = farmNum(c.chain), farmNum(c.span)
-    if not xp or not chainXp or not chain or not span or xp <= 0 or chainXp <= 0 or chain <= 0 or span <= 0 then
-        return result
-    end
-    local keyed = cells
-    if type(cells[Learn.FARM_PREFIX .. char]) ~= "table" then keyed = Learn.Cells(cells) end
+local function sameFarmTotal(a, b)
+    return math.abs(a - b) <= 0.001 * math.max(1, math.abs(a), math.abs(b))
+end
+
+-- Evaluate a set of sessions represented by stored totals. rates caches the in-chain rate per mob.
+local function farmCheck(mobs, chain, span, sessions, xp, mobXp, keyed)
+    if sessions < 1 or span <= 0 or xp <= 0 or chain < 0 then return nil end
+    local raw = math.min(1, chain / span)
+    local frac = (sessions * raw + Learn.ACTIVE_K * Learn.ACTIVE_PRIOR) / (sessions + Learn.ACTIVE_K)
     local inChain, session, secs, weighted = 0, 0, 0, 0
-    for _, m in pairs(cal.mobs) do
-        if type(m) ~= "table" then return result end
+    for _, m in pairs(mobs) do
+        if type(m) ~= "table" then return nil end
         local level, mob = farmNum(m.level), farmNum(m.mob)
         local t, w = farmNum(m.secs), farmNum(m.weighted)
-        if not level or not mob or not t or not w or t < 0 or w < 0 then return result end
+        if not level or not mob or not t or not w or t < -0.001 or w < -0.001 then return nil end
         local elite = m.elite == true
         local k = Learn.Kill(keyed, mob - level, elite)
-        if not k or type(k.value) ~= "number" or k.value <= 0 then return result end
+        if not k or type(k.value) ~= "number" or k.value <= 0 then return nil end
+        t, w = math.max(0, t), math.max(0, w)
         local rate = mobXp(mob, level, elite) / Learn.FarmKillSeconds(k) * 60
         inChain = inChain + rate * t
         session = session + Learn.FarmRateAt(k, mob, level, elite, frac, mobXp) * w
         secs = secs + t
         weighted = weighted + w
     end
-    if secs <= 0 or weighted <= 0 then return result end
-    result.loggedInChain = chainXp / chain * 60
-    result.modelInChain = inChain / secs
-    result.logged = xp / span * 60
-    -- The gate checks the shrunk fraction that FarmRate applies. Both this rate and the logged
-    -- kill-only XP cover the kills after the first kill of each chain.
-    result.model = session / weighted
-    local e1 = result.modelInChain / result.loggedInChain - 1
-    local e2 = result.model / result.logged - 1
-    result.inChainError, result.error = e1, e2
-    result.pass = math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
-    return result
+    if secs <= 0 or weighted <= 0 then return nil end
+    local logged = xp / span * 60
+    local model = session / weighted
+    return { logged = logged, model = model, error = model / logged - 1, fraction = frac,
+             inChain = inChain, secs = secs }
 end
 
+-- Used by offline checks to evaluate a resampled set of recorded farming sessions.
+function Learn.FarmSessionCheck(cells, entries, mobXp, char)
+    if type(cells) ~= "table" or type(entries) ~= "table" or type(mobXp) ~= "function" then return nil end
+    local keyed = cells
+    if char and type(cells[Learn.FARM_PREFIX .. char]) ~= "table" then keyed = Learn.Cells(cells) end
+    local mobs, chain, span, xp = {}, 0, 0, 0
+    for _, e in ipairs(entries) do
+        chain, span, xp = chain + e.chain, span + e.span, xp + e.xp
+        for k, m in pairs(e.mobs) do
+            local t = mobs[k]
+            if not t then
+                t = { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
+                mobs[k] = t
+            end
+            t.secs, t.weighted = t.secs + m.secs, t.weighted + m.weighted
+        end
+    end
+    return farmCheck(mobs, chain, span, #entries, xp, mobXp, keyed)
+end
+
+local function computeFarmCalibration(cells, char, mobXp)
+    local frac, sessions = Learn.ActiveFraction(cells, char)
+    local result = { pass = false, sessions = sessions, fraction = frac }
+    if sessions < Learn.ACTIVE_MIN_SESSIONS or type(mobXp) ~= "function" then return result end
+    local c = farmCell(cells, Learn.FARM_PREFIX .. char)
+    local cal = c and c.cal
+    if type(cal) ~= "table" or type(cal.mobs) ~= "table" or type(cal.entries) ~= "table" then return result end
+    local xp, chainXp = farmNum(cal.xp), farmNum(cal.chainXp)
+    local chain, span = farmNum(c.chain), farmNum(c.span)
+    if not xp or not chainXp or not chain or not span or xp <= 0 or chainXp <= 0 or chain <= 0 or span <= 0 then
+        return result
+    end
+    -- The numerator and the denominator must cover the same sessions.
+    local entries = cal.entries
+    if #entries ~= sessions then return result end
+    local sumXp, sumChain, sumSpan = 0, 0, 0
+    for _, e in ipairs(entries) do
+        if type(e) ~= "table" or type(e.mobs) ~= "table" then return result end
+        local ex, ech, esp = farmNum(e.xp), farmNum(e.chain), farmNum(e.span)
+        if not ex or not ech or not esp or ex < 0 or ech < 0 or esp <= 0 then return result end
+        sumXp, sumChain, sumSpan = sumXp + ex, sumChain + ech, sumSpan + esp
+    end
+    if not sameFarmTotal(sumXp, xp) or not sameFarmTotal(sumChain, chain) or not sameFarmTotal(sumSpan, span) then
+        return result
+    end
+    local keyed = cells
+    if type(cells[Learn.FARM_PREFIX .. char]) ~= "table" then keyed = Learn.Cells(cells) end
+    for _, m in pairs(cal.mobs) do
+        if type(m) ~= "table" then return result end
+        local t, w = farmNum(m.secs), farmNum(m.weighted)
+        if not t or not w or t < 0 or w < 0 then return result end
+    end
+    local full = farmCheck(cal.mobs, chain, span, sessions, xp, mobXp, keyed)
+    if not full then return result end
+    result.loggedInChain = chainXp / chain * 60
+    result.modelInChain = full.inChain / full.secs
+    result.logged = full.logged
+    -- The gate checks the shrunk fraction that FarmRate applies. Both this rate and the logged
+    -- kill-only XP cover the kills after the first kill of each chain.
+    result.model = full.model
+    local e1 = result.modelInChain / result.loggedInChain - 1
+    local e2 = full.error
+    result.inChainError, result.error = e1, e2
+    local pass = math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
+    result.leaveOneOut = {}
+    for i, e in ipairs(entries) do
+        local mobs = {}
+        for k, m in pairs(cal.mobs) do
+            local x = e.mobs[k]
+            if x ~= nil and type(x) ~= "table" then result.pass = false; return result end
+            mobs[k] = { level = m.level, mob = m.mob, elite = m.elite,
+                        secs = farmNum(m.secs) - (x and (farmNum(x.secs) or 0) or 0),
+                        weighted = farmNum(m.weighted) - (x and (farmNum(x.weighted) or 0) or 0) }
+        end
+        local fit = farmCheck(mobs, chain - e.chain, span - e.span, sessions - 1, xp - e.xp, mobXp, keyed)
+        if fit then
+            result.leaveOneOut[i] = fit.error
+            if math.abs(fit.error) > Learn.ACTIVE_TOLERANCE + 1e-9 then pass = false end
+        else
+            pass = false
+        end
+    end
+    result.pass = pass
+    return result
+end
 
 -- Cache the calibration for one cells table. A new RatesLoaded list is a new table, so a later
 -- plan does not reuse a result from cells that have since changed.
