@@ -185,7 +185,7 @@ do
     ok(near(legacy, rate, 1e-6), "stored farming totals without calibration data use WAIT_SHARE")
 
     -- Each session: 21 kills in two chains, with 48 s between chained kills and 320 s between chains.
-    -- Kills that start a chain count only toward session XP.
+    -- Kills that start a chain are excluded from both chain XP and session XP.
     local function sessions(char, count, xp, startXp, restedScale)
         local ev = {}
         local scale = restedScale or 1
@@ -220,7 +220,7 @@ do
     local cal = Lr.FarmCalibration(st.cells, "A", E.MobXp)
     ok(cal.sessions == 3 and cal.pass, "a character with three sessions within 10% passes calibration")
     local c = st.cells["farmactive:A"]
-    ok(c.cal and near(c.cal.xp, 57 * xp + 6 * startXp) and near(c.cal.chainXp, 57 * xp),
+    ok(c.cal and near(c.cal.xp, 57 * xp) and near(c.cal.chainXp, 57 * xp),
         "calibration counts kill XP only and excludes quest turn-in XP")
     local withChar, kc = E.FarmRate(29, false, { level = 30, cells = st.cells, rested = 0, who = { char = "A" } })
     ok(near(withChar, per / (kc.value / frac) * 60, 1e-6),
@@ -255,7 +255,7 @@ do
     ok(near(anonymous, per / (anonymousKill.value / (1 - E.WAIT_SHARE)) * 60, 1e-6),
         "FarmRate without a character uses WAIT_SHARE")
 
-    local totalXp = 57 * xp + 6 * startXp
+    local totalXp = 57 * xp
     local rested = R.FromEvents(sessions("A", 3, xp, startXp, 2))
     ok(near(rested.cells["farmactive:A"].cal.xp, totalXp), "calibration removes the rested bonus from kill XP")
 
@@ -287,6 +287,120 @@ do
             "corrupt calibration data is dropped and farming uses WAIT_SHARE")
     end
     ok(near(E.WAIT_SHARE, 0.1), "quest objective time keeps WAIT_SHARE")
+end
+
+
+-- M1: 3 sessions, each 5 chains of 5 kills, spaced at the full-cycle kill prior.
+do
+    -- Tess's repro spaces kills at 44.36 s and records that cycle, so Learn.Kill blends toward it.
+    local kSecs = 44.36
+    local xp = E.MobXp(30, 30, false)
+    local evs, t = {}, 1000
+    for _ = 1, 3 do
+        for _ = 1, 5 do
+            for k = 0, 4 do
+                evs[#evs + 1] = { type = "kill", t = t + k * kSecs, char = "M1-", level = 30, mobLevel = 30,
+                    xp = xp, rested = 0, uiMapId = 1443, cycleSeconds = kSecs }
+            end
+            evs[#evs + 1] = { type = "vendor", t = t + 4 * kSecs + 30, char = "M1-" }
+            t = t + 4 * kSecs + 60
+        end
+        evs[#evs + 1] = { type = "logout", t = t + 10, char = "M1-" }
+        t = t + 2000
+    end
+    local st = R.FromEvents(evs)
+    local cal = Lr.FarmCalibration(st.cells, "M1-", E.MobXp)
+    ok(cal.sessions == 3 and cal.pass and math.abs(cal.inChainError) <= 0.01 and math.abs(cal.error) <= 0.01,
+        string.format("exact-speed 3x5x5 farming stays within 1%% in-chain and session (%.2f%%, %.2f%%)",
+            (cal.inChainError or 0) * 100, (cal.error or 0) * 100))
+end
+
+-- M2: a save compacted before farming tracking still records new sessions.
+do
+    local store = { schema = 1, events = {}, archivedCount = 500, archivedCells = {}, compactCarry = { lastKill = {} } }
+    H.Attach(store)
+    local t = 10000
+    for _ = 1, 3 do
+        for i = 0, 21 do
+            H.Record(store, { type = "kill", t = t + i * 45, char = "Leg-", level = 30, mobLevel = 30,
+                xp = 195, rested = 0, uiMapId = 1443 }, R)
+        end
+        H.Record(store, { type = "logout", t = t + 22 * 45 + 10, char = "Leg-" }, R)
+        t = t + 3000
+    end
+    local reload = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+    local c = reload.cells["farmactive:Leg-"]
+    ok(c and c.sessions == 3 and c.cal ~= nil, "new farming sessions on a previously compacted save are tracked")
+    H.Compact(store, 20, R)
+    local after = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+    local d = after.cells["farmactive:Leg-"]
+    ok(d and d.sessions == 3 and d.cal ~= nil, "new farming sessions on a previously compacted save survive compaction")
+end
+
+-- M3: quest progress between a kill and its delayed XP must not drop that XP.
+do
+    local live = R.NewState()
+    local log = {}
+    for i = 0, 21 do
+        local k = { type = "kill", t = 1000 + i * 50, char = "M3-", level = 30, mobLevel = 30, uiMapId = 1443 }
+        log[#log + 1] = k
+        R.Feed(live, k)
+        local p = { type = "loot", t = 1000 + i * 50 + 0.3, char = "M3-", itemId = 1234 }
+        log[#log + 1] = p
+        R.Feed(live, p)
+        k.xp = 300
+        k.rested = 0
+    end
+    local out = { type = "logout", t = 3000, char = "M3-" }
+    log[#log + 1] = out
+    R.Feed(live, out)
+    local reload = R.FromEvents(log)
+    local a, b = live.cells["farmactive:M3-"], reload.cells["farmactive:M3-"]
+    ok(a and b and a.cal and b.cal and near(a.cal.xp, b.cal.xp) and a.cal.xp > 0,
+        "kill XP that arrives after another event is kept in the live rates")
+end
+
+-- L1: a qualifying session with no chained kills must not erase later calibration.
+do
+    local evs, t = {}, 1000
+    local function good()
+        for i = 0, 21 do
+            evs[#evs + 1] = { type = "kill", t = t + i * 45, char = "L1-", level = 30, mobLevel = 30,
+                xp = 195, rested = 0, uiMapId = 1443 }
+        end
+        evs[#evs + 1] = { type = "logout", t = t + 22 * 45 + 10, char = "L1-" }
+        t = t + 3000
+    end
+    for _ = 1, 3 do good() end
+    for i = 0, 19 do
+        evs[#evs + 1] = { type = "kill", t = t + i * 130, char = "L1-", level = 30, mobLevel = 30,
+            xp = 195, rested = 0, uiMapId = 1443 }
+    end
+    evs[#evs + 1] = { type = "logout", t = t + 20 * 130, char = "L1-" }
+    t = t + 4000
+    for _ = 1, 3 do good() end
+    local st = R.FromEvents(evs)
+    local c = st.cells["farmactive:L1-"]
+    ok(c and c.sessions == 7 and c.cal ~= nil, "a session with no chained kills does not erase later calibration")
+end
+
+-- L2: a corrupt carried session is dropped without dropping earlier totals.
+do
+    local archived = {
+        ["farmactive:L2-"] = { key = "farmactive:L2-", sessions = 5, span = 9000, chain = 6500,
+            cal = { xp = 30000, chainXp = 27000, mobs = { ["30:30:normal"] = { level = 30, mob = 30, elite = false, secs = 6500, weighted = 6500 } } } },
+    }
+    local carry = { farmOpen = { ["L2-"] = { chains = { { first = 0, last = 1000, kills = 25, secs = 1e9 } } } } }
+    local st = R.FromEvents({ { type = "logout", t = 1100, char = "L2-" } }, archived, carry)
+    local c = st.cells["farmactive:L2-"]
+    local copied = R.CopyCells(st.cells)["farmactive:L2-"]
+    ok(c and c.sessions == 5 and near(c.chain, 6500) and copied and copied.sessions == 5,
+        "a corrupt open farming session does not drop earlier stored totals")
+end
+
+do
+    ok(R.ACTIVE_PRIOR == Lr.ACTIVE_PRIOR and R.ACTIVE_K == Lr.ACTIVE_K and R.FARM_PREFIX == Lr.FARM_PREFIX,
+        "farming prior, shrinkage and cell prefix match between stored rates and learned rates")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

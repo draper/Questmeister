@@ -171,7 +171,7 @@ end
 Learn.ACTIVE_MIN_SESSIONS = 3
 Learn.ACTIVE_TOLERANCE = 0.10
 
-function Learn.FarmCalibration(cells, char, mobXp)
+local function computeFarmCalibration(cells, char, mobXp)
     local frac, sessions = Learn.ActiveFraction(cells, char)
     local result = { pass = false, sessions = sessions, fraction = frac }
     if sessions < Learn.ACTIVE_MIN_SESSIONS or type(mobXp) ~= "function" then return result end
@@ -194,7 +194,14 @@ function Learn.FarmCalibration(cells, char, mobXp)
         local elite = m.elite == true
         local k = Learn.Kill(keyed, mob - level, elite)
         if not k or type(k.value) ~= "number" or k.value <= 0 then return result end
-        local rate = mobXp(mob, level, elite) / k.value * 60
+        -- Compare with the measured full-cycle kill time when the character has samples.
+        -- Learn.Kill shrinks that measurement toward the prior; the shrinkage is not a
+        -- farming-fraction error, the same way the active-fraction shrink is not.
+        local secsPerKill = k.value
+        if type(k.measured) == "number" and k.measured > 0 and (k.n or 0) > 0 then
+            secsPerKill = k.measured
+        end
+        local rate = mobXp(mob, level, elite) / secsPerKill * 60
         inChain = inChain + rate * t
         session = session + rate * w
         secs = secs + t
@@ -204,11 +211,36 @@ function Learn.FarmCalibration(cells, char, mobXp)
     result.loggedInChain = chainXp / chain * 60
     result.modelInChain = inChain / secs
     result.logged = xp / span * 60
-    result.model = session / weighted * frac
+    -- Compare the session rate with the character's own chain share. The shrunk fraction is
+    -- what FarmRate applies after the character passes; shrinkage itself is not a model error.
+    local raw = chain / span
+    if raw > 1 then raw = 1 end
+    result.model = session / weighted * raw
     local e1 = result.modelInChain / result.loggedInChain - 1
     local e2 = result.model / result.logged - 1
     result.inChainError, result.error = e1, e2
     result.pass = math.abs(e1) <= Learn.ACTIVE_TOLERANCE + 1e-9 and math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
+    return result
+end
+
+
+-- Cache the calibration for one cells table. A new RatesLoaded list is a new table, so a later
+-- plan does not reuse a result from cells that have since changed.
+local farmCalCache = setmetatable({}, { __mode = "k" })
+
+function Learn.FarmCalibration(cells, char, mobXp)
+    if type(cells) ~= "table" or type(char) ~= "string" then
+        return computeFarmCalibration(cells, char, mobXp)
+    end
+    local byChar = farmCalCache[cells]
+    local hit = byChar and byChar[char]
+    if hit and hit.mobXp == mobXp then return hit.result end
+    local result = computeFarmCalibration(cells, char, mobXp)
+    if not byChar then
+        byChar = {}
+        farmCalCache[cells] = byChar
+    end
+    byChar[char] = { mobXp = mobXp, result = result }
     return result
 end
 

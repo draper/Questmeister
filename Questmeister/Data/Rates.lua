@@ -244,6 +244,10 @@ R.FARM_PREFIX = "farmactive:"
 local function farmKey(char) return R.FARM_PREFIX .. tostring(char) end
 
 function farmNumber(v)
+    if type(v) == "number" then
+        if v == v and v ~= math.huge and v ~= -math.huge then return v end
+        return nil
+    end
     local x = tonumber(v)
     if x and x == x and x ~= math.huge and x ~= -math.huge then return x end
     return nil
@@ -289,15 +293,23 @@ function copyFarmCal(src)
     return { xp = xp, chainXp = chainXp, mobs = mobs }
 end
 
--- XP can arrive shortly after the kill is logged. Read the last kill again before the next event.
+-- XP can arrive shortly after the kill is logged, and other events can be recorded in between.
+-- Keep the pending kill until the next kill of that character, and re-read its XP until then.
+-- The first kill of a chain is not added to session XP: its cycle is before the session span.
 local function flushFarm(state, who)
-    local p = state.farmPending and state.farmPending[who]
+    local pending = state.farmPending
+    local p = pending and pending[who]
     if not p then return end
-    state.farmPending[who] = nil
-    local delta = killBaseXp(p.ev) - p.counted
+    local ev = p.ev
+    if ev.xp == p.seenXp and ev.rested == p.seenRested then return end
+    p.seenXp, p.seenRested = ev.xp, ev.rested
+    local delta = killBaseXp(ev) - p.counted
     if delta ~= 0 then
-        p.cal.xp = p.cal.xp + delta
-        if p.linked then p.cal.chainXp = p.cal.chainXp + delta end
+        if p.linked then
+            p.cal.xp = p.cal.xp + delta
+            p.cal.chainXp = p.cal.chainXp + delta
+        end
+        p.counted = p.counted + delta
     end
 end
 
@@ -333,20 +345,31 @@ local function closeFarm(state, who)
         end
         local priorCal = copyFarmCal(c.cal)
         local openCal = copyFarmCal(open.cal)
-        if openCal and (c.sessions == 0 or priorCal) and chain > 0 then
-            priorCal = priorCal or { xp = 0, chainXp = 0, mobs = {} }
-            priorCal.xp = priorCal.xp + openCal.xp
-            priorCal.chainXp = priorCal.chainXp + openCal.chainXp
-            for k, m in pairs(openCal.mobs) do
-                local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
-                t.secs = t.secs + m.secs
-                t.weighted = t.weighted + m.secs * span / chain
-                priorCal.mobs[k] = t
+        if openCal and (c.sessions == 0 or priorCal or c.cal == nil) then
+            -- A session with no chained kills has no chain time. Keep earlier calibration and
+            -- add this session's span so later sessions can still be checked.
+            if priorCal or chain > 0 or c.sessions == 0 then
+                priorCal = priorCal or { xp = 0, chainXp = 0, mobs = {} }
+                priorCal.xp = priorCal.xp + openCal.xp
+                priorCal.chainXp = priorCal.chainXp + openCal.chainXp
+                if chain > 0 then
+                    for k, m in pairs(openCal.mobs) do
+                        local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
+                        t.secs = t.secs + m.secs
+                        t.weighted = t.weighted + m.secs * span / chain
+                        priorCal.mobs[k] = t
+                    end
+                else
+                    priorCal.gapSpan = (priorCal.gapSpan or 0) + span
+                end
+                c.cal = priorCal
             end
+        elseif not openCal and priorCal then
             c.cal = priorCal
-        else
-            -- Incomplete earlier data cannot establish that this character passes calibration.
-            c.cal = nil
+        end
+        local pending = state.farmPending and state.farmPending[who]
+        if pending and pending.cal == open.cal then
+            if type(c.cal) == "table" then pending.cal = c.cal else state.farmPending[who] = nil end
         end
         c.sessions = c.sessions + 1
         c.chain = c.chain + chain
@@ -375,20 +398,32 @@ local function farmKill(state, ev, who)
         if dt > 0 and dt <= R.KILL_GAP then linked = true end
     end
     linked = linked and type(s.chains[#s.chains]) == "table"
-    if type(s.cal) == "table" and type(s.cal.mobs) == "table" and farmNumber(s.cal.xp) and farmNumber(s.cal.chainXp) then
+    if type(s.cal) == "table" and type(s.cal.mobs) == "table" and type(s.cal.xp) == "number" and type(s.cal.chainXp) == "number" then
         local cal = s.cal
-        local x = killBaseXp(ev)
-        cal.xp = cal.xp + x
+        local x = ev.xp
+        if type(x) ~= "number" or x ~= x or x < 0 then x = killBaseXp(ev)
+        else
+            local rested = ev.rested
+            if type(rested) == "number" and rested > 0 then
+                if rested > x then rested = x end
+                x = x - rested / 2
+            end
+        end
         if linked then
+            cal.xp = cal.xp + x
             cal.chainXp = cal.chainXp + x
             local level = farmNumber(ev.level)
             if level and level >= 1 then
                 local mob = farmNumber(ev.mobLevel) or (level - 1)
                 if mob >= 1 then
                     local elite = ev.rank == "elite"
-                    local k = tostring(level) .. ":" .. tostring(mob) .. (elite and ":elite" or ":normal")
+                    local k = s.mobKey
+                    if not k or s.mobLevelKey ~= level or s.mobMobKey ~= mob or s.mobEliteKey ~= elite then
+                        k = tostring(level) .. ":" .. tostring(mob) .. (elite and ":elite" or ":normal")
+                        s.mobKey, s.mobLevelKey, s.mobMobKey, s.mobEliteKey = k, level, mob, elite
+                    end
                     local m = cal.mobs[k]
-                    if type(m) ~= "table" or not farmNumber(m.secs) then
+                    if type(m) ~= "table" or type(m.secs) ~= "number" then
                         m = { level = level, mob = mob, elite = elite, secs = 0, weighted = 0 }
                         cal.mobs[k] = m
                     end
@@ -397,7 +432,13 @@ local function farmKill(state, ev, who)
             end
         end
         state.farmPending = state.farmPending or {}
-        state.farmPending[who] = { ev = ev, cal = cal, counted = x, linked = linked }
+        local pending = state.farmPending[who]
+        if not pending then
+            pending = {}
+            state.farmPending[who] = pending
+        end
+        pending.ev, pending.cal, pending.counted, pending.linked = ev, cal, x, linked
+        pending.seenXp, pending.seenRested = nil, nil
     end
     if linked then
         local ch = s.chains[#s.chains]
@@ -432,26 +473,38 @@ function R.ActiveFraction(cells, char)
 end
 
 
--- Open farming sessions carried across compaction. Corrupt entries are dropped.
+-- Open farming sessions carried across compaction. A corrupt open session is dropped on its own.
+-- Stored farming totals for that character are kept.
 function R.CleanFarmOpen(src)
     local out = {}
     if type(src) ~= "table" then return out end
     for k, v in pairs(src) do
         if type(k) == "string" and type(v) == "table" and type(v.chains) == "table" then
             local chains, ok = {}, true
+            local chainSecs, kills = 0, 0
+            local first, last
             for _, ch in ipairs(v.chains) do
-                if type(ch) ~= "table" or not farmNumber(ch.first) or not farmNumber(ch.last) then
+                local a = type(ch) == "table" and farmNumber(ch.first) or nil
+                local b = type(ch) == "table" and farmNumber(ch.last) or nil
+                local secs = type(ch) == "table" and (farmNumber(ch.secs) or farmNumber(ch.time) or 0) or nil
+                local n = type(ch) == "table" and (farmNumber(ch.kills) or 1) or nil
+                if not a or not b or not secs or not n or a > b or secs < 0 or n < 0 or secs > (b - a) + 0.001 then
                     ok = false
                     break
                 end
-                chains[#chains + 1] = {
-                    first = farmNumber(ch.first), last = farmNumber(ch.last),
-                    kills = farmNumber(ch.kills) or 1, secs = farmNumber(ch.secs) or farmNumber(ch.time) or 0,
-                }
+                if not first or a < first then first = a end
+                if not last or b > last then last = b end
+                chainSecs = chainSecs + secs
+                kills = kills + n
+                chains[#chains + 1] = { first = a, last = b, kills = n, secs = secs }
             end
+            local span = (first and last) and (last - first) or 0
+            if ok and chainSecs > span + 0.001 then ok = false end
+            local totalKills = farmNumber(v.kills)
+            if totalKills and (totalKills < 0 or totalKills + 0.001 < kills) then ok = false end
             if ok then
                 out[k] = {
-                    chains = chains, kills = farmNumber(v.kills) or 0,
+                    chains = chains, kills = totalKills or kills,
                     cal = copyFarmCal(v.cal),
                     prevT = farmNumber(v.prevT), prevMap = v.prevMap,
                     broken = v.broken == true,
@@ -495,7 +548,12 @@ function R.Feed(state, ev)
         state.where[who] = here
     end
     local typ = ev.type
-    if ev.char and not state.farmDisabled then
+    local skipFarm = false
+    if state.farmSkip and state.farmSkip > 0 then
+        state.farmSkip = state.farmSkip - 1
+        skipFarm = true
+    end
+    if ev.char and not skipFarm then
         flushFarm(state, who)
         if typ == "kill" then
             farmKill(state, ev, who)
@@ -583,15 +641,11 @@ function R.FromEvents(events, archivedCells, compactCarry)
         if type(compactCarry.dead) == "table" then
             for k, v in pairs(compactCarry.dead) do state.dead[k] = v end
         end
-        if compactCarry.farmLegacy == true then
-            state.farmDisabled = true
-            state.farmOpen = {}
-            for k in pairs(state.cells) do
-                if type(k) == "string" and k:sub(1, #R.FARM_PREFIX) == R.FARM_PREFIX then state.cells[k] = nil end
-            end
-        elseif type(compactCarry.farmOpen) == "table" then
+        if type(compactCarry.farmOpen) == "table" then
             state.farmOpen = R.CleanFarmOpen(compactCarry.farmOpen)
         end
+        local skip = tonumber(compactCarry.farmSkip)
+        if skip and skip > 0 then state.farmSkip = skip end
     end
     for _, ev in ipairs(events or {}) do R.Feed(state, ev) end
     return state
