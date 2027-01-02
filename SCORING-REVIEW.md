@@ -189,11 +189,14 @@ Added `tools-scenarios/scenarios15.lua` implementing S01–S15 (including S13 op
 
 | Scenario | `a12bf62` (no wait, +1 n=6) | With +1 cell (`WAIT_SHARE=0.1`) | Without +1 cell (`FARM_MIN_N=15`, `WAIT_SHARE=0.1`) | Ed's real log sanity check |
 |---|---:|---:|---:|---|
-| S09 (Prissy L23 SW) | 240.5 | 216.5 | **154.0** (Q226 at 162 beats farm, `picks=1`) | Prissy L23 session ~171 XP/min |
+| S09 (Prissy L23 SW) | 240.5 | 216.5 | **154.0** (Q226 at 162 beats farm, `picks=1`) | Prissy L23: no-data |
 | S06 (Knore L33 Arathi) | 317.5 | 285.8 | **249.4** (bundle 302 beats farm, `picks=2`) | Knore L32–34 active ~240 XP/min |
-| S14 (Smelly L33 SW) | 303.8 | 273.4 | **240.9** (Q1387 at 179, `farmTop=true`) | Smelly L33 burst ~273 base, long sessions 255–260 |
+| S14 (Smelly L33 SW) | 303.8 | 273.4 | **240.9** (Q1387 at 179, `farmTop=true`) | Smelly L33 kill-only 209.9 XP/min |
 | S13 (Luthur L13) | 173.7 | 156.3 | **139.1** (Q38 at 121, `farmTop=true`) | Luthur L13 has 0 XP in logs (untested) |
 | S15 (Luthur L13 Militia) | 174.0 | 156.6 | **139.1** (Q38 at 124, Militia 116) | Luthur L13 has 0 XP in logs (untested) |
+
+The no-data farm baseline runs high against kill-only logged targets (254 vs Smelly 209.9 and
+Knore 237.7). The earlier 171 and 255–260 figures included turn-in and rested XP.
 
 ### 5. Turn-In Chain Break (`Data/Game.lua`)
 - `turnedIn(qid, xp)` now clears `G.lastKillAt, G.lastKillMap = nil, nil` immediately on `QUEST_TURNED_IN`. Verified by unit test in `tools/test_play_log.lua`.
@@ -254,13 +257,13 @@ With GROW = 1.0, replay passes 97/97: +11.4% model and +14.0% perturbed versus m
 
 | Scenario | Farm baseline XP/min | Logged rate XP/min |
 |---|---:|---|
-| S09 (Prissy L23 SW) | 197.0 | ~171 |
+| S09 (Prissy L23 SW) | 197.0 | no-data |
 | S06 (Knore L33 Arathi) | 260.2 | ~240 |
-| S14 (Smelly L33 SW) | 248.9 | 255-273 |
+| S14 (Smelly L33 SW) | 248.9 | 209.9 (kill-only) |
 | S13 (Luthur L13) | 142.3 | no logged XP |
 | S15 (Luthur L13 Militia) | 143 | no logged XP |
 
-**S09 Prissy farm preference: low confidence.** The plan prefers farming over quest 226 (164 XP/min), but the farm baseline of 197 XP/min is above her logged rate of about 171 XP/min.
+**S09 Prissy farm preference: low confidence.** The plan prefers farming over quest 226 (164 XP/min). Prissy counts as no-data. The no-data farm baseline runs high against kill-only logged targets (254 vs Smelly 209.9 and Knore 237.7). The earlier 171 and 255–260 figures included turn-in and rested XP.
 
 ## Round 6: trophies from several named mobs and remaining saved-data guards
 
@@ -324,5 +327,6 @@ left as it is.
 Saved rate cells with a negative or non-finite sample count, or a non-numeric one, are treated as
 empty, so they no longer produce a NaN farming rate.
 
-The no-data farm baseline is known to run hot: for Prissy in S09 the model gives 197 XP/min,
-against about 171 XP/min logged. Farming still uses WAIT_SHARE. The fix is tracked in #39.
+The no-data farm baseline runs high against kill-only logged targets (254 vs Smelly 209.9 and
+Knore 237.7). The earlier 171 and 255–260 figures included turn-in and rested XP. The fix is
+tracked in #39 / #42.
