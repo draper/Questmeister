@@ -195,7 +195,7 @@ local function repairCell(c)
     return copy
 end
 
-local farmTotals, farmNumber, copyFarmCal
+local farmTotals, farmNumber, copyFarmCal, trimFarmWindow
 
 function R.CopyCells(src)
     local out = {}
@@ -208,6 +208,7 @@ function R.CopyCells(src)
                 copy = { key = type(c.key) == "string" and c.key or tostring(k),
                          sessions = farmNumber(c.sessions), chain = farmNumber(c.chain), span = farmNumber(c.span),
                          cal = copyFarmCal(c.cal) }
+                trimFarmWindow(copy, true)
             end
         elseif type(c) == "table" and type(k) == "string" and not deathKey and k:find(":", 1, true)
            and (c.hours ~= nil or c.count ~= nil) then
@@ -240,6 +241,9 @@ R.FARM_MERGE = 600        -- seconds; a longer interruption starts a new farming
 R.FARM_MIN_SPAN = 15 * 60 -- seconds; shorter farming sessions are not counted
 R.FARM_MIN_KILLS = 20     -- kills; farming sessions with fewer kills are not counted
 R.FARM_PREFIX = "farmactive:"
+-- Five times the four sessions needed to calibrate. Every leave-one-out fit of a full window
+-- retains 19 sessions, and at least five hours of recent farming are represented.
+R.FARM_MAX_SESSIONS = 20
 
 local function farmKey(char) return R.FARM_PREFIX .. tostring(char) end
 
@@ -286,7 +290,10 @@ local function copyFarmMobs(src)
         if not level or not mob or not secs or not weighted or level < 1 or mob < 1 or secs < 0 or weighted < 0 then
             return nil
         end
-        mobs[k] = { level = level, mob = mob, elite = m.elite == true, secs = secs, weighted = weighted }
+        local spacing = farmNumber(m.spawnSpacingYards)
+        if spacing and spacing <= 0 then spacing = nil end
+        mobs[k] = { level = level, mob = mob, elite = m.elite == true, secs = secs, weighted = weighted,
+                    spawnSpacingYards = spacing }
     end
     return mobs
 end
@@ -324,6 +331,52 @@ copyFarmCal = function(src)
     end
     return out
 end
+
+local function farmClose(a, b)
+    return type(a) == "number" and type(b) == "number"
+        and math.abs(a - b) <= 0.001 * math.max(1, math.abs(a), math.abs(b))
+end
+
+-- Remove the oldest sessions from both saved records and totals. Keep every retained session
+-- unchanged. Inconsistent older totals are left unchanged so they cannot enable calibration.
+trimFarmWindow = function(c, loading)
+    local cal = c and c.cal
+    if type(cal) ~= "table" or type(cal.entries) ~= "table" then return end
+    local entries = cal.entries
+    if #entries <= R.FARM_MAX_SESSIONS or tonumber(c.sessions) ~= #entries then return end
+    if loading then
+        local xp, chain, span, chainXp = 0, 0, 0, 0
+        for _, e in ipairs(entries) do
+            xp, chain, span, chainXp = xp + e.xp, chain + e.chain, span + e.span, chainXp + e.chainXp
+        end
+        if not farmClose(xp, cal.xp) or not farmClose(chain, tonumber(c.chain))
+           or not farmClose(span, tonumber(c.span)) or not farmClose(chainXp, cal.chainXp) then return end
+    end
+    local drop = #entries - R.FARM_MAX_SESSIONS
+    local kept = {}
+    local xp, chainXp, chain, span, mobs = 0, 0, 0, 0, {}
+    for i = drop + 1, #entries do
+        local e = entries[i]
+        kept[#kept + 1] = e
+        xp, chainXp = xp + e.xp, chainXp + e.chainXp
+        chain, span = chain + e.chain, span + e.span
+        for k, m in pairs(e.mobs) do
+            local t = mobs[k]
+            if not t then
+                t = { level = m.level, mob = m.mob, elite = m.elite == true, secs = 0, weighted = 0,
+                      spawnSpacingYards = m.spawnSpacingYards }
+                mobs[k] = t
+            end
+            t.secs = t.secs + m.secs
+            t.weighted = t.weighted + m.weighted
+        end
+    end
+    cal.entries, cal.mobs = kept, mobs
+    cal.xp, cal.chainXp = xp, chainXp
+    c.sessions, c.chain, c.span = #kept, chain, span
+end
+
+function R.TrimFarmWindow(c) trimFarmWindow(c, true) end
 
 -- XP can arrive shortly after the kill is logged, and other events can be recorded in between.
 -- Keep the pending kill until the next kill of that character, and re-read its XP until then.
@@ -397,6 +450,8 @@ local function closeFarm(state, who)
         end
         -- Earlier totals without per-session calibration cannot be compared with new XP.
         -- Start the farming totals again from the new sessions that have calibration data.
+        c.cal = priorCal
+        trimFarmWindow(c, true)
         if not priorCal or type(priorCal.entries) ~= "table" or #priorCal.entries ~= c.sessions then
             c.sessions, c.chain, c.span = 0, 0, 0
             priorCal = { xp = 0, chainXp = 0, mobs = {}, entries = {} }
@@ -408,8 +463,10 @@ local function closeFarm(state, who)
         if chain > 0 then
             for k, m in pairs(openCal.mobs) do
                 local w = m.secs * span / chain
-                entry.mobs[k] = { level = m.level, mob = m.mob, elite = m.elite, secs = m.secs, weighted = w }
-                local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
+                entry.mobs[k] = { level = m.level, mob = m.mob, elite = m.elite, secs = m.secs, weighted = w,
+                                  spawnSpacingYards = m.spawnSpacingYards }
+                local t = priorCal.mobs[k] or { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0,
+                                                spawnSpacingYards = m.spawnSpacingYards }
                 t.secs = t.secs + m.secs
                 t.weighted = t.weighted + w
                 priorCal.mobs[k] = t
@@ -425,6 +482,7 @@ local function closeFarm(state, who)
         c.sessions = c.sessions + 1
         c.chain = c.chain + chain
         c.span = c.span + span
+        trimFarmWindow(c, false)
     end
 end
 
@@ -460,14 +518,22 @@ local function farmKill(state, ev, who)
                 local mob = farmNumber(ev.mobLevel) or (level - 1)
                 if mob >= 1 then
                     local elite = ev.rank == "elite"
+                    local spacing = ev.spawnSpacingYards
+                    if type(spacing) ~= "number" or spacing ~= spacing or spacing <= 0 or spacing == math.huge then
+                        spacing = nil
+                    end
                     local k = s.mobKey
-                    if not k or s.mobLevelKey ~= level or s.mobMobKey ~= mob or s.mobEliteKey ~= elite then
+                    if not k or s.mobLevelKey ~= level or s.mobMobKey ~= mob or s.mobEliteKey ~= elite
+                       or s.mobSpacingKey ~= spacing then
                         k = tostring(level) .. ":" .. tostring(mob) .. (elite and ":elite" or ":normal")
+                        if spacing then k = k .. ":" .. string.format("%.17g", spacing) end
                         s.mobKey, s.mobLevelKey, s.mobMobKey, s.mobEliteKey = k, level, mob, elite
+                        s.mobSpacingKey = spacing
                     end
                     local m = cal.mobs[k]
                     if type(m) ~= "table" or type(m.secs) ~= "number" then
-                        m = { level = level, mob = mob, elite = elite, secs = 0, weighted = 0 }
+                        m = { level = level, mob = mob, elite = elite, secs = 0, weighted = 0,
+                              spawnSpacingYards = spacing }
                         cal.mobs[k] = m
                     end
                     m.secs = m.secs + (ev.t - s.prevT)

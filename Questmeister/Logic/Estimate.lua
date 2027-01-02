@@ -247,9 +247,9 @@ function Estimate.SiteOf(o, ref)
     return best
 end
 
-Estimate.SEARCH_MIN = 2      -- seconds between kills at the densest camps (start)
-Estimate.SEARCH_MAX = 45     -- seconds between kills where spawns are far apart (start)
-Estimate.SEARCH_PAD = 1.3    -- path longer than the straight line between spawns
+Estimate.SEARCH_MIN = Logic.Learn.SEARCH_MIN      -- seconds between kills at the densest camps (start)
+Estimate.SEARCH_MAX = Logic.Learn.SEARCH_MAX     -- seconds between kills where spawns are far apart (start)
+Estimate.SEARCH_PAD = Logic.Learn.SEARCH_PAD    -- path longer than the straight line between spawns
 
 -- Seconds walking between kills for an objective, from the spacing of its spawns in the game data
 -- (mean nearest-neighbour distance, yards). The flat Learn.SEARCH when the spacing is unknown.
@@ -293,12 +293,7 @@ function Estimate.SameTarget(a, b)
 end
 
 function Estimate.SearchSeconds(o)
-    local y = o and o.spawnSpacingYards
-    if type(y) ~= "number" or y <= 0 then return Logic.Learn.SEARCH end
-    local sec = y * Estimate.SEARCH_PAD / 7
-    if sec < Estimate.SEARCH_MIN then sec = Estimate.SEARCH_MIN end
-    if sec > Estimate.SEARCH_MAX then sec = Estimate.SEARCH_MAX end
-    return sec
+    return Logic.Learn.SearchSeconds(o)
 end
 
 -- Work items for the objectives still to do. Each: { objNo, type, target, kills, actions, need,

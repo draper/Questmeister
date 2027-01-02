@@ -501,14 +501,24 @@ kill of each chain is excluded from logged XP. If any check fails, the character
 Measured kill time shrinks toward the model kill time by n / (n + 12) and is clamped to
 0.7–1.5 times the model. These are the existing Learn.Blend bounds, so farming and quest kill
 estimates agree and a single unusually fast or slow sample cannot dominate a recommendation.
-Spawn spacing adjusts the model through Learn.Kill. As before, the gate uses default spacing
-because individual farming sessions do not store a farm spot's spacing; FarmRate applies the
-spacing of the farm spot.
+Spawn spacing adjusts the model through Learn.Kill. When a kill is recorded at a farm spot whose
+quest objective supplies spawn spacing, that spacing is saved with the farming session. The gate
+uses the saved spacing for the full fit and every leave-one-out fit. A spot without known spacing
+uses the default, as FarmRate does. The currently compiled quest data does not supply spawn
+spacing, so its farm spots use the default in both places. Older logs without recorded spacing
+also remain unchanged and use the default.
 
 Each stored farming cell keeps one record per session. XP and time are stored only together.
 A session without usable calibration adds neither. When a character has older totals without
 per-session calibration, the next session with calibration starts that character's farming
 totals again, so the numerator and denominator cover the same sessions.
+
+Each character keeps only its 20 most recent qualifying farming sessions. This is five times the
+minimum of four, and each leave-one-out fit of a full window still has 19 sessions. The window
+represents at least five hours of qualifying farming and still follows changes in recent play.
+When a session leaves the window, its XP and time leave the totals together, for both the active
+fraction and calibration. Loading and compacting an older save trims it to the same window without
+changing the retained sessions; repeating either operation makes no further change.
 
 Combined logs through Dec 31 2026, candidate active-fraction predictions:
 

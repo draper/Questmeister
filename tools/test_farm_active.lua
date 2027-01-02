@@ -789,5 +789,267 @@ do
         "farming storage helpers are not global functions")
 end
 
+-- The gate evaluates each recorded spot with the same spacing that FarmRate applies.
+do
+    local function deepEqual(a, b)
+        if type(a) ~= type(b) then return false end
+        if type(a) ~= "table" then return a == b end
+        for k, v in pairs(a) do if not deepEqual(v, b[k]) then return false end end
+        for k in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+    local char = "SP-"
+    local function makeSession(j, spacing, xp, mob)
+        mob = mob or 30
+        local out, start = {}, 1000 + (j - 1) * 3000
+        for i = 0, 20 do
+            out[#out + 1] = { type = "kill", t = start + i * 50, char = char, level = 30, mobLevel = mob,
+                mobId = 100, xp = xp or 150, rested = 0, uiMapId = 1443, spawnSpacingYards = spacing }
+        end
+        out[#out + 1] = { type = "logout", t = start + 1050, char = char }
+        return out
+    end
+    local function append(dst, src)
+        for _, e in ipairs(src) do dst[#dst + 1] = e end
+        return dst
+    end
+    local function build(first, last, spacings, special)
+        local ev = {}
+        for j = first, last do
+            local sp
+            if spacings then sp = spacings[(j - 1) % #spacings + 1] end
+            if sp == false then sp = nil end
+            local mob = special and j < special and 28 or 30
+            append(ev, makeSession(j, sp, special and j < special and 900 or 150, mob))
+        end
+        return ev
+    end
+    local function fitXp(cells)
+        local c = cells["farmactive:" .. char]
+        local frac = Lr.ActiveFraction(cells, char)
+        local total = 0
+        for _, e in ipairs(c.cal.entries) do
+            local xp, weight = 0, 0
+            for _, m in pairs(e.mobs) do
+                local search = m.spawnSpacingYards and E.SearchSeconds({ spawnSpacingYards = m.spawnSpacingYards }) or nil
+                local k = Lr.Kill(cells, m.mob - m.level, m.elite == true, search)
+                xp = xp + E.MobXp(m.mob, m.level, m.elite == true) / k.value * 60 * frac * m.weighted
+                weight = weight + m.weighted
+            end
+            e.xp = weight > 0 and (xp / weight) * e.span / 60 or 0
+            e.chainXp = e.xp
+            total = total + e.xp
+        end
+        c.cal.xp, c.cal.chainXp = total, total
+    end
+
+    for _, spacing in ipairs({ 15, 160 }) do
+        local ev = build(1, 4, { spacing })
+        local cells = R.CopyCells(R.FromEvents(ev).cells)
+        fitXp(cells)
+        local mapped = Lr.Cells(R.List(cells))
+        local cal = Lr.FarmCalibration(mapped, char, E.MobXp)
+        local rate = E.FarmRate(30, false, { level = 30, cells = mapped, rested = 0, who = { char = char } },
+            { spawnSpacingYards = spacing })
+        local stored = cells["farmactive:" .. char].cal.entries[1].mobs
+        local saved
+        for _, m in pairs(stored) do saved = m.spawnSpacingYards end
+        local loo = cal.leaveOneOut and #cal.leaveOneOut == 4
+        for _, err in ipairs(cal.leaveOneOut or {}) do
+            if math.abs(err) > 0.10 then loo = false end
+        end
+        ok(cal.pass and saved == spacing and loo and near(cal.model, rate, 1e-6),
+            string.format("the gate's applied rate equals FarmRate at a %d yard spawn spacing", spacing))
+
+        local store = { events = ev }
+        H.Attach(store)
+        H.Compact(store, 30, R) -- within the second session, which remains open
+        local reloaded = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+        local direct = R.FromEvents(ev)
+        ok(deepEqual(reloaded.cells["farmactive:" .. char], direct.cells["farmactive:" .. char]),
+            string.format("compaction preserves %d yard spawn spacing across open and completed sessions", spacing))
+    end
+
+    do
+        local cells = R.CopyCells(R.FromEvents(build(1, 4, { 15, 160, false })).cells)
+        fitXp(cells)
+        local mapped = Lr.Cells(R.List(cells))
+        local cal = Lr.FarmCalibration(mapped, char, E.MobXp)
+        local sum, weights, defaults = 0, 0, 0
+        for _, e in ipairs(cells["farmactive:" .. char].cal.entries) do
+            for _, m in pairs(e.mobs) do
+                local o = { spawnSpacingYards = m.spawnSpacingYards }
+                if not m.spawnSpacingYards then defaults = defaults + 1 end
+                local rate = E.FarmRate(m.mob, false, { level = m.level, cells = mapped, rested = 0,
+                    who = { char = char } }, o)
+                sum, weights = sum + rate * m.weighted, weights + m.weighted
+            end
+        end
+        ok(cal.pass and defaults == 1 and near(cal.model, sum / weights, 1e-6),
+            "mixed sessions use each recorded spot's spacing and the default only for a default spot")
+    end
+
+    -- Live recording takes the spacing from the same quest objective used by the optimizer.
+    do
+        local position = { uiMapId = 1443, x = 0.20, y = 0.20 }
+        QM.Data.Port.Start({ store = { events = {} }, spot = function() return position end })
+        local facts = QM.Data.Port.StampFacts({ questId = 900001, objectives = {
+            { type = "monster", targetIds = { "q900001:1" }, mobLevelMin = 30, mobLevelMax = 30,
+              spawnSpacingYards = 160, locations = { { uiMapId = 1443, x = 0.20, y = 0.20 } } },
+            { type = "monster", targetIds = { "npc:100" }, mobLevelMin = 30, mobLevelMax = 30,
+              locations = { { uiMapId = 1443, x = 0.80, y = 0.80 } } },
+        } })
+        -- The optimizer uses the first objective for a mob; give the second spot another target.
+        facts.objectives[2].targetIds = { "q900001:2" }
+        QM.Data.Port.StampFacts(facts)
+        local events = build(1, 4)
+        for _, e in ipairs(events) do QM.Data.Port.Record(e) end
+        position = { uiMapId = 1443, x = 0.80, y = 0.80 }
+        local other = makeSession(5, nil, 150)
+        for _, e in ipairs(other) do QM.Data.Port.Record(e) end
+        local port = QM.Data.Port
+        local state = port.rates
+        local c = state.cells["farmactive:" .. char]
+        local function onlySpacing(e)
+            for _, m in pairs(e.mobs) do return m.spawnSpacingYards end
+        end
+        local first = c and c.cal.entries[1]
+        local fifth = c and c.cal.entries[5]
+        local savedOk = first and fifth and events[2].spawnSpacingYards == 160
+            and onlySpacing(first) == 160 and onlySpacing(fifth) == nil
+        local rebuilt = R.FromEvents(port.env.store.events, port.env.store.archivedCells, port.env.store.compactCarry)
+        ok(savedOk and deepEqual(rebuilt.cells["farmactive:" .. char], c),
+            "live kills record the spacing of their farm spot and reload with the same spacing")
+        if savedOk then
+            local cells = R.CopyCells(state.cells)
+            fitXp(cells)
+            local mapped = Lr.Cells(R.List(cells))
+            local cal = Lr.FarmCalibration(mapped, char, E.MobXp)
+            local sum, w = 0, 0
+            for _, e in ipairs(cells["farmactive:" .. char].cal.entries) do
+                for _, m in pairs(e.mobs) do
+                    local o = m.spawnSpacingYards and facts.objectives[1] or facts.objectives[2]
+                    sum = sum + E.FarmRate(30, false, { level = 30, cells = mapped, rested = 0,
+                        who = { char = char } }, o) * m.weighted
+                    w = w + m.weighted
+                end
+            end
+            ok(cal.pass and near(cal.model, sum / w, 1e-6),
+                "live recorded sessions calibrate against the FarmRate of the same objectives")
+        end
+        local checked = QM.Entities.Check("SessionEvent", events[2])
+        ok(checked, "recorded spawn spacing is a valid session event field")
+        port.Stop()
+    end
+
+    -- Rolling window: old, inconsistent sessions fall out of XP and time together.
+    do
+        local count = R.FARM_MAX_SESSIONS + 5
+        local spacings = { 15, 160, false, 80 }
+        local all = build(1, count, spacings, 6)
+        local live = R.FromEvents(all)
+        local keptEvents = {}
+        for _, e in ipairs(all) do
+            if e.t >= 1000 + 5 * 3000 then keptEvents[#keptEvents + 1] = e end
+        end
+        local kept = R.FromEvents(keptEvents)
+        local a, b = live.cells["farmactive:" .. char], kept.cells["farmactive:" .. char]
+        ok(a.sessions == 20 and #a.cal.entries == 20 and deepEqual(a.cal.entries, b.cal.entries)
+            and near(a.cal.xp, b.cal.xp, 1e-6) and near(a.cal.chainXp, b.cal.chainXp, 1e-6)
+            and near(a.chain, b.chain, 1e-6) and near(a.span, b.span, 1e-6)
+            and a.cal.mobs["30:28:normal"] == nil,
+            "the rolling window keeps the latest 20 sessions in both XP and time")
+        local oldMobs = false
+        for _, m in pairs(a.cal.mobs) do if m.mob == 28 then oldMobs = true end end
+
+        local lc, kc = R.CopyCells(live.cells), R.CopyCells(kept.cells)
+        -- Use one shared set of kill-time measurements for the comparison.
+        for k in pairs(lc) do if k ~= "farmactive:" .. char then lc[k] = nil end end
+        for k in pairs(kc) do if k ~= "farmactive:" .. char then kc[k] = nil end end
+        local calA = Lr.FarmSessionCheck(lc, lc["farmactive:" .. char].cal.entries, E.MobXp, char)
+        local calB = Lr.FarmSessionCheck(kc, kc["farmactive:" .. char].cal.entries, E.MobXp, char)
+        fitXp(lc)
+        for i, e in ipairs(lc["farmactive:" .. char].cal.entries) do
+            kc["farmactive:" .. char].cal.entries[i].xp = e.xp
+            kc["farmactive:" .. char].cal.entries[i].chainXp = e.chainXp
+        end
+        kc["farmactive:" .. char].cal.xp = lc["farmactive:" .. char].cal.xp
+        kc["farmactive:" .. char].cal.chainXp = lc["farmactive:" .. char].cal.chainXp
+        local ga = Lr.FarmCalibration(Lr.Cells(R.List(lc)), char, E.MobXp)
+        local gb = Lr.FarmCalibration(Lr.Cells(R.List(kc)), char, E.MobXp)
+        local same = ga.pass and ga.pass == gb.pass and near(ga.model, gb.model, 1e-6)
+            and near(ga.logged, gb.logged, 1e-6) and near(ga.fraction, gb.fraction)
+            and ga.leaveOneOut and #ga.leaveOneOut == 20
+        for i = 1, 20 do
+            if not same or not near(ga.leaveOneOut[i], gb.leaveOneOut and gb.leaveOneOut[i], 1e-6) then same = false end
+        end
+        ok(not oldMobs and same and calA and calB and near(calA.error, calB.error, 1e-6)
+            and near(Lr.ActiveFraction(lc, char), Lr.ActiveFraction(kc, char)),
+            "calibration after the rolling window matches a recompute over the kept sessions")
+
+        -- Assemble a save written before the rolling limit.
+        local old = { key = "farmactive:" .. char, sessions = 0, chain = 0, span = 0,
+                      cal = { xp = 0, chainXp = 0, mobs = {}, entries = {} } }
+        local boundary = 1000 + 5 * 3000
+        local before, after = {}, {}
+        for _, e in ipairs(all) do
+            if e.t < boundary then before[#before + 1] = e else after[#after + 1] = e end
+        end
+        for _, part in ipairs({ before, after }) do
+            local st = R.FromEvents(part)
+            local c = st.cells["farmactive:" .. char]
+            old.sessions = old.sessions + c.sessions
+            old.chain, old.span = old.chain + c.chain, old.span + c.span
+            old.cal.xp, old.cal.chainXp = old.cal.xp + c.cal.xp, old.cal.chainXp + c.cal.chainXp
+            for _, e in ipairs(c.cal.entries) do old.cal.entries[#old.cal.entries + 1] = e end
+            for k, m in pairs(c.cal.mobs) do
+                local t = old.cal.mobs[k]
+                if not t then
+                    t = { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0,
+                          spawnSpacingYards = m.spawnSpacingYards }
+                    old.cal.mobs[k] = t
+                end
+                t.secs, t.weighted = t.secs + m.secs, t.weighted + m.weighted
+            end
+        end
+        local store = { events = {}, archivedCount = #all, archivedCells = { ["farmactive:" .. char] = old },
+                        compactCarry = { farmOpen = {}, lastKill = {} } }
+        H.Attach(store)
+        local migrated = R.CopyCells(store.archivedCells)["farmactive:" .. char]
+        H.Attach(store)
+        H.Compact(store, 0, R)
+        local compacted = R.FromEvents({}, store.archivedCells, store.compactCarry).cells["farmactive:" .. char]
+        local twice = R.CopyCells(R.CopyCells(store.archivedCells))["farmactive:" .. char]
+        ok(old.sessions == 25 and migrated and migrated.sessions == 20
+            and deepEqual(migrated.cal.entries, a.cal.entries)
+            and near(migrated.cal.xp, a.cal.xp, 1e-6) and near(migrated.span, a.span, 1e-6)
+            and deepEqual(migrated, compacted) and deepEqual(migrated, twice)
+            and deepEqual(migrated, store.archivedCells["farmactive:" .. char]),
+            "migrating and compacting an older save keeps the latest sessions unchanged and is idempotent")
+
+        local store2 = { events = {} }
+        for _, e in ipairs(all) do store2.events[#store2.events + 1] = e end
+        -- Leave the next session open during compaction.
+        local nextEvents = makeSession(count + 1, 80, 150)
+        for i = 1, 10 do store2.events[#store2.events + 1] = nextEvents[i] end
+        H.Attach(store2)
+        H.Compact(store2, #all + 5, R)
+        H.Compact(store2, 2, R)
+        local rest = {}
+        for _, e in ipairs(store2.events) do rest[#rest + 1] = e end
+        for i = 11, #nextEvents do rest[#rest + 1] = nextEvents[i] end
+        local rolled = R.FromEvents(rest, store2.archivedCells, store2.compactCarry).cells["farmactive:" .. char]
+        local fullEvents = {}
+        append(fullEvents, all)
+        append(fullEvents, nextEvents)
+        local full = R.FromEvents(fullEvents).cells["farmactive:" .. char]
+        ok(rolled.sessions == 20 and deepEqual(rolled, full),
+            "repeated compaction across an open session preserves the rolling window")
+    end
+
+    ok(R.FARM_MAX_SESSIONS == Lr.FARM_MAX_SESSIONS and R.FARM_MAX_SESSIONS >= Lr.ACTIVE_MIN_SESSIONS,
+        "stored and learned farming windows match")
+end
+
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

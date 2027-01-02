@@ -64,6 +64,18 @@ function H.Attach(store)
     if type(store.openQuests) ~= "table" then store.openQuests = {} end
     if type(store.playClock) ~= "table" then store.playClock = {} end
     markLegacyFarming(store)
+    local rates = QM.Data and QM.Data.Rates
+    if rates and type(rates.CopyCells) == "function" and type(rates.TrimFarmWindow) == "function"
+       and type(store.archivedCells) == "table" then
+        for k, c in pairs(store.archivedCells) do
+            if type(k) == "string" and k:sub(1, #rates.FARM_PREFIX) == rates.FARM_PREFIX and type(c) == "table"
+               and type(c.cal) == "table" and type(c.cal.entries) == "table"
+               and #c.cal.entries > rates.FARM_MAX_SESSIONS then
+                local copied = rates.CopyCells({ [k] = c })[k]
+                if copied then store.archivedCells[k] = copied end
+            end
+        end
+    end
     store.version = H.VERSION
     return store
 end

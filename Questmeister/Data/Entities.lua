@@ -161,6 +161,7 @@ S.SessionEvent = {
     talents = "string?", version = "string?", db = "string?", freeSlots = "number?",
     -- kill: rested part of its XP, combat slice and full kill cycle (including recovery)
     rested = "number?", killSeconds = "number?", cycleSeconds = "number?", pet = "boolean?",
+    spawnSpacingYards = "number?",
     -- trip / recording fields: logged-in time since accept, movement form, other XP, plan picks
     loggedInSeconds = "number?", form = "string?", source = "string?", amount = "number?",
     pick = "{number}?", items = "{number}?", mobXp = "number?", minutes = "number?",

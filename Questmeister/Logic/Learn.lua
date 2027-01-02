@@ -186,6 +186,21 @@ local function sameFarmTotal(a, b)
     return math.abs(a - b) <= 0.001 * math.max(1, math.abs(a), math.abs(b))
 end
 
+Learn.SEARCH_MIN = 2         -- seconds between kills at the densest camps (start)
+Learn.SEARCH_MAX = 45        -- seconds between kills where spawns are far apart (start)
+Learn.SEARCH_PAD = 1.3       -- path longer than the straight line between spawns
+Learn.FARM_MAX_SESSIONS = 20
+
+-- Seconds walking between kills for a farm spot. FarmRate and the calibration gate share this.
+function Learn.SearchSeconds(o)
+    local y = o and o.spawnSpacingYards
+    if type(y) ~= "number" or y <= 0 then return Learn.SEARCH end
+    local sec = y * Learn.SEARCH_PAD / 7
+    if sec < Learn.SEARCH_MIN then sec = Learn.SEARCH_MIN end
+    if sec > Learn.SEARCH_MAX then sec = Learn.SEARCH_MAX end
+    return sec
+end
+
 -- Evaluate a set of sessions represented by stored totals. rates caches the in-chain rate per mob.
 local function farmCheck(mobs, chain, span, sessions, xp, mobXp, keyed)
     if sessions < 1 or span <= 0 or xp <= 0 or chain < 0 then return nil end
@@ -198,7 +213,8 @@ local function farmCheck(mobs, chain, span, sessions, xp, mobXp, keyed)
         local t, w = farmNum(m.secs), farmNum(m.weighted)
         if not level or not mob or not t or not w or t < -0.001 or w < -0.001 then return nil end
         local elite = m.elite == true
-        local k = Learn.Kill(keyed, mob - level, elite)
+        local search = m.spawnSpacingYards ~= nil and Learn.SearchSeconds(m) or nil
+        local k = Learn.Kill(keyed, mob - level, elite, search)
         if not k or type(k.value) ~= "number" or k.value <= 0 then return nil end
         t, w = math.max(0, t), math.max(0, w)
         local rate = mobXp(mob, level, elite) / Learn.FarmKillSeconds(k) * 60
@@ -225,7 +241,8 @@ function Learn.FarmSessionCheck(cells, entries, mobXp, char)
         for k, m in pairs(e.mobs) do
             local t = mobs[k]
             if not t then
-                t = { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0 }
+                t = { level = m.level, mob = m.mob, elite = m.elite, secs = 0, weighted = 0,
+                      spawnSpacingYards = m.spawnSpacingYards }
                 mobs[k] = t
             end
             t.secs, t.weighted = t.secs + m.secs, t.weighted + m.weighted
@@ -248,7 +265,7 @@ local function computeFarmCalibration(cells, char, mobXp)
     end
     -- The numerator and the denominator must cover the same sessions.
     local entries = cal.entries
-    if #entries ~= sessions then return result end
+    if #entries ~= sessions or sessions > Learn.FARM_MAX_SESSIONS then return result end
     local sumXp, sumChain, sumSpan = 0, 0, 0
     for _, e in ipairs(entries) do
         if type(e) ~= "table" or type(e.mobs) ~= "table" then return result end
@@ -284,7 +301,7 @@ local function computeFarmCalibration(cells, char, mobXp)
         for k, m in pairs(cal.mobs) do
             local x = e.mobs[k]
             if x ~= nil and type(x) ~= "table" then result.pass = false; return result end
-            mobs[k] = { level = m.level, mob = m.mob, elite = m.elite,
+            mobs[k] = { level = m.level, mob = m.mob, elite = m.elite, spawnSpacingYards = m.spawnSpacingYards,
                         secs = farmNum(m.secs) - (x and (farmNum(x.secs) or 0) or 0),
                         weighted = farmNum(m.weighted) - (x and (farmNum(x.weighted) or 0) or 0) }
         end

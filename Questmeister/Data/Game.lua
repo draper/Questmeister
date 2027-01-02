@@ -877,7 +877,7 @@ local function login()
     G.freeSlots = freeBagSlots()
     G.loggedSlots = G.freeSlots
     QM.Data.Port.Start({ playerApi = G.api, store = G.Store(), charKey = G.Char,
-                         stamp = G.Stamp, candidates = G.Candidates, world = G.World, crossings = G.Crossings })
+                         stamp = G.Stamp, candidates = G.Candidates, world = G.World, spot = G.Spot, crossings = G.Crossings })
     G.LoadFavor()
     G.zoneMap = G.ZoneMap()
     local sched = QM.Bus.scheduler
