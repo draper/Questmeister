@@ -114,6 +114,7 @@ function H.Compact(store, drop, rates)
                 end
             end
             if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end
+            if type(cc.farmOpen) == "table" and type(rates.CleanFarmOpen) == "function" then st.farmOpen = rates.CleanFarmOpen(cc.farmOpen) end
         end
         for i = 1, drop do
             rates.Feed(st, list[i])
@@ -131,6 +132,7 @@ function H.Compact(store, drop, rates)
         lastKillMap = state.lastKillMap,
         where = state.where,
         dead = state.dead,
+        farmOpen = state.farmOpen,
     }
     local kept = {}
     for i = drop + 1, #list do kept[#kept + 1] = list[i] end

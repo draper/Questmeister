@@ -128,6 +128,43 @@ Learn.SEARCH = 8     -- typical walking and search already included in the full-
 -- prior and the estimated kill time does not change.
 Learn.KILL_K = 12
 
+-- Farming active fraction: chain time divided by merged farming-session time.
+-- The pooled prior comes from the logged sessions (9 sessions, logs through Dec 31 2026).
+-- A character's own sessions shrink toward that prior by n / (n + 12).
+Learn.ACTIVE_PRIOR = 0.7518
+Learn.ACTIVE_K = 12
+Learn.FARM_PREFIX = "farmactive:"
+
+local function farmNum(v)
+    local x = tonumber(v)
+    if x and x == x and x ~= math.huge and x ~= -math.huge then return x end
+    return nil
+end
+
+local function farmCell(cells, key)
+    if type(cells) ~= "table" then return nil end
+    local direct = cells[key]
+    if type(direct) == "table" then return direct end
+    for _, c in pairs(cells) do
+        if type(c) == "table" and c.key == key then return c end
+    end
+    return nil
+end
+
+function Learn.ActiveFraction(cells, char)
+    local prior = Learn.ACTIVE_PRIOR
+    if type(char) ~= "string" or char == "" then return prior, 0, nil end
+    local c = farmCell(cells, Learn.FARM_PREFIX .. char)
+    if type(c) ~= "table" then return prior, 0, nil end
+    local sessions, chain, span = farmNum(c.sessions), farmNum(c.chain), farmNum(c.span)
+    if not sessions or not chain or not span then return prior, 0, nil end
+    if sessions < 1 or chain < 0 or span <= 0 or chain > span * 1.001 then return prior, 0, nil end
+    local raw = chain / span
+    if raw > 1 then raw = 1 end
+    local shrunk = (sessions * raw + Learn.ACTIVE_K * prior) / (sessions + Learn.ACTIVE_K)
+    return shrunk, sessions, raw
+end
+
 function Learn.Kill(cells, gap, elite, search)
     local key = Learn.KillKey(gap, elite)
     local model = Learn.ModelKillSeconds(gap, elite)

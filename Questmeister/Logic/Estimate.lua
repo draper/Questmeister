@@ -687,17 +687,20 @@ end
 
 -- ------------------------------------------------------------------ mob farming
 
--- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
--- The rested pool lifts it as in 4.4.
+-- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included,
+-- times the farming active fraction. The active fraction replaces WAIT_SHARE for farming only.
+-- Quest objective time keeps WAIT_SHARE. The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
     local search = o and Estimate.SearchSeconds(o) or nil
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
     -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
-    -- WAIT_SHARE (10%) matches quest objective time.
+    -- The active fraction is the share of a farming session spent in kill chains.
     local sec = k.value
-    sec = sec / (1 - Estimate.WAIT_SHARE)
+    local frac = Logic.Learn.ActiveFraction(ctx.cells, ctx.who and ctx.who.char)
+    if type(frac) ~= "number" or frac ~= frac or frac <= 0 then frac = Logic.Learn.ACTIVE_PRIOR end
+    sec = sec / frac
     local per = Estimate.MobXp(M, L, elite)
     local rate = per / sec * 60
     local hour = rate * 60

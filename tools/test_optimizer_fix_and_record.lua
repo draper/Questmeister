@@ -270,12 +270,12 @@ do
     local rFilled, kFilled = E.FarmRate(22, false, { level = 23, cells = filledCells, rested = 0 })
     local rModel, kModel = E.FarmRate(22, false, { level = 23, cells = {}, rested = 0 })
     local per = E.MobXp(22, 23, false)
-    local waitDiv = 1 - E.WAIT_SHARE
+    local waitDiv = QM.Logic.Learn.ACTIVE_PRIOR
     ok(kFilled.tier ~= "T5" and math.abs(rFilled - per / (kFilled.value / waitDiv) * 60) < 0.01,
-        "item 2/4: filled FarmRate uses the shrunk Learn.Kill value with WAIT_SHARE and no double-counted search")
+        "item 2/4: filled FarmRate uses the shrunk Learn.Kill value with the farming active fraction and no double-counted search")
     local baseModel = QM.Logic.Learn.ModelKillSeconds(-1, false)
     ok(kModel.tier == "T5" and math.abs(rModel - per / (baseModel / waitDiv) * 60) < 0.01,
-        "item 2/4: unfilled T5 FarmRate uses the full-cycle model prior with WAIT_SHARE")
+        "item 2/4: unfilled T5 FarmRate uses the full-cycle model prior with the farming active fraction")
     local thinCells = { ["kill:+1:normal"] = { key = "kill:+1:normal", n = 6, mean = 25.0, m2 = 30 } }
     local rThin, kThin = E.FarmRate(24, false, { level = 23, cells = thinCells, rested = 0 })
     local perPlus1 = E.MobXp(24, 23, false)

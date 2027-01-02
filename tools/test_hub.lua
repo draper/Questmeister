@@ -162,15 +162,15 @@ end
 for _, q in ipairs(qs) do q.xp = 2500 end
 local fixed = plan({})
 show(fixed, "fixed 2500 XP")
-ok(math.abs(fixed.baselineXpPerMin - 254.22) < 0.01 and math.abs(fixed.baselineXpPerMin - noDataFarm) < 0.01,
-    string.format("fixed 2500 XP: the no-data farm baseline is about 254 XP/min (%.2f)", fixed.baselineXpPerMin))
-ok(selected(fixed) == "1,2,3,4" and pickupIds(fixed) == "1,2,3,4",
-    "fixed 2500 XP: Raceway 1, 2, 3 and 4 are kept and picked up first; Raceway 5 is dropped (selected "
+ok(math.abs(fixed.baselineXpPerMin - noDataFarm) < 0.01 and math.abs(noDataFarm - 212.36) < 0.01,
+    string.format("fixed 2500 XP: the no-data farm baseline is the FarmRate value, about 212 XP/min (%.2f)", fixed.baselineXpPerMin))
+ok(selected(fixed) == "1,2,3,4,5" and pickupIds(fixed) == "1,2,3,4,5",
+    "fixed 2500 XP: Raceway 1, 2, 3, 4 and 5 are kept and picked up first (selected "
     .. selected(fixed) .. ")")
 
 local fixedOne = plan({ { id = qs[1].questId, complete = false, progress = {} } })
-ok(selected(fixedOne) == "1,2,3,4" and pickupIds(fixedOne) == "2,3,4",
-    "fixed 2500 XP with Raceway 1 already picked up: Raceway 2, 3 and 4 are picked up; Raceway 5 is dropped")
+ok(selected(fixedOne) == "1,2,3,4,5" and pickupIds(fixedOne) == "2,3,4,5",
+    "fixed 2500 XP with Raceway 1 already picked up: Raceway 2, 3, 4 and 5 are picked up")
 
 -- Each quest on its own beats farming only above the reward that matches the no-data FarmRate.
 for i, q in ipairs(qs) do
@@ -179,8 +179,8 @@ for i, q in ipairs(qs) do
     local threshold = noDataFarm * sc.minutes.total - otherXp
     q.xp = 2500
     local soloFixed = plan({}, { q })
-    ok(2500 < threshold and soloFixed.scores[q.questId].xpPerMin < noDataFarm and #soloFixed.picks == 0,
-        string.format("fixed 2500 XP: Raceway %d alone is below farming; it needs more than %.0f XP", i, threshold))
+    ok(2500 > threshold and soloFixed.scores[q.questId].xpPerMin > noDataFarm and #soloFixed.picks == 1,
+        string.format("fixed 2500 XP: Raceway %d alone is above farming; it needs more than %.0f XP", i, threshold))
     q.xp = math.floor(threshold) - 1
     local below = plan({}, { q })
     q.xp = math.ceil(threshold) + 1
@@ -210,8 +210,8 @@ end
 
 do
     local good, below, above = filteredCorrectly(fixed)
-    ok(good and below > 0 and above > 0,
-        string.format("bundles below the farm baseline are filtered out while faster bundles are kept (%d below, %d above)", below, above))
+    ok(good and below == 0 and above > 0,
+        string.format("at 2500 XP every hub bundle is at or above the farm baseline and is kept (%d below, %d above)", below, above))
     ok(filteredCorrectly(fixedOne), "bundles below the farm baseline are also filtered out when a quest is already picked up")
 
     for _, q in ipairs(qs) do q.xp = 500 end

@@ -326,3 +326,21 @@ empty, so they no longer produce a NaN farming rate.
 
 The no-data farm baseline is known to run hot: for Prissy in S09 the model gives 197 XP/min,
 against about 171 XP/min logged. Farming still uses WAIT_SHARE. The fix is tracked in #39.
+
+## Round 10: farming active fraction
+
+Farming no longer divides kill time by 1 - WAIT_SHARE. It divides by the farming active fraction, the share of a farming session spent in kill chains. Quest objective time still uses WAIT_SHARE.
+
+A kill chain is consecutive kills by one character on one map, no more than 120 seconds apart, and it breaks at a vendor visit, death, zone change, login or logout. A farming session merges chains across interruptions of up to 10 minutes. It ends at a quest accept or turn-in, at login or logout, or when the next kill is more than 10 minutes after the previous chain. A session counts only when it lasts at least 15 minutes and has at least 20 kills. The active fraction is chain time divided by merged session time.
+
+The pooled prior is 0.7518, from 9 qualifying sessions in the play logs through Dec 31 2026 (chain time 203.4 minutes, merged session time 270.6 minutes). A character's own sessions shrink toward that prior by n / (n + 12), where n is that character's qualifying sessions.
+
+Per-character totals are stored as rate cells named farmactive:<character>, so they stay with archived cells through history compaction. An unfinished session is carried in the compaction boundary and is not counted until it ends. Saved logs that still contain their events rebuild these totals from the events. Corrupt totals and corrupt carried sessions are ignored.
+
+On those combined logs the characters are:
+
+- Knore: 3 sessions, raw 0.8528, shrunk 0.7720
+- Prissy: 1 session, raw 0.8208, shrunk 0.7571
+- Smelly: 5 sessions, raw 0.6908, shrunk 0.7338
+
+The scenario snapshots are the Dec 28 log only, so their per-character fractions are the ones rebuilt from that log: Knore 0.7532, Prissy 0.7571, Smelly 0.7791.

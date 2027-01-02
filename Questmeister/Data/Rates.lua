@@ -195,12 +195,20 @@ local function repairCell(c)
     return copy
 end
 
+local farmTotals, farmNumber
+
 function R.CopyCells(src)
     local out = {}
     for k, c in pairs(type(src) == "table" and src or {}) do
         local copy
+        local farmCell = type(k) == "string" and k:sub(1, #R.FARM_PREFIX) == R.FARM_PREFIX
         local deathKey = type(k) == "string" and k:sub(1, 7) == "deaths:"
-        if type(c) == "table" and type(k) == "string" and not deathKey and k:find(":", 1, true)
+        if farmCell then
+            if farmTotals(c) then
+                copy = { key = type(c.key) == "string" and c.key or tostring(k),
+                         sessions = farmNumber(c.sessions), chain = farmNumber(c.chain), span = farmNumber(c.span) }
+            end
+        elseif type(c) == "table" and type(k) == "string" and not deathKey and k:find(":", 1, true)
            and (c.hours ~= nil or c.count ~= nil) then
             -- Only death cells record hours; a stray hours or count field does not change a kill cell.
             local clean = {}
@@ -219,9 +227,153 @@ function R.CopyCells(src)
 end
 
 -- Folding the play log into cells. state = R.NewState(archivedCells); R.Feed(state, ev) per SessionEvent.
+-- Farming active fraction. A kill chain is consecutive kills of one character on one map,
+-- no more than 120 s apart, not split by a vendor visit, death, zone change, login or logout.
+-- A farming session merges chains across interruptions of up to 10 minutes and ends at a quest
+-- accept or turn-in, at login or logout, or when the next kill is more than 10 minutes after the
+-- previous chain. It counts only if it lasts at least 15 minutes and has at least 20 kills.
+-- Active fraction = chain time / merged session time.
+R.ACTIVE_PRIOR = 0.7518   -- pooled chain time / merged session time, 9 sessions, logs through Dec 31 2026
+R.ACTIVE_K = 12           -- sessions of the prior in the per-character blend
+R.FARM_MERGE = 600        -- seconds; a longer interruption starts a new farming session
+R.FARM_MIN_SPAN = 15 * 60 -- seconds; shorter farming sessions are not counted
+R.FARM_MIN_KILLS = 20     -- kills; farming sessions with fewer kills are not counted
+R.FARM_PREFIX = "farmactive:"
+
+local function farmKey(char) return R.FARM_PREFIX .. tostring(char) end
+
+function farmNumber(v)
+    local x = tonumber(v)
+    if x and x == x and x ~= math.huge and x ~= -math.huge then return x end
+    return nil
+end
+
+-- A stored farming total is usable only with a positive session count and positive times.
+function farmTotals(c)
+    if type(c) ~= "table" then return nil end
+    local sessions = farmNumber(c.sessions)
+    local chain = farmNumber(c.chain)
+    local span = farmNumber(c.span)
+    if not sessions or not chain or not span then return nil end
+    if sessions < 1 or chain < 0 or span <= 0 or chain > span * 1.001 then return nil end
+    return sessions, chain, span
+end
+
+local function closeFarm(state, who)
+    local open = state.farmOpen and state.farmOpen[who]
+    if state.farmOpen then state.farmOpen[who] = nil end
+    if type(open) ~= "table" or type(open.chains) ~= "table" or #open.chains == 0 then return end
+    local firstCh, lastCh = open.chains[1], open.chains[#open.chains]
+    if type(firstCh) ~= "table" or type(lastCh) ~= "table" then return end
+    local first, last = farmNumber(firstCh.first), farmNumber(lastCh.last)
+    if not first or not last then return end
+    local span = last - first
+    local chain, kills = 0, 0
+    for _, ch in ipairs(open.chains) do
+        if type(ch) == "table" then
+            chain = chain + (farmNumber(ch.secs) or 0)
+            kills = kills + (farmNumber(ch.kills) or 0)
+        end
+    end
+    if span >= R.FARM_MIN_SPAN and kills >= R.FARM_MIN_KILLS and span > 0 then
+        local key = farmKey(who)
+        local c = state.cells[key]
+        if not farmTotals(c) then
+            c = { key = key, sessions = 0, chain = 0, span = 0 }
+            state.cells[key] = c
+        end
+        c.sessions = c.sessions + 1
+        c.chain = c.chain + chain
+        c.span = c.span + span
+    end
+end
+
+local function farmKill(state, ev, who)
+    if type(ev.t) ~= "number" then return end
+    state.farmOpen = state.farmOpen or {}
+    local s = state.farmOpen[who]
+    if s and type(s.chains) == "table" and #s.chains > 0 then
+        local ch = s.chains[#s.chains]
+        if type(ch) == "table" and type(ch.last) == "number" and ev.t - ch.last > R.FARM_MERGE then
+            closeFarm(state, who)
+            s = nil
+        end
+    end
+    if type(s) ~= "table" or type(s.chains) ~= "table" then
+        s = { chains = {}, kills = 0, broken = false }
+        state.farmOpen[who] = s
+    end
+    local linked = false
+    if s.prevT and not s.broken and s.prevMap == ev.uiMapId then
+        local dt = ev.t - s.prevT
+        if dt > 0 and dt <= R.KILL_GAP then linked = true end
+    end
+    if linked and type(s.chains[#s.chains]) == "table" then
+        local ch = s.chains[#s.chains]
+        ch.last = ev.t
+        ch.kills = (ch.kills or 1) + 1
+        ch.secs = (ch.secs or 0) + (ev.t - s.prevT)
+    else
+        s.chains[#s.chains + 1] = { first = ev.t, last = ev.t, kills = 1, secs = 0 }
+    end
+    s.kills = (s.kills or 0) + 1
+    s.prevT = ev.t
+    s.prevMap = ev.uiMapId
+    s.broken = false
+end
+
+local function farmBreak(state, who)
+    local s = state.farmOpen and state.farmOpen[who]
+    if type(s) == "table" then s.broken = true end
+end
+
+-- Active fraction for one character: its own qualifying sessions shrunk toward the pooled prior
+-- by n / (n + 12). With no qualifying sessions the prior is used unchanged.
+function R.ActiveFraction(cells, char)
+    local prior = R.ACTIVE_PRIOR
+    if type(char) ~= "string" or char == "" or type(cells) ~= "table" then return prior, 0, nil end
+    local sessions, chain, span = farmTotals(cells[farmKey(char)])
+    if not sessions then return prior, 0, nil end
+    local raw = chain / span
+    if raw > 1 then raw = 1 end
+    local shrunk = (sessions * raw + R.ACTIVE_K * prior) / (sessions + R.ACTIVE_K)
+    return shrunk, sessions, raw
+end
+
+
+-- Open farming sessions carried across compaction. Corrupt entries are dropped.
+function R.CleanFarmOpen(src)
+    local out = {}
+    if type(src) ~= "table" then return out end
+    for k, v in pairs(src) do
+        if type(k) == "string" and type(v) == "table" and type(v.chains) == "table" then
+            local chains, ok = {}, true
+            for _, ch in ipairs(v.chains) do
+                if type(ch) ~= "table" or not farmNumber(ch.first) or not farmNumber(ch.last) then
+                    ok = false
+                    break
+                end
+                chains[#chains + 1] = {
+                    first = farmNumber(ch.first), last = farmNumber(ch.last),
+                    kills = farmNumber(ch.kills) or 1, secs = farmNumber(ch.secs) or farmNumber(ch.time) or 0,
+                }
+            end
+            if ok then
+                out[k] = {
+                    chains = chains, kills = farmNumber(v.kills) or 0,
+                    prevT = farmNumber(v.prevT), prevMap = v.prevMap,
+                    broken = v.broken == true,
+                }
+            end
+        end
+    end
+    return out
+end
+
 function R.NewState(archivedCells)
     return {
         cells = R.CopyCells(archivedCells),
+        farmOpen = {},
         lastT = {},
         lastKill = {},
         lastKillMap = {},
@@ -251,6 +403,15 @@ function R.Feed(state, ev)
         state.where[who] = here
     end
     local typ = ev.type
+    if ev.char then
+        if typ == "kill" then
+            farmKill(state, ev, who)
+        elseif typ == "accept" or typ == "turnin" or typ == "login" or typ == "logout" then
+            closeFarm(state, who)
+        elseif typ == "vendor" or typ == "death" or typ == "revive" or typ == "zone" then
+            farmBreak(state, who)
+        end
+    end
     if typ == "kill" then
         -- Full kill cycle (combat, recovery, looting, pull-to-pull rest, walking and search), matching
         -- the full-cycle kill prior in ModelKillSeconds.
@@ -328,6 +489,31 @@ function R.FromEvents(events, archivedCells, compactCarry)
         end
         if type(compactCarry.dead) == "table" then
             for k, v in pairs(compactCarry.dead) do state.dead[k] = v end
+        end
+        if type(compactCarry.farmOpen) == "table" then
+            state.farmOpen = state.farmOpen or {}
+            for k, v in pairs(compactCarry.farmOpen) do
+                if type(k) == "string" and type(v) == "table" and type(v.chains) == "table" then
+                    local chains, ok = {}, true
+                    for _, ch in ipairs(v.chains) do
+                        if type(ch) ~= "table" or not farmNumber(ch.first) or not farmNumber(ch.last) then
+                            ok = false
+                            break
+                        end
+                        chains[#chains + 1] = {
+                            first = farmNumber(ch.first), last = farmNumber(ch.last),
+                            kills = farmNumber(ch.kills) or 1, secs = farmNumber(ch.secs) or farmNumber(ch.time) or 0,
+                        }
+                    end
+                    if ok then
+                        state.farmOpen[k] = {
+                            chains = chains, kills = farmNumber(v.kills) or 0,
+                            prevT = farmNumber(v.prevT), prevMap = v.prevMap,
+                            broken = v.broken == true,
+                        }
+                    end
+                end
+            end
         end
     end
     for _, ev in ipairs(events or {}) do R.Feed(state, ev) end
