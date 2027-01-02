@@ -310,8 +310,15 @@ do
     end
     local st = R.FromEvents(evs)
     local cal = Lr.FarmCalibration(st.cells, "M1-", E.MobXp)
-    ok(cal.sessions == 3 and cal.pass and math.abs(cal.inChainError) <= 0.01 and math.abs(cal.error) <= 0.01,
-        string.format("exact-speed 3x5x5 farming stays within 1%% in-chain and session (%.2f%%, %.2f%%)",
+    local c = st.cells["farmactive:M1-"]
+    -- At exact speed, logged XP excludes each chain's first kill, so the logged session rate is
+    -- the kill rate times the chain share. The gate checks the shrunk fraction that is applied.
+    local raw = c.chain / c.span
+    local applied = E.FarmRate(30, false, { level = 30, cells = st.cells, rested = 0, who = { char = "M1-" } })
+    ok(cal.sessions == 3 and cal.pass and math.abs(cal.inChainError) <= 0.01
+        and near(c.cal.xp, 3 * 5 * 4 * xp) and near(cal.logged, xp / kSecs * 60 * raw)
+        and near(cal.model, xp / kSecs * 60 * cal.fraction) and near(applied, cal.model),
+        string.format("exact-speed 3x5x5 farming excludes chain-start XP and checks the shrunk fraction (%.2f%%, %.2f%%)",
             (cal.inChainError or 0) * 100, (cal.error or 0) * 100))
 end
 
@@ -401,6 +408,77 @@ end
 do
     ok(R.ACTIVE_PRIOR == Lr.ACTIVE_PRIOR and R.ACTIVE_K == Lr.ACTIVE_K and R.FARM_PREFIX == Lr.FARM_PREFIX,
         "farming prior, shrinkage and cell prefix match between stored rates and learned rates")
+end
+
+-- The gate checks the same per-mob rate that FarmRate applies to a calibrated character.
+do
+    local evs, t = {}, 1000
+    local groups = {
+        { mob = 29, secs = 32, chains = 2 },
+        { mob = 30, secs = 50, chains = 2 },
+    }
+    for _ = 1, 3 do
+        for _, g in ipairs(groups) do
+            for _ = 1, g.chains do
+                for k = 0, 5 do
+                    evs[#evs + 1] = { type = "kill", t = t + k * g.secs, char = "Eq-", level = 30,
+                        mobLevel = g.mob, xp = E.MobXp(g.mob, 30, false), rested = 0, uiMapId = 1,
+                        cycleSeconds = g.secs }
+                end
+                t = t + 5 * g.secs
+                evs[#evs + 1] = { type = "vendor", t = t + 10, char = "Eq-" }
+                t = t + 150
+            end
+        end
+        evs[#evs + 1] = { type = "logout", t = t + 10, char = "Eq-" }
+        t = t + 2000
+    end
+    local st = R.FromEvents(evs)
+    local c = st.cells["farmactive:Eq-"]
+    local frac = Lr.ActiveFraction(st.cells, "Eq-")
+    -- Normalize logged XP to the applied rate while retaining measured kill times.
+    local total, weights = 0, 0
+    for _, m in pairs(c.cal.mobs) do
+        local k = Lr.Kill(st.cells, m.mob - m.level, false)
+        total = total + E.MobXp(m.mob, m.level, false) / k.measured * 60 * frac * m.weighted
+        weights = weights + m.weighted
+    end
+    local expected = total / weights
+    local function at(factor)
+        local copy = R.CopyCells(st.cells)
+        local cell = copy["farmactive:Eq-"]
+        local sessionXp = expected * cell.span / 60 / factor
+        cell.cal.xp, cell.cal.chainXp = sessionXp, sessionXp
+        return copy
+    end
+    local cells = at(1)
+    local cal = Lr.FarmCalibration(cells, "Eq-", E.MobXp)
+    local applied, w = 0, 0
+    for _, m in pairs(cells["farmactive:Eq-"].cal.mobs) do
+        local rate = E.FarmRate(m.mob, false, { level = m.level, cells = cells, rested = 0, who = { char = "Eq-" } },
+            { spawnSpacingYards = 40 })
+        applied = applied + rate * m.weighted
+        w = w + m.weighted
+    end
+    ok(cal.pass and near(cal.fraction, frac) and math.abs(c.chain / c.span - frac) > 0.01
+        and near(cal.model, expected) and near(cal.model, applied / w),
+        "gated farming rate equals the applied FarmRate across mob levels")
+
+    local fallback = true
+    for _, factor in ipairs({ 0.89, 1.11 }) do
+        local bad = at(factor)
+        local bc = Lr.FarmCalibration(bad, "Eq-", E.MobXp)
+        if bc.pass then fallback = false end
+        for _, m in pairs(bad["farmactive:Eq-"].cal.mobs) do
+            local rate, k = E.FarmRate(m.mob, false, { level = m.level, cells = bad, rested = 0, who = { char = "Eq-" } })
+            local wait = E.MobXp(m.mob, m.level, false) / (k.value / (1 - E.WAIT_SHARE)) * 60
+            if not near(rate, wait) then fallback = false end
+        end
+    end
+    for _, factor in ipairs({ 0.91, 1.09 }) do
+        if not Lr.FarmCalibration(at(factor), "Eq-", E.MobXp).pass then fallback = false end
+    end
+    ok(fallback, "applied farming rate outside 10% in either direction falls back to WAIT_SHARE")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

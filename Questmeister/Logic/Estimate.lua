@@ -697,20 +697,27 @@ function Estimate.FarmRate(M, elite, ctx, o)
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
     -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
-    -- Only a character whose calibration passes uses its active fraction. No-data and
-    -- uncalibrated characters use WAIT_SHARE.
+    -- Only a character whose calibration passes uses its shrunk active fraction, with the same
+    -- measured kill time that the calibration gate checks. No-data and uncalibrated characters
+    -- use WAIT_SHARE.
     local sec = k.value
     local frac = 1 - Estimate.WAIT_SHARE
     local char = ctx.who and ctx.who.char
+    local calibrated = false
     if type(char) == "string" and char ~= "" then
         local cal = Logic.Learn.FarmCalibration(ctx.cells, char, Estimate.MobXp)
         if cal.pass and type(cal.fraction) == "number" and cal.fraction == cal.fraction and cal.fraction > 0 then
             frac = cal.fraction
+            calibrated = true
         end
     end
-    sec = sec / frac
-    local per = Estimate.MobXp(M, L, elite)
-    local rate = per / sec * 60
+    local rate
+    if calibrated then
+        rate = Logic.Learn.FarmRateAt(k, M, L, elite, frac, Estimate.MobXp)
+    else
+        sec = sec / frac
+        rate = Estimate.MobXp(M, L, elite) / sec * 60
+    end
     local hour = rate * 60
     if (ctx.rested or 0) > 0 and hour > 0 then rate = rate * (1 + math.min(1, ctx.rested / hour)) end
     return rate, k

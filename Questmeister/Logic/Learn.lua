@@ -166,10 +166,24 @@ function Learn.ActiveFraction(cells, char)
 end
 
 -- A character uses its active fraction only after at least three qualifying sessions and only
--- when the per-mob model reproduces its logged kill-only rates within 10%, both inside kill
--- chains and over whole farming sessions. Otherwise farming uses WAIT_SHARE.
+-- when the per-mob rate that FarmRate applies reproduces its logged kill-only rate over whole
+-- farming sessions within 10%. Otherwise farming uses WAIT_SHARE.
 Learn.ACTIVE_MIN_SESSIONS = 3
 Learn.ACTIVE_TOLERANCE = 0.10
+
+-- Calibrated farming uses the measured full-cycle kill time when there are samples, or the
+-- Learn.Kill estimate otherwise. The calibration gate and FarmRate share this value.
+function Learn.FarmKillSeconds(k)
+    if type(k.measured) == "number" and k.measured > 0 and (k.n or 0) > 0 then
+        return k.measured
+    end
+    return k.value
+end
+
+-- Unrested XP per minute at one player and mob level for a given active fraction.
+function Learn.FarmRateAt(k, mob, level, elite, fraction, mobXp)
+    return mobXp(mob, level, elite) / Learn.FarmKillSeconds(k) * fraction * 60
+end
 
 local function computeFarmCalibration(cells, char, mobXp)
     local frac, sessions = Learn.ActiveFraction(cells, char)
@@ -194,16 +208,9 @@ local function computeFarmCalibration(cells, char, mobXp)
         local elite = m.elite == true
         local k = Learn.Kill(keyed, mob - level, elite)
         if not k or type(k.value) ~= "number" or k.value <= 0 then return result end
-        -- Compare with the measured full-cycle kill time when the character has samples.
-        -- Learn.Kill shrinks that measurement toward the prior; the shrinkage is not a
-        -- farming-fraction error, the same way the active-fraction shrink is not.
-        local secsPerKill = k.value
-        if type(k.measured) == "number" and k.measured > 0 and (k.n or 0) > 0 then
-            secsPerKill = k.measured
-        end
-        local rate = mobXp(mob, level, elite) / secsPerKill * 60
+        local rate = mobXp(mob, level, elite) / Learn.FarmKillSeconds(k) * 60
         inChain = inChain + rate * t
-        session = session + rate * w
+        session = session + Learn.FarmRateAt(k, mob, level, elite, frac, mobXp) * w
         secs = secs + t
         weighted = weighted + w
     end
@@ -211,15 +218,13 @@ local function computeFarmCalibration(cells, char, mobXp)
     result.loggedInChain = chainXp / chain * 60
     result.modelInChain = inChain / secs
     result.logged = xp / span * 60
-    -- Compare the session rate with the character's own chain share. The shrunk fraction is
-    -- what FarmRate applies after the character passes; shrinkage itself is not a model error.
-    local raw = chain / span
-    if raw > 1 then raw = 1 end
-    result.model = session / weighted * raw
+    -- The gate checks the shrunk fraction that FarmRate applies. Both this rate and the logged
+    -- kill-only XP cover the kills after the first kill of each chain.
+    result.model = session / weighted
     local e1 = result.modelInChain / result.loggedInChain - 1
     local e2 = result.model / result.logged - 1
     result.inChainError, result.error = e1, e2
-    result.pass = math.abs(e1) <= Learn.ACTIVE_TOLERANCE + 1e-9 and math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
+    result.pass = math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
     return result
 end
 
