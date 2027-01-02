@@ -58,8 +58,8 @@ local ev = {
     { t = 1136, type = "progress", char = "A", level = 20, uiMapId = 1, talents = "5/0/0", objType = "item", count = 4, seconds = 200 },
     { t = 1140, type = "progress", char = "A", level = 20, uiMapId = 1, talents = "5/0/0", objType = "item", count = 1 },
     { t = 1145, type = "progress", char = "B", level = 20, uiMapId = 7, talents = "1/0/0", objType = "monster", count = 1, seconds = 90, class = "SHAMAN" },
-    { t = 1150, type = "kill", char = "A", level = 20, mobLevel = 22, rank = "elite", killSeconds = 45 },
-    { t = 1160, type = "kill", char = "A", level = 20, mobLevel = 22, rank = "elite", killSeconds = 900 },
+    { t = 1150, type = "kill", char = "A", level = 20, mobLevel = 22, rank = "elite", killSeconds = 20, cycleSeconds = 45 },
+    { t = 1160, type = "kill", char = "A", level = 20, mobLevel = 22, rank = "elite", killSeconds = 20, cycleSeconds = 900 },
     { t = 1170, type = "leg", char = "A", uiMapId = 1, legMin = 4, legActual = 5 },
 }
 local st = R.FromEvents(ev)

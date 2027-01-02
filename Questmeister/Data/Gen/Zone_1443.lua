@@ -6,7 +6,6 @@ QM.Data.Gen = QM.Data.Gen or {}
 QM.Data.Gen.Zones = QM.Data.Gen.Zones or {}
 QM.Data.Gen.Zones[1443] = {
 [261]="39|34|1443|1443:66.5:7.8|1443:66.5:7.8|1@2652:34.1:7|1182|1182|3000|yes|39|Down the Scarlet Path|Destroy 30 Undead Ravagers, then return to Brother Anton at Nijel's Point.|A|Human,Dwarf,NightElf,Gnome|||||",
-[635]="35|30|1417|1443:70.2:47|1417:62.5:33.8||||1350|yes|35|Crystal in the Mountains|Find the crystal from your vision.|AH||||||",
 [1052]="40|34|1443|1443:66.5:7.8|1424:51.4:58.5||1182|3980|1550|yes|40|Down the Scarlet Path|Take Brother Anton's Letter of Commendation to Raleigh the Devout in Southshore.|A|Human,Dwarf,NightElf,Gnome||261|||",
 [1365]="35|30|1443|1443:56.2:59.5|1443:56.2:59.5|1@1443:73.3:46.7|5395|5395|3450|yes|35|Khan Dez'hepah|Bring Khan Dez'hepah's Head to Felgur Twocuts in Desolace.|H|Orc,Scourge,Tauren,Troll|||||",
 [1366]="31|30|1443|1443:56.2:59.5|1443:56.2:59.5|1@1443:66.5:73.3|5395|5395|3862|yes|31|Centaur Bounty|Bring 15 Centaur Ears to Felgur Twocuts in Desolace.|H|Orc,Scourge,Tauren,Troll||1365|||",

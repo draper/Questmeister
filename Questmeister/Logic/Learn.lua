@@ -60,8 +60,11 @@ local function measured(c)
         if (c.hours or 0) <= 0 then return nil, 0 end
         return (c.count or 0) / c.hours, math.floor(c.hours)
     end
-    if (c.n or 0) <= 0 then return nil, 0 end
-    return c.mean, c.n
+    local n = tonumber(c.n or 0)
+    if not n or n ~= n or n <= 0 or n == math.huge then return nil, 0 end
+    local m = tonumber(c.mean)
+    if not m or m ~= m or m == math.huge or m == -math.huge then return nil, 0 end
+    return m, n
 end
 
 -- One RateEstimate: the blend of a cell and the model, clamped. tier names the cell used.
@@ -78,7 +81,7 @@ function Learn.Blend(cell, model, tier, k)
         n = 0
     end
     local spread = Learn.SPREAD[tier] or 1
-    if n >= 3 and cell and cell.m2 and cell.n and cell.n > 1 and m and m > 0 then
+    if n >= 3 and cell and type(cell.m2) == "number" and type(cell.n) == "number" and cell.n > 1 and m and m > 0 then
         spread = math.min(spread, math.sqrt(cell.m2 / (cell.n - 1)) / m)
     end
     return { model = model, measured = m, n = n, k = k, factor = factor, value = (model or 0) * factor,
@@ -96,7 +99,9 @@ function Learn.Estimate(cells, keys, model, fill)
     return Learn.Blend(nil, model, "T5")
 end
 
--- Model seconds per kill at a level gap (start: 40 s at an even level, recovery included).
+-- Full-cycle kill prior at a level gap: 40 s at an even level, including combat, recovery,
+-- looting, walking and searching between kills. It is not a combat-only model time.
+-- Calibrated against Ed's log: even-level mean 40.27 s, n=27, Dec 31 2026.
 function Learn.ModelKillSeconds(gap, elite)
     gap = gap or 0
     local s
@@ -107,16 +112,29 @@ end
 
 -- Model seconds per non-kill objective action by type (start values). Kill and item objectives
 -- take their model from the kill time and the drop rate (Logic/Estimate.lua).
-Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, none = 20, item = 4 }
-Learn.SEARCH = 8     -- seconds walking between spawns per kill (start)
+Learn.MODEL_ACTION = { object = 12, spell = 10, event = 45, talk = 20, explore = 20, none = 20, item = 4 }
+Learn.SEARCH = 8     -- typical walking and search already included in the full-cycle kill prior
 
 -- The calibrated speeds one estimate needs, as RateEstimates.
-function Learn.Kill(cells, gap, elite)
+-- Kill speed uses one shrinkage rule for every sample count: weight n / (n + KILL_K) on the
+-- measured cell, the rest on the full-cycle kill prior. KILL_K is set from the kill cells: within-cell CV is
+-- about 0.53, and the spread of reliable cell factors around the model is about 0.15, so
+-- k = (0.53 / 0.15)^2 is about 12. A cell with no samples stays the model (T5).
+-- The no-data value and the shrinkage prior must be the same number, in the same units as the
+-- data. The former "model 40 plus search 8" double-counted the walk, because 40 s is already a
+-- full-cycle kill prior. A camp whose spacing differs from the typical one changes only by that
+-- difference.
+-- The confidence tier changes from T5 to T3 at the first sample, even when that sample equals the
+-- prior and the estimated kill time does not change.
+Learn.KILL_K = 12
+
+function Learn.Kill(cells, gap, elite, search)
     local key = Learn.KillKey(gap, elite)
     local model = Learn.ModelKillSeconds(gap, elite)
+    if search then model = math.max(1, model + search - Learn.SEARCH) end
     local c = cells and cells[key]
     local _, n = measured(c)
-    if n >= Learn.FILL then return Learn.Blend(c, model, "T3") end
+    if n > 0 then return Learn.Blend(c, model, "T3", Learn.KILL_K) end
     return Learn.Blend(nil, model, "T5")
 end
 

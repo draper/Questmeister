@@ -629,6 +629,15 @@ function GM.stopFor(qid, title)
             kind = "obj"
         end
     end
+    -- Crystal in the Mountains has no separate objective or giver spot.
+    -- Once accepted, use the same Arathi Highlands location as the compass.
+    if type(stop) ~= "table" and row and qid == 635 and type(NAV.turnInStop) == "function" then
+        local ok, found = pcall(NAV.turnInStop, qid, title or row.title)
+        if ok and type(found) == "table" then
+            stop = found
+            kind = "obj"
+        end
+    end
     -- A Pick Up quest is not in the log. If the log lookup found nothing usable,
     -- route to the giver, including when the player is in another zone.
     if type(stop) ~= "table" and type(NAV.pickupStop) == "function" then

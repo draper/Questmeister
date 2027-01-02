@@ -21,7 +21,7 @@ local hub = {}
 for i = 1, 5 do hub[i] = W.Npc(w, z, 0.50 + i * 0.004, 0.50) end
 local qs = {}
 for i = 1, 5 do
-    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 2500, giver = hub[i],
+    qs[i] = W.Quest(w, { name = "Raceway " .. i, level = 30, xp = 0, giver = hub[i],
         objectives = { { type = "monster", count = 8 + i, level = 30, site = W.Spot(z, 0.2 + i * 0.1, 0.85), spawns = 20 } } })
 end
 local gray = W.Quest(w, { name = "Old Hub Errand", level = 15, xp = 500, giver = hub[1], objectives = {} })
@@ -48,6 +48,19 @@ local function show(p, label)
         io.write("   bundle ", bi, " ", string.format("%.1f", b.xpPerMin * 60), " ", table.concat(t, " > "), "\n")
     end
     for _, st in ipairs(p.steps) do io.write("   step ", st.n, " ", st.questId, " ", st.stop, "\n") end
+end
+
+-- Derived rewards are used only for the pickup-ordering checks below. They put every quest at
+-- 1.25 times the no-data farming rate so that all five pickups are planned; they are higher than
+-- typical level 30 rewards. The fixed realistic case at the end checks which quests are selected.
+local firstObjective = qs[1].objectives[1]
+local farmLevel = (firstObjective.mobLevelMin + firstObjective.mobLevelMax) / 2
+local noDataFarm = E.FarmRate(farmLevel, false, { level = 30, cells = {}, rested = 0 }, firstObjective)
+local initial = plan({})
+for _, q in ipairs(qs) do
+    local sc = initial.scores[q.questId]
+    local otherXp = sc.xp.total - sc.xp.quest
+    q.xp = math.max(1, math.ceil(1.25 * noDataFarm * sc.minutes.total - otherXp))
 end
 
 -- One of the five already picked up.
@@ -122,6 +135,91 @@ for _, st in ipairs(pf.steps) do
 end
 ok(pickPromoted, "a pickable hub quest in the picks is promoted")
 ok(not fuPromoted, "a follow-up whose head is not turned in is not promoted as a hub pickup")
+
+-- Fixed realistic rewards: 2500 XP each, close to the median level 30 quest reward (2450 XP).
+local function selected(pl)
+    local got = {}
+    for _, b in ipairs(pl.picks or {}) do
+        for _, m in ipairs(b.members or {}) do got[m.questId] = true end
+    end
+    local names = {}
+    for i, q in ipairs(qs) do
+        if got[q.questId] then names[#names + 1] = tostring(i) end
+    end
+    return table.concat(names, ",")
+end
+
+local function pickupIds(pl)
+    local names = {}
+    local indices = {}
+    for i, q in ipairs(qs) do indices[q.questId] = tostring(i) end
+    for _, st in ipairs(pl.steps or {}) do
+        if st.stop == "pickup" and indices[st.questId] then names[#names + 1] = indices[st.questId] end
+    end
+    return table.concat(names, ",")
+end
+
+for _, q in ipairs(qs) do q.xp = 2500 end
+local fixed = plan({})
+show(fixed, "fixed 2500 XP")
+ok(math.abs(fixed.baselineXpPerMin - 254.22) < 0.01 and math.abs(fixed.baselineXpPerMin - noDataFarm) < 0.01,
+    string.format("fixed 2500 XP: the no-data farm baseline is about 254 XP/min (%.2f)", fixed.baselineXpPerMin))
+ok(selected(fixed) == "1,2,3,4" and pickupIds(fixed) == "1,2,3,4",
+    "fixed 2500 XP: Raceway 1, 2, 3 and 4 are kept and picked up first; Raceway 5 is dropped (selected "
+    .. selected(fixed) .. ")")
+
+local fixedOne = plan({ { id = qs[1].questId, complete = false, progress = {} } })
+ok(selected(fixedOne) == "1,2,3,4" and pickupIds(fixedOne) == "2,3,4",
+    "fixed 2500 XP with Raceway 1 already picked up: Raceway 2, 3 and 4 are picked up; Raceway 5 is dropped")
+
+-- Each quest on its own beats farming only above the reward that matches the no-data FarmRate.
+for i, q in ipairs(qs) do
+    local sc = fixed.scores[q.questId]
+    local otherXp = sc.xp.total - sc.xp.quest
+    local threshold = noDataFarm * sc.minutes.total - otherXp
+    q.xp = 2500
+    local soloFixed = plan({}, { q })
+    ok(2500 < threshold and soloFixed.scores[q.questId].xpPerMin < noDataFarm and #soloFixed.picks == 0,
+        string.format("fixed 2500 XP: Raceway %d alone is below farming; it needs more than %.0f XP", i, threshold))
+    q.xp = math.floor(threshold) - 1
+    local below = plan({}, { q })
+    q.xp = math.ceil(threshold) + 1
+    local above = plan({}, { q })
+    ok(below.scores[q.questId].xpPerMin < noDataFarm and #below.picks == 0
+       and above.scores[q.questId].xpPerMin > noDataFarm and #above.picks == 1,
+        string.format("Raceway %d alone switches from farming to questing at the FarmRate break-even", i))
+    q.xp = 2500
+end
+
+-- Bundles slower than farming are filtered out of the picks.
+local function filteredCorrectly(pl)
+    local picked = {}
+    for _, b in ipairs(pl.picks or {}) do picked[b] = true end
+    local below, above = 0, 0
+    for _, b in ipairs(pl.bundles or {}) do
+        if b.xpPerMin < pl.baselineXpPerMin then
+            below = below + 1
+            if picked[b] then return false, below, above end
+        else
+            above = above + 1
+            if not picked[b] then return false, below, above end
+        end
+    end
+    return true, below, above
+end
+
+do
+    local good, below, above = filteredCorrectly(fixed)
+    ok(good and below > 0 and above > 0,
+        string.format("bundles below the farm baseline are filtered out while faster bundles are kept (%d below, %d above)", below, above))
+    ok(filteredCorrectly(fixedOne), "bundles below the farm baseline are also filtered out when a quest is already picked up")
+
+    for _, q in ipairs(qs) do q.xp = 500 end
+    local low = plan({})
+    local lowGood, lowBelow = filteredCorrectly(low)
+    ok(lowGood and lowBelow > 0 and #low.picks == 0 and pickupIds(low) == "",
+        "when every bundle is below the farm baseline, no hub quest is picked up")
+end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

@@ -219,6 +219,26 @@ local function guideMeStops()
     return stops
 end
 
+function Bridge.stopQuestNote(stop, kind, st)
+    local N = QM.QuestNotes
+    if not (N and type(stop) == "table") then return nil end
+    local qid = stop.questID or stop.quest
+    if not qid and type(stop.quests) == "table" and #stop.quests == 1 then
+        qid = stop.quests[1]
+    end
+    if not qid and st then qid = st.qid end
+    if not N.Has(qid) then return nil end
+    if stop.fly or stop.verb == "fly" or stop.verb == "flightstart" or stop.verb == "spot" then return nil end
+    local own = stop.kind2 or stop.verb or stop.kind
+    if own == "turn" or own == "turnin" or stop.verb == "turnin" then return nil end
+    if kind == nil then kind = own end
+    local k = string.lower(tostring(kind or ""))
+    if k == "" or k == "note" then
+        k = string.lower(tostring(own or ""))
+    end
+    return N.Get(qid, k, Bridge.place(stop.map, stop.x, stop.y, false))
+end
+
 local function guideSteps()
     local st = guideState()
     local stops = guideMeStops()
@@ -260,6 +280,14 @@ local function guideSteps()
             lines = { line },
             place = place,
         }
+        -- Note lines are shown for the current step and for the steps ahead.
+        local qn = Bridge.stopQuestNote(stop, kind, st)
+        if qn then
+            steps[i].lines[#steps[i].lines + 1] = { text = clip(qn.text, NOTE_HARD), kind = "note" }
+            if qn.detail then
+                steps[i].lines[#steps[i].lines + 1] = { text = clip(qn.detail, NOTE_HARD), kind = "note" }
+            end
+        end
     end
     return steps, stops, st
 end
@@ -273,6 +301,10 @@ function Bridge.guideSig()
     for i, step in ipairs(steps) do
         local p = step.place or {}
         local sign = step.lines and step.lines[1] and step.lines[1].kind or ""
+        for n = 2, #(step.lines or {}) do
+            local extra = step.lines[n]
+            sign = sign .. "|" .. tostring(extra.kind or "") .. ":" .. tostring(extra.text or "")
+        end
         parts[#parts + 1] = string.format("%d:%s:%.4f:%.4f:%s:%s", i, tostring(p.map or ""), p.x or 0, p.y or 0, step.title, tostring(sign))
     end
     return table.concat(parts, ">")
@@ -992,13 +1024,18 @@ local function estimateRows()
     return rows
 end
 
-local function estimateContext()
+local function estimateContext(qid, minutes)
     local level = NAV and NAV.stripState and NAV.stripState.level or 1
     if type(UnitLevel) == "function" then
         local ok, live = pcall(UnitLevel, "player")
         if ok and tonumber(live) then
             level = tonumber(live)
         end
+    end
+    local rested = 0
+    if type(GetXPExhaustion) == "function" then
+        local ok, r = pcall(GetXPExhaustion)
+        if ok and tonumber(r) then rested = tonumber(r) end
     end
     local inLog, complete, progress = {}, {}, {}
     for _, row in ipairs(estimateRows()) do
@@ -1014,48 +1051,135 @@ local function estimateContext()
         end
     end
     local pos = estimatePosition()
-    return {
+    local Port = QM.Data and QM.Data.Port
+    local Learn = QM.Logic and QM.Logic.Learn
+    local cells = (Port and Port.rates and type(Port.rates.cells) == "table") and Port.rates.cells or {}
+    if Learn and type(Learn.Cells) == "function" then
+        cells = Learn.Cells(cells)
+    end
+    local map = pos and pos.uiMapId or nil
+    local favorMap, favorActive = {}, false
+    local GF = QM.Data and QM.Data.GuideFavor
+    if GF and type(GF.Select) == "function" and qid then
+        local okG, rows = pcall(GF.Select, { qid }, level)
+        if okG and type(rows) == "table" then
+            for _, r in ipairs(rows) do
+                if type(r) == "table" and r.questId then favorMap[r.questId] = r end
+            end
+        end
+        favorActive = (GF.source == "private") or (GF.source == "public" and type(GF.rows) == "table" and #GF.rows > 0)
+    end
+    local charKey = QM.characterKey and select(2, pcall(QM.characterKey)) or nil
+    local class = type(UnitClass) == "function" and select(2, select(2, pcall(UnitClass, "player"))) or nil
+    local legMinutes = (qid and type(minutes) == "number" and minutes > 0) and { [qid] = minutes } or {}
+    local factors = {}
+    local ctx = {
         level = level,
+        rested = rested,
         inLog = inLog,
         complete = complete,
         progress = progress,
         position = pos,
-        uiMapId = pos and pos.uiMapId or nil,
-        cells = {},
+        uiMapId = map,
+        cells = cells,
+        who = { char = charKey, class = class },
         facts = {},
-        favor = {},
+        favor = favorMap,
+        favorActive = favorActive,
+        legMinutes = legMinutes,
         legCache = {},
     }
+    if Learn and type(Learn.Travel) == "function" then
+        ctx.travelFactor = function(uiMapId)
+            local key = uiMapId or 0
+            if not factors[key] then factors[key] = Learn.Travel(cells, uiMapId).value end
+            return factors[key]
+        end
+    end
+    if Learn and type(Learn.Deaths) == "function" then
+        ctx.deathRate = Learn.Deaths(cells, map, level).value
+    end
+    return ctx
 end
 
-function Bridge.xpPerMin(qid, xp, minutes)
+local function enrichFacts(qid, facts)
+    local Port = QM.Data and QM.Data.Port
+    if not (Port and type(facts) == "table") then return facts end
+    local need, types
+    if type(Port.LogObjectives) == "function" then
+        local lc, lt = Port.LogObjectives()
+        need, types = lc and lc[qid], lt and lt[qid]
+    end
+    local guessed = false
+    if not need and type(Port.QuestCounts) == "function" then
+        need, guessed = Port.QuestCounts(qid, facts)
+    end
+    if not types and type(Port.QuestTypes) == "function" then
+        types = Port.QuestTypes(qid)
+    end
+    if need or types then
+        for i, o in ipairs(facts.objectives or {}) do
+            local k = tonumber(o.n) or i
+            if need and need[k] and (not o.count or (o.countGuessed and not guessed)) then
+                o.count = need[k]
+                o.countGuessed = guessed or nil
+            end
+            local lt = types and types[k]
+            if type(lt) == "string" and lt ~= "" and lt ~= "other" then
+                o.type = lt
+                if (lt == "monster" or lt == "killcredit") and not o.mobLevelMin and facts.level then
+                    o.mobLevelMin = facts.level
+                    o.mobLevelMax = facts.level
+                    o.targetIds = o.targetIds or { "q" .. tostring(qid) .. ":" .. tostring(k) }
+                end
+            end
+        end
+    end
+    if type(Port.StampFacts) == "function" then Port.StampFacts(facts) end
+    return facts
+end
+
+function Bridge.xpPerMin(qid, xp, legMinutes, fallbackMinutes)
     if xp == nil then
         return nil
     end
     qid = num(qid)
-    local Estimate = QM.Logic and QM.Logic.Estimate
+    local minutes = tonumber(legMinutes)
+    fallbackMinutes = tonumber(fallbackMinutes) or minutes
+    local Opt = QM.Logic and QM.Logic.Optimizer
     local Own = QM.Data and QM.Data.Own
-    if qid and Estimate and type(Estimate.Quest) == "function" and Own and type(Own.Facts) == "function" then
-        local okF, facts = pcall(Own.Facts, qid)
-        if okF and type(facts) == "table" then
-            local ctx = estimateContext()
-            ctx.facts[qid] = facts
-            for _, row in ipairs(estimateRows()) do
-                local id = type(row) == "table" and num(row.questID or row.id)
-                if id == qid then
-                    ctx.progress[qid] = objectiveProgress(row, facts)
-                    break
-                end
-            end
-            local okS, score = pcall(Estimate.Quest, facts, ctx)
-            if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
-                return score.xpPerMin
-            end
+    local facts
+    if qid and Own and type(Own.Facts) == "function" then
+        local okF, f = pcall(Own.Facts, qid)
+        if okF and type(f) == "table" then
+            facts = enrichFacts(qid, f)
         end
     end
-    minutes = tonumber(minutes)
-    if minutes and minutes > 0 then
-        return xp / minutes
+    -- Single source: use the live optimizer's score (or its exact scoring context) first.
+    if qid and Opt and type(Opt.QuestRate) == "function" then
+        local okR, rate = pcall(Opt.QuestRate, qid, minutes, facts)
+        if okR and type(rate) == "number" and rate > 0 then
+            return rate
+        end
+    end
+    local Estimate = QM.Logic and QM.Logic.Estimate
+    if qid and facts and Estimate and type(Estimate.Quest) == "function" then
+        local ctx = estimateContext(qid, minutes)
+        ctx.facts[qid] = facts
+        for _, row in ipairs(estimateRows()) do
+            local id = type(row) == "table" and num(row.questID or row.id)
+            if id == qid then
+                ctx.progress[qid] = objectiveProgress(row, facts)
+                break
+            end
+        end
+        local okS, score = pcall(Estimate.Quest, facts, ctx)
+        if okS and type(score) == "table" and type(score.xpPerMin) == "number" and score.xpPerMin > 0 then
+            return score.xpPerMin
+        end
+    end
+    if fallbackMinutes and fallbackMinutes > 0 then
+        return xp / fallbackMinutes
     end
     return nil
 end
@@ -1439,6 +1563,12 @@ function Bridge.panelLevelBlocks()
         if total and total > 0 then
             tripValue = "Stop " .. tostring(index) .. " of " .. tostring(total)
             tripNote = clip((GM.order[1] and GM.picks[GM.order[1]] and GM.picks[GM.order[1]].title) or "", TITLE_MAX)
+            if GM.order[1] == 635 and GM.picks[635] and guideMeNext then
+                local step = guideMeNext()
+                if not step or step.qid ~= 635 then
+                    tripNote = step and clip(tostring(step.title or ""), TITLE_MAX) or nil
+                end
+            end
             tripTone = "accent"
         end
     elseif #stops > 0 then
@@ -1677,6 +1807,18 @@ function Bridge.panelTurnList()
     return finishLane(sections)
 end
 
+function Bridge.logRowQuestNote(row, place)
+    local N = QM.QuestNotes
+    if not (N and type(row) == "table" and N.Has(row.questID)) then return nil end
+    local dest = place
+    if not dest and QM.LS and QM.LS.makeEntry then
+        -- The compass resolves an escort start to its giver even when the objective has no map point.
+        local e = QM.LS.makeEntry(row, "quest", false, NAV and NAV.playerPos and NAV.playerPos() or nil)
+        dest = e and e.dest
+    end
+    return N.Get(row.questID, "quest", dest, row)
+end
+
 local function addQuestRow(rows, seen, row)
     local qid = row and row.questID
     if not qid or seen[qid] or #rows >= MAX_ROWS then
@@ -1849,7 +1991,7 @@ function Bridge.panelPickList(groups)
             note = noteClip(note .. " · no location")
         end
         local estimated = rec.xpSource == "level estimate"
-        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.minutes)
+        local rate = Bridge.xpPerMin(rec.questID, rec.xp, rec.legMinutes, rec.minutes)
         note = withRate(note, rec.xp, rate)
         note = pickedNote(rec.questID, note)
         local sec = sectionBucket(sections, index, used, "z-pick-", groupName)
@@ -1988,7 +2130,7 @@ function Bridge.panelPickList(groups)
                         end
                     end
                     local sec = sectionBucket(sections, index, used, "z-pick-", "Dungeons")
-                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.minutes)
+                    local rate = Bridge.xpPerMin(qid, rec.xp, rec.legMinutes, rec.minutes)
                     sec.rows[#sec.rows + 1] = {
                         key = qid,
                         what = { quest = qid, text = clip(rec.name or rec.title or ("Quest " .. tostring(qid)), NOTE_HARD) },
@@ -2641,6 +2783,26 @@ function guideMeNext()
     end
     local qid = GM.order and GM.order[1]
     local rec = qid and GM.picks and GM.picks[qid]
+    -- An older save may still select Crystal in the Mountains before it is accepted.
+    -- It starts from a bag item; keep the pick for later, but do not block other steps.
+    if qid == 635 and rec and not (NAV and NAV.byID and NAV.byID[635])
+        and not (type(GM.stopFor) == "function" and GM.stopFor(635, rec.title)) then
+        local inLog = false
+        local rows = QM.readLiveQuestLog and QM.readLiveQuestLog() or {}
+        for _, row in ipairs(type(rows) == "table" and rows or {}) do
+            if tonumber(row.questID) == 635 then inLog = true end
+        end
+        if not inLog then
+            qid, rec = nil, nil
+            for i = 2, #GM.order do
+                local id = GM.order[i]
+                if GM.picks and GM.picks[id] then
+                    qid, rec = id, GM.picks[id]
+                    break
+                end
+            end
+        end
+    end
     if not (qid and rec) then
         return nil
     end
@@ -2984,6 +3146,24 @@ local function guideMeBlocks()
     }
 end
 
+function Bridge.stepQuestNote(step)
+    local N = QM.QuestNotes
+    if not (N and type(step) == "table" and N.Has(step.qid)) then return nil end
+    if step.action == "Turn in" then return nil end
+    local stop = step.stop
+    if step.source == "trip" and type(stop) == "table" then
+        local own = stop.kind2 or stop.verb or stop.kind
+        if own == "turn" or own == "turnin" then return nil end
+        if stop.fly or stop.verb == "fly" or stop.verb == "flightstart" then return nil end
+    end
+    local row = step.row
+    if step.action == "Pick up" then
+        -- Guide me labels an accepted escort with no objective point as a pickup.
+        return N.Get(step.qid, "pick", step.place, row and row.turnin and row or nil)
+    end
+    return N.Get(step.qid, step.action, step.place, row)
+end
+
 function Bridge.buildPanel()
     local ready, why = Bridge.sessionReady()
     if not ready then
@@ -3001,6 +3181,16 @@ function Bridge.buildPanel()
     for _, block in ipairs(nextStepBlocks()) do
         blocks[#blocks + 1] = block
     end
+    local noteStep = Bridge.nextStep()
+    local nextNote = Bridge.stepQuestNote(noteStep)
+    -- List notes are one line in Twinmap; its text blocks wrap, so the full note goes in one.
+    local function addQuestNote(qid, qn)
+        local f = QM.Data and QM.Data.Own and QM.Data.Own.Facts and QM.Data.Own.Facts(tonumber(qid))
+        local name = f and f.name
+        local text = QM.QuestNotes.Full(qn)
+        blocks[#blocks + 1] = { type = "text", text = clip(name and (name .. ": " .. text) or text, 600), tone = "accent" }
+    end
+    if nextNote then addQuestNote(noteStep.qid, nextNote) end
     for _, block in ipairs(Bridge.panelLevelBlocks()) do
         blocks[#blocks + 1] = block
     end
@@ -3063,6 +3253,30 @@ function Bridge.buildPanel()
     end
     if Bridge.nearbyTurnIns and not Bridge.nearestTurnIn() then
         zoneCap = zoneCap - 1
+    end
+    do
+        local noted = nextNote ~= nil
+        if not noted and QM.QuestNotes and (lane == "pick" or lane == "quest") then
+            for _, sec in ipairs(sections or {}) do
+                for _, r in ipairs(sec.rows or {}) do
+                    local qid = type(r.what) == "table" and r.what.quest or nil
+                    if not noted and qid and QM.QuestNotes.Has(qid) then
+                        local row = lane == "quest" and NAV and NAV.byID and NAV.byID[qid] or nil
+                        local qn = nil
+                        if lane == "pick" then
+                            qn = QM.QuestNotes.Get(qid, "pick", r.place)
+                        elseif row then
+                            qn = Bridge.logRowQuestNote(row, r.place)
+                        end
+                        if qn then
+                            addQuestNote(qid, qn)
+                            noted = true
+                        end
+                    end
+                end
+            end
+        end
+        if noted then zoneCap = zoneCap - 1 end
     end
     appendZones(blocks, sections, zoneCap, emptyKey, emptyText)
     local step = Bridge.nextStep()

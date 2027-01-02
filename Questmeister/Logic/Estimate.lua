@@ -19,7 +19,6 @@ local Estimate = {
     TURNIN_FIXED = 1.0, PICKUP_FIXED = 0.5, PER_QUEST = 0.3,   -- stop minutes (start)
     RUN_YARDS_PER_MIN = 420, ROUTE_PAD = 1.3,                   -- straight-line fallback leg
     OTHER_CONTINENT = 22, UNKNOWN_LEG = 8,
-    FARM_SEARCH = 8,       -- seconds between kills while farming (start)
 }
 Logic.Estimate = Estimate
 
@@ -225,7 +224,7 @@ end
 -- ------------------------------------------------------------------ objectives
 
 local CLIENT_TYPE = { monster = "monster", killcredit = "monster", item = "item", object = "object",
-                      spell = "event", event = "event" }
+                      spell = "event", event = "event", talk = "talk", explore = "event" }
 
 local function mobLevel(o, f)
     if o.mobLevelMin or o.mobLevelMax then
@@ -254,6 +253,45 @@ Estimate.SEARCH_PAD = 1.3    -- path longer than the straight line between spawn
 
 -- Seconds walking between kills for an objective, from the spacing of its spawns in the game data
 -- (mean nearest-neighbour distance, yards). The flat Learn.SEARCH when the spacing is unknown.
+local function syntheticTarget(t)
+    return type(t) ~= "string" or string.match(t, "^q%d+:%d+$") ~= nil
+end
+
+local function sitesOverlap(a, b)
+    if not a or not b then return false end
+    if a.uiMapId and b.uiMapId and a.uiMapId ~= b.uiMapId then return false end
+    if a.world and b.world and a.world.instanceId == b.world.instanceId
+       and a.world.x and b.world.x then
+        local dx, dy = a.world.x - b.world.x, a.world.y - b.world.y
+        return dx * dx + dy * dy <= 150 * 150
+    end
+    if a.x and b.x and a.y and b.y then
+        local dx, dy = a.x - b.x, a.y - b.y
+        return dx * dx + dy * dy <= 0.03 * 0.03
+    end
+    return false
+end
+
+-- Whether two kill/mob-drop work items target the same mobs: exact NPC id when real,
+-- otherwise same site, same mob level (within 1), same elite rank, and overlapping area.
+function Estimate.SameTarget(a, b)
+    if not a or not b then return false end
+    if not syntheticTarget(a.target) and not syntheticTarget(b.target) then
+        return a.target == b.target
+    end
+    -- Fallback for synthetic targetIds: require the same normalized mob name plus elite, level, and site.
+    -- Never merge two objectives whose mob names differ (e.g. quest 226 Starving vs Rabid Dire Wolves).
+    if type(a.targetName) ~= "string" or a.targetName == "" or a.targetName ~= b.targetName then
+        return false
+    end
+    if (a.elite == true) ~= (b.elite == true) then return false end
+    if type(a.mobLevel) == "number" and type(b.mobLevel) == "number"
+       and math.abs(a.mobLevel - b.mobLevel) > 1 then
+        return false
+    end
+    return sitesOverlap(a.site, b.site)
+end
+
 function Estimate.SearchSeconds(o)
     local y = o and o.spawnSpacingYards
     if type(y) ~= "number" or y <= 0 then return Logic.Learn.SEARCH end
@@ -267,7 +305,7 @@ end
 -- secPerKill, secPerAction, seconds, mobLevel, elite, site, guess = { why... }, rate = RateEstimate }.
 -- Returns items and formula minutes when counts are unknown (today's formula for the rest).
 function Estimate.Work(f, ctx)
-    local items, formulaMin, why = {}, 0, {}
+    local items, formulaMin, why, openSites = {}, 0, {}, {}
     local L = ctx.level
     local have = ctx.progress and ctx.progress[f.questId]
     local ref = (ctx.inLog and ctx.inLog[f.questId]) and ctx.position or f.giver or ctx.position
@@ -276,9 +314,43 @@ function Estimate.Work(f, ctx)
             local k = tonumber(o.n) or i   -- objective number, which can skip (1 and 3)
             local need = o.count
             local got = have and tonumber(have[k]) or 0
+            -- A bundled plural trophy can be listed by the client as one item; still count each mob.
+            local trophyKills = o.type == "item" and tonumber(o.trophyKills) or nil
+            if trophyKills and trophyKills > 1 then
+                -- The client can list each head as its own objective while our data bundles them.
+                local slots, idx = {}, k
+                while #slots < trophyKills do
+                    local occupied = false
+                    for j, other in ipairs(f.objectives or {}) do
+                        if other ~= o and (tonumber(other.n) or j) == idx then occupied = true end
+                    end
+                    if not occupied then slots[#slots + 1] = idx end
+                    idx = idx + 1
+                end
+                local separate = need ~= nil and need > 0 and need < trophyKills
+                if have then
+                    for j = 2, #slots do
+                        if tonumber(have[slots[j]]) ~= nil then separate = true end
+                    end
+                end
+                if separate then
+                    local perHead = (need and need > 0 and need < trophyKills) and need or 1
+                    local finished = 0
+                    for j = 1, #slots do
+                        local value = have and tonumber(have[slots[j]]) or 0
+                        if value >= perHead then finished = finished + 1 end
+                    end
+                    got = finished
+                end
+                if not need or (need > 0 and need < trophyKills) or separate then
+                    need = trophyKills
+                end
+            end
             if not need then
                 formulaMin = formulaMin + 3
                 why["no objective count"] = true
+                local site = Estimate.SiteOf(o, ref)
+                if site then openSites[#openSites + 1] = site end
             elseif got < need then
                 local left = need - got
                 local M = mobLevel(o, f)
@@ -287,20 +359,39 @@ function Estimate.Work(f, ctx)
                                  or (o.type == "item" and (o.mobLevelMin or o.mobLevelMax) ~= nil)
                 local Lr = Logic.Learn
                 local item = { objNo = k, type = o.type, need = left, mobLevel = M, elite = o.elite == true,
-                               target = (o.targetIds and o.targetIds[1]) or ("q" .. f.questId .. ":" .. k),
+                               target = (o.targetIds and o.targetIds[1]) or ("q" .. f.questId .. ":" .. k), targetName = o.targetName,
                                site = Estimate.SiteOf(o, ref), spawnCount = o.spawnCount, guess = {} }
                 if fromMobs then
-                    local tk = Lr.ModelKillSeconds(gap, item.elite) + Estimate.SearchSeconds(o)
-                    item.search = Estimate.SearchSeconds(o)
+                    if o.mobLevelGuessed or (not o.mobLevelMin and not o.mobLevelMax) then
+                        item.guess[#item.guess + 1] = "quest-level mob"
+                    end
+                    local search = Estimate.SearchSeconds(o)
+                    local ke = Lr.Kill(ctx.cells, gap, item.elite, search)
+                    -- Single kill-speed source shared with FarmRate and replay. The full-cycle kill
+                    -- prior (walk and search included) is adjusted for this camp's spacing and is the
+                    -- same value used with no samples.
+                    local tk = ke.value
+                    item.search = search
                     local drop = 1
                     if o.type == "item" then
                         drop = o.dropRate or Estimate.DROP
                         if not o.dropRate then item.guess[#item.guess + 1] = "default drop rate" end
                     end
                     item.kills = left / drop
-                    local model = tk / drop + (o.type == "item" and Lr.MODEL_ACTION.item or 0)
-                    item.rate = Lr.Action(ctx.cells, ctx.who, ctx.uiMapId, L, CLIENT_TYPE[o.type], model)
-                    item.secPerKill = item.rate.value * drop
+                    local lootPad = o.type == "item" and Lr.MODEL_ACTION.item or 0
+                    local val = tk / drop + lootPad
+                    local model = ke.model / drop + lootPad
+                    item.rate = {
+                        key = ke.key,
+                        tier = ke.tier,
+                        model = model,
+                        measured = ke.measured and (ke.measured / drop + lootPad) or nil,
+                        n = ke.n,
+                        factor = ke.factor,
+                        value = val,
+                        spread = ke.spread or 0,
+                    }
+                    item.secPerKill = tk + lootPad * drop
                 else
                     item.kills = 0
                     item.rate = Lr.Action(ctx.cells, ctx.who, ctx.uiMapId, L, CLIENT_TYPE[o.type] or "none")
@@ -315,11 +406,28 @@ function Estimate.Work(f, ctx)
                     item.seconds = item.seconds + item.wait
                 end
                 if item.rate.tier == "T4" or item.rate.tier == "T5" then item.guess[#item.guess + 1] = "model speeds" end
-                items[#items + 1] = item
+                -- Several trophies from the same named mob need only that one kill.
+                local shared = o.trophyShared
+                local previous
+                if shared then
+                    for _, it in ipairs(items) do
+                        if it.trophyShared == shared then previous = it break end
+                    end
+                end
+                if shared then item.trophyShared = shared end
+                if previous then
+                    if (item.kills or 0) > (previous.kills or 0) then
+                        for idx, it in ipairs(items) do
+                            if it == previous then items[idx] = item break end
+                        end
+                    end
+                else
+                    items[#items + 1] = item
+                end
             end
         end
     end
-    return items, formulaMin, why
+    return items, formulaMin, why, openSites
 end
 
 -- Deaths per hour while doing one work item, and its risk minutes (6.5).
@@ -443,8 +551,8 @@ function Estimate.Quest(f, ctx)
         end
     end
     local questXp = Estimate.QuestXp(base, L, f.level)
-    local items, formulaMin, missing = {}, 0, {}
-    if not complete then items, formulaMin, missing = Estimate.Work(f, ctx) end
+    local items, formulaMin, missing, openSites = {}, 0, {}, {}
+    if not complete then items, formulaMin, missing, openSites = Estimate.Work(f, ctx) end
     for w in pairs(missing) do why[#why + 1] = w end
 
     -- Legs: player -> giver (routing's answer when Data had one) -> sites -> turn-in.
@@ -459,6 +567,8 @@ function Estimate.Quest(f, ctx)
     end
     local objectiveSec, mobXp, riskMin, deathsPerHour, spreadSum, tiers = 0, 0, 0, 0, 0, {}
     local seenSite = {}
+    -- Within-quest kill ledger: objectives targeting the same mobs share kills via max(need, item/drop).
+    local ledger = {}
     for _, item in ipairs(items) do
         if item.site and not seenSite[item.site] then
             seenSite[item.site] = true
@@ -467,14 +577,49 @@ function Estimate.Quest(f, ctx)
             legGuess = legGuess or how == "guess" or how == "other"
             at = item.site
         end
-        objectiveSec = objectiveSec + item.seconds
-        mobXp = mobXp + (item.kills or 0) * Estimate.MobXp(item.mobLevel, L, item.elite)
-        local h, r = Estimate.Risk(item, ctx)
-        riskMin = riskMin + r
-        deathsPerHour = math.max(deathsPerHour, h)
-        spreadSum = spreadSum + item.rate.spread * item.seconds
+        if (item.kills or 0) > 0 then
+            local entry
+            for _, t in ipairs(ledger) do
+                if Estimate.SameTarget(item, t) then entry = t break end
+            end
+            if not entry then
+                entry = { target = item.target, targetName = item.targetName, site = item.site, mobLevel = item.mobLevel, elite = item.elite,
+                          spawnCount = item.spawnCount, kills = item.kills, sec = item.secPerKill or 0,
+                          spread = item.rate.spread or 0 }
+                ledger[#ledger + 1] = entry
+            elseif item.kills > entry.kills then
+                entry.kills, entry.sec, entry.spread = item.kills, item.secPerKill or 0, item.rate.spread or 0
+            end
+        else
+            objectiveSec = objectiveSec + item.seconds
+            local h, r = Estimate.Risk(item, ctx)
+            riskMin = riskMin + r
+            deathsPerHour = math.max(deathsPerHour, h)
+            spreadSum = spreadSum + item.rate.spread * item.seconds
+        end
         tiers[#tiers + 1] = item.rate.tier
         for _, g in ipairs(item.guess) do why[#why + 1] = g end
+    end
+    for _, t in ipairs(ledger) do
+        local sec = t.kills * t.sec
+        local S = t.spawnCount
+        if S and S > 0 and t.kills > S then sec = sec + (t.kills - S) * Estimate.RESPAWN / S end
+        objectiveSec = objectiveSec + sec
+        mobXp = mobXp + t.kills * Estimate.MobXp(t.mobLevel, L, t.elite)
+        local h, r = Estimate.Risk({ kills = t.kills, mobLevel = t.mobLevel, elite = t.elite,
+                                     spawnCount = S, seconds = sec }, ctx)
+        riskMin = riskMin + r
+        deathsPerHour = math.max(deathsPerHour, h)
+        spreadSum = spreadSum + t.spread * sec
+    end
+    for _, site in ipairs(openSites) do
+        if site and not seenSite[site] then
+            seenSite[site] = true
+            local m, how = Estimate.Leg(at, site, ctx)
+            travel = travel + m
+            legGuess = legGuess or how == "guess" or how == "other"
+            at = site
+        end
     end
     if f.turnIn then
         local m, how = Estimate.Leg(at, f.turnIn, ctx)
@@ -487,11 +632,15 @@ function Estimate.Quest(f, ctx)
                      + ((not inLog) and (Estimate.PICKUP_FIXED + Estimate.PER_QUEST) or 0)
     local formulaOnly = #items == 0 and not complete and formulaMin > 0
     if formulaOnly or (#items == 0 and not complete and #(f.objectives or {}) == 0) then
-        -- No counts at all: today's formula (2 min with no objectives, else 3 + 3 per objective)
-        -- plus the leg to the giver, exactly the Zone Feed metric.
+        -- No counts at all: today's formula (2 min with no objectives, else 3 + 3 per objective).
+        -- When open objective sites exist (e.g. quests 335, 691), keep the giver -> openSites -> turnIn
+        -- travel legs already summed above; otherwise use just the leg to the giver.
         objectiveMin = (#(f.objectives or {}) == 0) and 2 or (3 + formulaMin)
-        local leg = (not inLog) and ((ctx.legMinutes and ctx.legMinutes[id]) or Estimate.Leg(ctx.position, f.giver, ctx)) or 0
-        travel, stopsMin, riskMin = leg, 0, 0
+        if #openSites == 0 then
+            local leg = (not inLog) and ((ctx.legMinutes and ctx.legMinutes[id]) or Estimate.Leg(ctx.position, f.giver, ctx)) or 0
+            travel = leg
+        end
+        stopsMin, riskMin = 0, 0
         tiers[#tiers + 1] = "T5"
         spreadSum = objectiveMin * 60
     else
@@ -528,7 +677,8 @@ function Estimate.Quest(f, ctx)
         speeds = { tier = worst, n = 0, k = Logic.Learn.K },
         confidence = { spread = spread, guess = guess, why = why },
         xpPerMin = minutes > 0 and xp / minutes or 0,
-        items = items, inLog = inLog and true or false, complete = complete and true or false,
+        items = items, openSites = #openSites > 0 and openSites or nil,
+        inLog = inLog and true or false, complete = complete and true or false,
         formula = formulaOnly or nil,
     }
     for _, item in ipairs(items) do score.speeds.n = score.speeds.n + (item.rate.n or 0) end
@@ -537,12 +687,17 @@ end
 
 -- ------------------------------------------------------------------ mob farming
 
--- XP per minute farming mobs of level M (6.9): calibrated kill time plus the walk between kills.
+-- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
 -- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
-    local k = Logic.Learn.Kill(ctx.cells, M - L, elite)
-    local sec = k.value + (o and Estimate.SearchSeconds(o) or Estimate.FARM_SEARCH)
+    local search = o and Estimate.SearchSeconds(o) or nil
+    local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
+    -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
+    -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
+    -- WAIT_SHARE (10%) matches quest objective time.
+    local sec = k.value
+    sec = sec / (1 - Estimate.WAIT_SHARE)
     local per = Estimate.MobXp(M, L, elite)
     local rate = per / sec * 60
     local hour = rate * 60

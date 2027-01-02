@@ -6,26 +6,34 @@ local _, QM = ...
 QM.Data = QM.Data or {}
 
 local H = {
-    EVENT_CAP = 5000,       -- session events kept; the oldest tenth goes when full
+    EVENT_CAP = 5000,       -- recent session events kept; older chunks compact into archivedCells
+    COMPACT_BATCH = 500,    -- events folded into archivedCells per compaction pass
     ABANDON_CAP = 500,      -- abandoned quest ids kept per character
     POS_SECS = 5,           -- seconds between kept positions
     POS_MOVE = 0.002,       -- map fraction a position must move to be kept
     PROGRESS_SHARE = 0.75,  -- part of a tick for quests that progressed (starting value)
+    VERSION = 2,
     TYPES = {
-        accept = 1, progress = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
+        accept = 1, progress = 1, complete = 1, turnin = 1, abandon = 1, kill = 1, death = 1, revive = 1,
         zone = 1, level = 1, bag = 1, vendor = 1, rested = 1, pos = 1, leg = 1, stall = 1,
-        login = 1, logout = 1,
+        login = 1, logout = 1, plan = 1, xp = 1, loot = 1,
     },
 }
 QM.Data.History = H
 
--- Makes sure the store has its lists. Returns the store.
+-- Makes sure the store has its lists. Migration from v1 to v2 sets version = 2 and initializes
+-- archivedCells, archivedCount, openQuests, and playClock while keeping existing v1 events as
+-- they are (not rewritten); all v2 readers accept old events without the new fields.
 function H.Attach(store)
     store = type(store) == "table" and store or {}
     if type(store.events) ~= "table" then store.events = {} end
     if type(store.abandoned) ~= "table" then store.abandoned = {} end
     if type(store.completed) ~= "table" then store.completed = {} end
-    store.version = 1
+    if type(store.archivedCells) ~= "table" then store.archivedCells = {} end
+    if type(store.archivedCount) ~= "number" then store.archivedCount = 0 end
+    if type(store.openQuests) ~= "table" then store.openQuests = {} end
+    if type(store.playClock) ~= "table" then store.playClock = {} end
+    store.version = H.VERSION
     return store
 end
 
@@ -72,16 +80,73 @@ function H.Split(dt, quests)
     return out
 end
 
--- Appends one SessionEvent. Drops the oldest tenth when the list is full.
-function H.Record(store, ev)
+-- Compacts the oldest batch of events into store.archivedCells and store.compactCarry before
+-- removing them from store.events. Rate cells and boundary carry survive compaction; raw
+-- positions, quest ids, and timestamps of folded events are intentionally dropped to keep
+-- SavedVariables bounded. Trims only after a successful fold.
+function H.Compact(store, drop, rates)
+    if type(store) ~= "table" or type(store.events) ~= "table" then return 0 end
+    local list = store.events
+    drop = tonumber(drop) or math.max(1, math.floor(H.EVENT_CAP / 10))
+    if drop > #list then drop = #list end
+    if drop <= 0 then return 0 end
+    rates = rates or (QM.Data and QM.Data.Rates)
+    if type(rates) ~= "table" or type(rates.NewState) ~= "function" or type(rates.Feed) ~= "function" then
+        return 0
+    end
+    local archived = type(store.archivedCells) == "table" and store.archivedCells or {}
+    local okFold, state = pcall(function()
+        local st = rates.NewState(archived)
+        if type(store.compactCarry) == "table" then
+            local cc = store.compactCarry
+            if type(cc.lastT) == "table" then
+                for k, v in pairs(cc.lastT) do if type(v) == "number" then st.lastT[k] = v end end
+            end
+            if type(cc.lastKill) == "table" then
+                for k, v in pairs(cc.lastKill) do if type(v) == "number" then st.lastKill[k] = v end end
+            end
+            if type(cc.lastKillMap) == "table" then for k, v in pairs(cc.lastKillMap) do st.lastKillMap[k] = v end end
+            if type(cc.where) == "table" then
+                for k, v in pairs(cc.where) do
+                    if type(v) == "table" then
+                        st.where[k] = { uiMapId = tonumber(v.uiMapId), level = tonumber(v.level) }
+                    end
+                end
+            end
+            if type(cc.dead) == "table" then for k, v in pairs(cc.dead) do st.dead[k] = v end end
+        end
+        for i = 1, drop do
+            rates.Feed(st, list[i])
+        end
+        if type(rates.CapCell) == "function" then
+            for _, c in pairs(st.cells) do rates.CapCell(c) end
+        end
+        return st
+    end)
+    if not okFold or type(state) ~= "table" then return 0 end
+    store.archivedCells = state.cells
+    store.compactCarry = {
+        lastT = state.lastT,
+        lastKill = state.lastKill,
+        lastKillMap = state.lastKillMap,
+        where = state.where,
+        dead = state.dead,
+    }
+    local kept = {}
+    for i = drop + 1, #list do kept[#kept + 1] = list[i] end
+    store.events = kept
+    store.archivedCount = (tonumber(store.archivedCount) or 0) + drop
+    return drop
+end
+
+-- Appends one SessionEvent. Compacts the oldest batch into archivedCells when the rolling window fills.
+function H.Record(store, ev, rates)
     if type(store) ~= "table" or type(ev) ~= "table" or not H.TYPES[ev.type] then return false end
     local list = store.events
     list[#list + 1] = ev
     if #list > H.EVENT_CAP then
-        local drop = math.floor(H.EVENT_CAP / 10)
-        local kept = {}
-        for i = drop + 1, #list do kept[#kept + 1] = list[i] end
-        store.events = kept
+        local drop = math.max(1, math.floor(H.EVENT_CAP / 10))
+        H.Compact(store, drop, rates)
     end
     return true
 end

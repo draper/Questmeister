@@ -247,20 +247,20 @@ now = now + 6
 fire("PARTY_KILL", "Player-1-0000ABCD", "Creature-0-1-2-3-299-0000A1")
 ok(killCount() == 4 and last("kill").mobId == 299 and last("kill").xp == nil, "a gray kill with no XP is logged from the killing blow")
 fire("PLAYER_REGEN_ENABLED")
--- Pet and group kills are not taken from the XP line.
+-- Pet killing blows are logged with pet = true (and their XP line does not double-log); group XP lines are not taken.
 petGuid = "Pet-0-1-2-3-4-0000B2"
 now = now + 20
 fire("PARTY_KILL", petGuid, "Creature-0-1-2-3-305-0000A5")
 fire("CHAT_MSG_COMBAT_XP_GAIN", "Young Wolf dies, you gain 30 experience.")
-ok(killCount() == 4, "a pet's kill is not taken from its XP line")
+ok(killCount() == 5 and last("kill").pet == true and last("kill").mobId == 305, "a pet's killing blow is logged with pet = true and its XP line does not double-log")
 petGuid = nil
 now = now + 20
 fire("CHAT_MSG_COMBAT_XP_GAIN", "Young Wolf dies, you gain 30 experience. (+3 group bonus)")
-ok(killCount() == 4, "a shared group kill line is not taken")
+ok(killCount() == 5, "a shared group kill line is not taken")
 GetNumGroupMembers = function() return 3 end
 now = now + 20
 fire("CHAT_MSG_COMBAT_XP_GAIN", "Young Wolf dies, you gain 30 experience.")
-ok(killCount() == 4, "in a group, an XP line alone is not taken for our kill")
+ok(killCount() == 5, "in a group, an XP line alone is not taken for our kill")
 GetNumGroupMembers = nil
 now = now + 20
 fire("PLAYER_REGEN_DISABLED")
@@ -268,7 +268,7 @@ now = now + 4
 xp = xp + 30
 fire("PLAYER_XP_UPDATE")
 fire("CHAT_MSG_COMBAT_XP_GAIN", "Young Wolf dies, you gain 30 experience.")
-ok(killCount() == 5 and last("kill").mobId == 305 and last("kill").xp == 30, "XP just before the XP line still belongs to that kill")
+ok(killCount() == 6 and last("kill").mobId == 305 and last("kill").xp == 30, "XP just before the XP line still belongs to that kill")
 fire("PLAYER_REGEN_ENABLED")
 ok(last("kill").uiMapId == 1429, "kills are stamped with the zone map")
 
@@ -287,7 +287,7 @@ fire("ZONE_CHANGED_NEW_AREA")
 fire("ZONE_CHANGED_NEW_AREA")
 local z = last("zone")
 ok(z and z.uiMapId == 1436 and z.zoneMin == 17 and z.zoneMax == 24, "zone entry carries the zone's level range")
-ok(heard.MobKilled == 5 and heard.PlayerDied == 1 and heard.PlayerRevived == 1 and heard.ZoneEntered == 1, "kills, death, revive and one zone change announced")
+ok(heard.MobKilled == 6 and heard.PlayerDied == 1 and heard.PlayerRevived == 1 and heard.ZoneEntered == 1, "kills, death, revive and one zone change announced")
 ok(heard.XpGained == 5, "XP gains announced")
 
 -- Rested pool, bag slots and a vendor visit.
@@ -391,6 +391,17 @@ ok(bad == 0, "every stored entry fits SessionEvent")
 ok(QM.Data.Game.errors == 0, "no game edge errors (" .. tostring(QM.Data.Game.lastError) .. ")")
 ok(Bus.errors == 0, "no bus handler errors (" .. tostring(Bus.lastError) .. ")")
 ok(heard.TelemetryRecorded and heard.TelemetryRecorded >= 8, "every entry announced as TelemetryRecorded")
+
+-- Recheck 5 / Tess B: QUEST_TURNED_IN clears lastKillAt and lastKillMap so the next kill does not chain across turn-in
+now = now + 10
+fire("PARTY_KILL", "Player-1-0000ABCD", "Creature-0-1-2-3-306-0000B1")
+ok(G.lastKillAt ~= nil, "kill sets lastKillAt")
+now = now + 5
+fire("QUEST_TURNED_IN", 2, 200)
+ok(G.lastKillAt == nil and G.lastKillMap == nil, "QUEST_TURNED_IN clears lastKillAt and lastKillMap")
+now = now + 10
+fire("PARTY_KILL", "Player-1-0000ABCD", "Creature-0-1-2-3-307-0000B2")
+ok(last("kill").cycleSeconds == nil, "kill after QUEST_TURNED_IN does not record a chained cycleSeconds")
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))
 if failed > 0 then os.exit(1) end

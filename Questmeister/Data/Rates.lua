@@ -14,6 +14,9 @@ local R = {
     K = 3,                 -- pseudo-samples that hold the factor near 1 (starting value)
     KILL_GAP = 120,        -- seconds; a longer gap between kills is not combat time
     KILL_MAX = 120,        -- seconds; a longer measured kill is left out (the active-gap rule, 8.2)
+    KILL_CAP = 75,         -- seconds; kept kill cycles cap here so 60-120 s travel tails don't skew the mean
+    ARCHIVE_CAP_N = 200,   -- max archived Welford sample weight per cell so recent play keeps moving the blend
+    ARCHIVE_CAP_HOURS = 50, -- max archived death-exposure hours per cell
     ACTION_MAX = 120,      -- seconds; a longer wait for one objective action is left out (8.2)
     ACTIVE_GAP = 120,      -- seconds; a longer gap between log events is not play time
 }
@@ -77,10 +80,22 @@ function R.Cell(cells, key)
     return c
 end
 
+local function finite(v)
+    local x = tonumber(v)
+    if x and x == x and x ~= math.huge and x ~= -math.huge then return x end
+    return nil
+end
+
 -- One measured value (Welford update).
 function R.Add(cells, key, value)
     if type(value) ~= "number" or value ~= value then return nil end
     local c = R.Cell(cells, key)
+    local n = finite(c.n)
+    local mean = finite(c.mean)
+    c.n = (n and n >= 0 and mean) and n or 0
+    c.mean = mean or 0
+    local m2 = finite(c.m2)
+    c.m2 = (c.n > 0 or n == 0) and m2 and m2 >= 0 and m2 or 0
     c.n = c.n + 1
     local d = value - c.mean
     c.mean = c.mean + d / c.n
@@ -130,14 +145,96 @@ function R.AddTravel(cells, uiMapId, actualMinutes, modelMinutes)
     return R.Add(cells, R.TravelKey(uiMapId), actualMinutes / modelMinutes)
 end
 
--- Folding the play log into cells. state = R.NewState(); R.Feed(state, ev) per SessionEvent.
-function R.NewState()
-    return { cells = {}, lastT = {}, lastKill = {}, where = {} }
+-- Caps an archived cell's effective sample weight while preserving its mean and variance (or rate).
+function R.CapCell(c, maxN, maxHours)
+    if type(c) ~= "table" then return c end
+    maxN = maxN or R.ARCHIVE_CAP_N
+    maxHours = maxHours or R.ARCHIVE_CAP_HOURS
+    if c.hours ~= nil then
+        if type(c.hours) == "number" and c.hours > maxHours and maxHours > 0 then
+            local scale = maxHours / c.hours
+            c.count = (c.count or 0) * scale
+            c.hours = maxHours
+        end
+    elseif type(c.n) == "number" and c.n > maxN and maxN > 0 then
+        local scale = maxN / c.n
+        c.m2 = (c.m2 or 0) * scale
+        c.n = maxN
+    end
+    return c
+end
+
+-- A saved cell is usable only when its counters are numbers. Missing or non-numeric n is
+-- repaired to 0 when the mean is still a number (the cell then counts as empty); otherwise
+-- the cell is dropped. Negative or non-finite n is repaired the same way. A missing m2 is
+-- repaired to 0. Death cells need numeric hours.
+local function repairCell(c)
+    if type(c) ~= "table" then return nil end
+    local copy = {}
+    for fk, fv in pairs(c) do copy[fk] = fv end
+    if copy.hours ~= nil or copy.count ~= nil then
+        local hours = tonumber(copy.hours)
+        if not hours then return nil end
+        copy.hours = hours
+        copy.count = tonumber(copy.count) or 0
+        if copy.n ~= nil then
+            copy.n = finite(copy.n)
+            if copy.n and copy.n < 0 then copy.n = 0 end
+        end
+        if copy.m2 ~= nil then copy.m2 = tonumber(copy.m2) end
+        if copy.mean ~= nil then copy.mean = tonumber(copy.mean) end
+        return copy
+    end
+    local n = finite(copy.n)
+    local mean = finite(copy.mean)
+    if not mean then return nil end
+    copy.mean = mean
+    copy.n = (n and n >= 0) and n or 0
+    local m2 = finite(copy.m2)
+    copy.m2 = (copy.n > 0 and m2 and m2 >= 0) and m2 or 0
+    return copy
+end
+
+function R.CopyCells(src)
+    local out = {}
+    for k, c in pairs(type(src) == "table" and src or {}) do
+        local copy
+        local deathKey = type(k) == "string" and k:sub(1, 7) == "deaths:"
+        if type(c) == "table" and type(k) == "string" and not deathKey and k:find(":", 1, true)
+           and (c.hours ~= nil or c.count ~= nil) then
+            -- Only death cells record hours; a stray hours or count field does not change a kill cell.
+            local clean = {}
+            for fk, fv in pairs(c) do clean[fk] = fv end
+            clean.hours, clean.count = nil, nil
+            copy = repairCell(clean)
+        else
+            copy = repairCell(c)
+        end
+        if copy then
+            if type(copy.key) ~= "string" then copy.key = tostring(k) end
+            out[k] = copy
+        end
+    end
+    return out
+end
+
+-- Folding the play log into cells. state = R.NewState(archivedCells); R.Feed(state, ev) per SessionEvent.
+function R.NewState(archivedCells)
+    return {
+        cells = R.CopyCells(archivedCells),
+        lastT = {},
+        lastKill = {},
+        lastKillMap = {},
+        where = {},
+        dead = {},
+    }
 end
 
 function R.Feed(state, ev)
     if type(ev) ~= "table" or type(ev.t) ~= "number" then return end
     local cells, who = state.cells, ev.char or "?"
+    state.lastKillMap = state.lastKillMap or {}
+    state.dead = state.dead or {}
     local last = state.lastT[who]
     local here = state.where[who]
     if last and here then
@@ -155,22 +252,46 @@ function R.Feed(state, ev)
     end
     local typ = ev.type
     if typ == "kill" then
-        -- Measured by the game edge from combat start or the previous kill (killSeconds). An entry
-        -- without it has no combat time of its own, and the gap from the previous kill would
-        -- include travel, so it is left out.
-        local secs = ev.killSeconds
-        if secs and secs > 0 and secs <= R.KILL_MAX then
+        -- Full kill cycle (combat, recovery, looting, pull-to-pull rest, walking and search), matching
+        -- the full-cycle kill prior in ModelKillSeconds.
+        -- Prefers explicit cycleSeconds recorded by the game edge; for older logs with killSeconds,
+        -- reconstructs the full cycle from consecutive same-map kills within KILL_GAP so bare
+        -- combat slices are never mixed into the full-cycle cell.
+        local curMap = ev.uiMapId or (here and here.uiMapId)
+        local secs = ev.cycleSeconds
+        if not secs and type(ev.killSeconds) == "number" and ev.killSeconds > 0 then
+            local prev = state.lastKill[who]
+            if prev and state.lastKillMap[who] == curMap then
+                local dt = ev.t - prev
+                if dt > 0 and dt <= R.KILL_GAP then secs = dt end
+            end
+        end
+        if type(secs) == "number" and secs > 0 and secs <= R.KILL_MAX then
+            if secs > R.KILL_CAP then secs = R.KILL_CAP end
             R.Add(cells, R.KillKey(ev.mobLevel, ev.level, ev.rank), secs)
         end
         state.lastKill[who] = ev.t
+        state.lastKillMap[who] = curMap
     elseif typ == "death" then
-        R.AddCount(cells, R.DeathKey(ev.uiMapId or (here and here.uiMapId), ev.level or (here and here.level)), 1, 0)
+        -- Deduplicate consecutive death events for the same character until revive/login/logout.
+        if not state.dead[who] then
+            state.dead[who] = true
+            R.AddCount(cells, R.DeathKey(ev.uiMapId or (here and here.uiMapId), ev.level or (here and here.level)), 1, 0)
+        end
         state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
+    elseif typ == "revive" then
+        state.dead[who] = nil
+    elseif typ == "zone" or typ == "turnin" or typ == "accept" or typ == "vendor" then
+        state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
     elseif typ == "login" or typ == "logout" then
         state.lastKill[who] = nil
+        state.lastKillMap[who] = nil
         state.lastT[who] = nil
-    elseif typ == "progress" and type(ev.seconds) == "number" and (ev.count or 0) > 0 then
-        local per = ev.seconds / ev.count
+        state.dead[who] = nil
+    elseif typ == "progress" and type(ev.seconds) == "number" and (tonumber(ev.count) or 0) > 0 then
+        local per = ev.seconds / tonumber(ev.count)
         if per > 0 and ev.seconds <= R.ACTION_MAX then
             for _, key in ipairs(R.ObjectiveKeys(who, ev.uiMapId or (here and here.uiMapId),
                                                  ev.level or (here and here.level), ev.talents, ev.objType, ev.class)) do
@@ -182,8 +303,33 @@ function R.Feed(state, ev)
     end
 end
 
-function R.FromEvents(events)
-    local state = R.NewState()
+function R.FromEvents(events, archivedCells, compactCarry)
+    local state = R.NewState(archivedCells)
+    if type(compactCarry) == "table" then
+        if type(compactCarry.lastT) == "table" then
+            for k, v in pairs(compactCarry.lastT) do
+                if type(v) == "number" then state.lastT[k] = v end
+            end
+        end
+        if type(compactCarry.lastKill) == "table" then
+            for k, v in pairs(compactCarry.lastKill) do
+                if type(v) == "number" then state.lastKill[k] = v end
+            end
+        end
+        if type(compactCarry.lastKillMap) == "table" then
+            for k, v in pairs(compactCarry.lastKillMap) do state.lastKillMap[k] = v end
+        end
+        if type(compactCarry.where) == "table" then
+            for k, v in pairs(compactCarry.where) do
+                if type(v) == "table" then
+                    state.where[k] = { uiMapId = tonumber(v.uiMapId), level = tonumber(v.level) }
+                end
+            end
+        end
+        if type(compactCarry.dead) == "table" then
+            for k, v in pairs(compactCarry.dead) do state.dead[k] = v end
+        end
+    end
     for _, ev in ipairs(events or {}) do R.Feed(state, ev) end
     return state
 end
@@ -191,7 +337,12 @@ end
 -- The cells as a sorted list (RateTable.cells).
 function R.List(cells)
     local list = {}
-    for _, c in pairs(cells or {}) do list[#list + 1] = c end
+    for k, c in pairs(cells or {}) do
+        if type(c) == "table" then
+            if type(c.key) ~= "string" then c.key = tostring(k) end
+            list[#list + 1] = c
+        end
+    end
     table.sort(list, function(a, b) return a.key < b.key end)
     return list
 end

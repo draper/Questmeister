@@ -37,8 +37,8 @@ do
             if not requests[name] then answersOk = false end
         end
     end
-    ok(#Events.list == 86, "catalog lists 86 events (" .. #Events.list .. ")")
-    ok(upper == 35 and lower == 51, "35 Presentation-Logic and 51 Logic-Data events")
+    ok(#Events.list == 87, "catalog lists 87 events (" .. #Events.list .. ")")
+    ok(upper == 35 and lower == 52, "35 Presentation-Logic and 52 Logic-Data events")
     ok(shapesOk, "every event has a valid type and neighbouring layers")
     ok(answersOk, "every result answers at least one request, and only requests")
     ok(Events.byName.QuestSelected.answers[1] == "QuestSelect", "QuestSelected answers QuestSelect")

@@ -266,6 +266,17 @@ G.api = {
         for i, o in ipairs(objs) do need[i] = type(o) == "table" and num(o.numRequired) or nil end
         return need
     end,
+    -- Objective types of any quest the client knows, in the log or not.
+    objectiveTypes = function(id)
+        local objs = C_QuestLog and safe(C_QuestLog.GetQuestObjectives, id)
+        if type(objs) ~= "table" or #objs == 0 then return nil end
+        local types = {}
+        for i, o in ipairs(objs) do
+            local t = type(o) == "table" and str(o.type) or nil
+            if t and t ~= "" then types[i] = t end
+        end
+        return types
+    end,
 }
 
 -- Mobs: level and rank by GUID, from target, mouseover and nameplates.
@@ -308,7 +319,7 @@ end
 -- One kill, logged at once. source is "party" (our own killing blow, with the mob's GUID) or
 -- "line" (the kill XP chat line, with the mob's name). The same kill seen by both sources is
 -- logged once: the second source only fills in what the first did not know.
-local function killed(source, guid, name)
+local function killed(source, guid, name, isPet)
     local now = G.Now()
     local k = G.lastKill
     if k and G.lastKillAt and now - G.lastKillAt <= G.XP_LAG and G.lastKillSource ~= source
@@ -324,8 +335,14 @@ local function killed(source, guid, name)
     end
     local info = guid and units[guid] or {}
     local mobId = guid and npcOf(guid)
+    local curMap = G.ZoneMap()
+    local cyc
+    if G.lastKillAt and G.lastKillMap == curMap then
+        local dt = now - G.lastKillAt
+        if dt > 0 and dt <= G.KILL_GAP then cyc = math.floor(dt * 100 + 0.5) / 100 end
+    end
     local ev = { mobId = mobId, mobLevel = info.level or (mobId and mobLevelOf(mobId)), rank = info.rank,
-                 killSeconds = killSeconds(now), uiMapId = G.ZoneMap() }
+                 killSeconds = killSeconds(now), cycleSeconds = cyc, uiMapId = curMap, pet = isPet and true or nil }
     if not guid and name then
         local seen = names[name]
         if seen and now - seen.at <= G.NAME_LAG then
@@ -342,7 +359,7 @@ local function killed(source, guid, name)
         G.pendingXp = nil
     end
     event("kill", ev)
-    G.lastKill, G.lastKillAt, G.lastKillSource = ev, now, source
+    G.lastKill, G.lastKillAt, G.lastKillMap, G.lastKillSource = ev, now, curMap, source
     G.kills = (G.kills or 0) + 1
     return record(ev)
 end
@@ -351,13 +368,15 @@ local function partyKill(attackerGUID, targetGUID)
     local attacker, target = str(attackerGUID), str(targetGUID)
     if not attacker or not target then return end
     if not string.match(target, "^Creature") then return end
+    local isPet = false
     if attacker ~= G.playerGuid then
-        -- A pet's killing blow: its XP line right after is not counted as our kill.
-        if attacker == str(safe(UnitGUID, "pet")) then G.petKillAt = G.Now() end
-        return
+        if attacker ~= str(safe(UnitGUID, "pet")) then return end
+        isPet = true
+        G.petKillAt = G.Now()
     end
-    if str(safe(UnitGUID, "target")) == target then remember("target") end
-    killed("party", target)
+    if str(safe(UnitGUID, "target")) == target then remember("target")
+    elseif isPet and str(safe(UnitGUID, "pettarget")) == target then remember("pettarget") end
+    killed("party", target, nil, isPet)
 end
 
 -- The kill XP chat line, matched against the client's own format strings (COMBATLOG_XPGAIN_*),
@@ -436,12 +455,23 @@ local function xpUpdate()
     if gain < 0 and prevMax then gain = prevMax - prev + cur end
     if gain <= 0 then return end
     local now = G.Now()
+    -- Flush any expired pending XP that was never claimed by a kill.
+    if G.pendingXp and now - G.pendingXp.at > G.XP_LAG then
+        local px = G.pendingXp
+        G.pendingXp = nil
+        record(event("xp", { amount = px.amount, source = "other", rested = px.rested, uiMapId = px.uiMapId }))
+    end
     local restedPart = prevPool and math.max(0, math.min(gain, prevPool - pool)) or nil
+    local spotMap = (G.Spot() or {}).uiMapId or G.ZoneMap()
     local x = { amount = gain, source = "other", level = G.Level() or 1, rested = restedPart,
-                uiMapId = (G.Spot() or {}).uiMapId }
+                uiMapId = spotMap }
+    local held = false
     if G.turnedAt and now - G.turnedAt <= G.XP_LAG then
         x.source, x.questId = "quest", G.turnedId
         G.turnedAt = nil
+    elseif G.exploreXpAt and now - G.exploreXpAt <= G.XP_LAG then
+        x.source = "explore"
+        G.exploreXpAt = nil
     else
         local k = G.lastKill
         if k and G.lastKillAt and now - G.lastKillAt <= G.XP_LAG and not k.xp then
@@ -449,10 +479,23 @@ local function xpUpdate()
             k.xp, k.rested = gain, restedPart
             x.mobId, x.mobLevel, x.rank = k.mobId, k.mobLevel, k.rank
         elseif G.turnedAt == nil and (G.inCombat or (G.combatEndAt and now - G.combatEndAt <= G.AFTER_COMBAT)) then
-            G.pendingXp = { amount = gain, rested = restedPart, at = now }
+            G.pendingXp = { amount = gain, rested = restedPart, at = now, uiMapId = spotMap }
+            held = true
         end
     end
+    if not held and x.source ~= "quest" and x.source ~= "kill" then
+        record(event("xp", { amount = gain, source = x.source, rested = restedPart, uiMapId = spotMap }))
+    end
     QM.Data.Port.Xp(x)
+end
+
+local function systemMsg(text)
+    text = str(text)
+    if not text then return end
+    local pat = patternOf(rawget(_G, "ERR_ZONE_EXPLORED_XP"))
+    if (pat and string.match(text, pat)) or string.find(string.lower(text), "discovered ", 1, true) then
+        G.exploreXpAt = G.Now()
+    end
 end
 
 -- Rested pool moves outside kills (resting, or a level-up).
@@ -484,9 +527,11 @@ end
 -- Vendor: money gained while a merchant is open, logged once when it closes.
 local function moneyNow() return num(safe(GetMoney)) end
 local function merchantShow()
+    G.lastKillAt, G.lastKillMap = nil, nil
     G.merchant = { money = moneyNow(), slots = freeBagSlots() }
 end
 local function merchantClosed()
+    G.lastKillAt, G.lastKillMap = nil, nil
     local m = G.merchant
     G.merchant = nil
     if not m or not m.money then return end
@@ -528,6 +573,16 @@ local function readProgress()
             end
             if v and (b == nil or v > b) then best[i] = v end
         end
+        G.doneSeen = G.doneSeen or {}
+        if row.isComplete == true and not G.doneSeen[qid] then
+            G.doneSeen[qid] = true
+            if not first then
+                local logged = G.OpenElapsed(qid, now)
+                record(event("complete", { questId = qid, uiMapId = G.ZoneMap(), loggedInSeconds = logged }))
+            end
+        elseif row.isComplete ~= true then
+            G.doneSeen[qid] = nil
+        end
     end
 end
 
@@ -541,11 +596,13 @@ end
 -- Turn-in: logged after QuestTimes has written its sample, so the quest's share time comes along.
 local function turnedIn(qid, xp)
     G.turnedAt, G.turnedId = G.Now(), qid
+    G.lastKillAt, G.lastKillMap = nil, nil
     G.recent = G.recent or {}
     G.recent[qid] = G.turnedAt
     if G.best then G.best[qid] = nil end
     if G.lastAction then G.lastAction[qid] = nil end
-    local ev = event("turnin", { questId = qid, xp = num(xp) })
+    local loggedSec = G.CloseOpenQuest(qid, G.turnedAt)
+    local ev = event("turnin", { questId = qid, xp = num(xp), loggedInSeconds = loggedSec })
     local Own = QM.Data.Own
     local facts = Own and Own.Facts(qid)
     if facts then ev.objType, ev.objCount = Own.MainType(facts.objectives) end
@@ -572,6 +629,8 @@ local function removed(qid)
         local t = G.recent and G.recent[qid]
         if t and G.Now() - t < 10 then return end
         if G.best then G.best[qid] = nil end
+        if G.doneSeen then G.doneSeen[qid] = nil end
+        G.CloseOpenQuest(qid)
         local store = QM.Data.Port.env and QM.Data.Port.env.store
         QM.Data.History.Abandon(store, G.Char(), qid)
         record(event("abandon", { questId = qid }))
@@ -580,10 +639,154 @@ local function removed(qid)
     if sched then sched.after(G.REMOVE_WAIT, function() pcall(finish) end) else finish() end
 end
 
+local SPEED_AURA_BY_ID = {
+    [5118] = "cheetah", [13159] = "pack", [2645] = "wolf",
+    [2983] = "sprint", [8696] = "sprint", [11305] = "sprint",
+    [783] = "travel", [40120] = "cheetah",
+}
+local SPEED_AURA_BY_NAME = {
+    ["aspect of the cheetah"] = "cheetah",
+    ["aspect of the pack"] = "pack",
+    ["ghost wolf"] = "wolf",
+    ["travel form"] = "travel",
+    ["sprint"] = "sprint",
+}
+
+-- Logged-in play clock per character (advances only while logged in, never across offline gaps).
+function G.PlayClock(now)
+    now = now or G.Now()
+    local store = QM.Data.Port.env and QM.Data.Port.env.store
+    local char = G.Char()
+    if type(store) ~= "table" or not char then return 0 end
+    store.playClock = type(store.playClock) == "table" and store.playClock or {}
+    local cur = tonumber(store.playClock[char]) or 0
+    if G.playClockAt and now > G.playClockAt then
+        cur = cur + (now - G.playClockAt)
+        store.playClock[char] = math.floor(cur * 100 + 0.5) / 100
+    end
+    G.playClockAt = now
+    return store.playClock[char] or cur
+end
+
+function G.MarkOpenQuest(qid, now)
+    local store = QM.Data.Port.env and QM.Data.Port.env.store
+    local char = G.Char()
+    if type(store) ~= "table" or not char or not qid then return end
+    store.openQuests = type(store.openQuests) == "table" and store.openQuests or {}
+    store.openQuests[char] = type(store.openQuests[char]) == "table" and store.openQuests[char] or {}
+    store.openQuests[char][qid] = { acceptedPlay = G.PlayClock(now), acceptedAt = now or G.Now() }
+end
+
+function G.OpenElapsed(qid, now)
+    local store = QM.Data.Port.env and QM.Data.Port.env.store
+    local char = G.Char()
+    local open = type(store) == "table" and type(store.openQuests) == "table"
+                 and type(store.openQuests[char]) == "table" and store.openQuests[char][qid]
+    if type(open) ~= "table" or type(open.acceptedPlay) ~= "number" then return nil end
+    local elapsed = G.PlayClock(now) - open.acceptedPlay
+    if elapsed < 0 then elapsed = 0 end
+    return math.floor(elapsed * 100 + 0.5) / 100
+end
+
+function G.CloseOpenQuest(qid, now)
+    local elapsed = G.OpenElapsed(qid, now)
+    local store = QM.Data.Port.env and QM.Data.Port.env.store
+    local char = G.Char()
+    if type(store) == "table" and type(store.openQuests) == "table" and type(store.openQuests[char]) == "table" then
+        store.openQuests[char][qid] = nil
+    end
+    return elapsed
+end
+
+-- Movement form from read-only client state: ghost, flight, transport (boat/zeppelin), mount,
+-- speed aura (cheetah/pack/wolf/travel/sprint), or walk.
+-- Scans helpful player auras once per UNIT_AURA / mount change and caches the movement form
+-- so the 5-second position ticker stays O(1).
+function G.RefreshMoveAura()
+    local found
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local a = safe(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if type(a) ~= "table" then break end
+            local id = num(a.spellId)
+            local name = str(a.name)
+            local code = (id and SPEED_AURA_BY_ID[id]) or (name and SPEED_AURA_BY_NAME[string.lower(name)])
+            if code then found = code break end
+        end
+    elseif type(UnitBuff) == "function" then
+        for i = 1, 40 do
+            local name, _, _, _, _, _, _, _, _, spellId = safe(UnitBuff, "player", i)
+            if not name then break end
+            local id = num(spellId)
+            local sname = str(name)
+            local code = (id and SPEED_AURA_BY_ID[id]) or (sname and SPEED_AURA_BY_NAME[string.lower(sname)])
+            if code then found = code break end
+        end
+    end
+    G.cachedAuraForm = found
+    return found
+end
+
+function G.MoveForm()
+    if safe(UnitIsGhost, "player") == true or safe(UnitIsDeadOrGhost, "player") == true then
+        return "ghost"
+    end
+    if safe(UnitOnTaxi, "player") == true then
+        return "flight"
+    end
+    if safe(UnitInVehicle, "player") == true then
+        return "transport"
+    end
+    if safe(IsMounted) == true then
+        return "mount"
+    end
+    if G.cachedAuraForm then
+        return G.cachedAuraForm
+    end
+    local speed = num(safe(GetUnitSpeed, "player"))
+    if speed and speed > 14 then
+        return "transport"
+    end
+    return "walk"
+end
+
+local function collectLootQuestItems()
+    local n = num(safe(GetNumLootItems)) or 0
+    if n <= 0 then return nil end
+    local ids, seen = {}, {}
+    for i = 1, n do
+        local _, _, _, _, _, _, isQuestItem, questId = safe(GetLootSlotInfo, i)
+        if isQuestItem or (type(questId) == "number" and questId > 0) then
+            local link = str(safe(GetLootSlotLink, i))
+            local itemId = link and tonumber(string.match(link, "item:(%d+)"))
+            if itemId and not seen[itemId] then
+                seen[itemId] = true
+                ids[#ids + 1] = itemId
+            end
+        end
+    end
+    return #ids > 0 and ids or nil
+end
+
+local function lootOpened()
+    G.lootAt = G.Now()
+    G.lootItems = collectLootQuestItems()
+end
+
+local function lootClosed()
+    if not G.lootAt then return end
+    local secs = math.floor(math.max(0, G.Now() - G.lootAt) * 100 + 0.5) / 100
+    local items = G.lootItems
+    G.lootAt, G.lootItems = nil, nil
+    record(event("loot", { seconds = secs, uiMapId = G.ZoneMap(), items = items }))
+end
+
 local function samplePosition()
+    G.PlayClock()
     local s = G.Spot()
     if not s or not s.x then return end
-    local ev = { type = "pos", t = G.Now(), char = G.Char(), uiMapId = s.uiMapId, x = s.x, y = s.y }
+    local ev = { type = "pos", t = G.Now(), char = G.Char(), uiMapId = s.uiMapId, x = s.x, y = s.y,
+                 form = G.MoveForm() }
     if QM.Data.History.KeepPosition(G.lastPos, ev) then
         G.lastPos = ev
         record(ev)
@@ -598,6 +801,7 @@ local function zoneCheck()
     local first = G.zoneMap == nil
     G.zoneMap = map
     if first then return end
+    G.lastKillAt, G.lastKillMap = nil, nil
     local Own = QM.Data.Own
     local range = Own and Own.ZoneRange(map)
     record(event("zone", { uiMapId = map, zone = str(safe(GetRealZoneText)), zoneMin = range and range.min,
@@ -654,6 +858,7 @@ local function loginEntry(isLogin, isReload)
         for i, o in ipairs(type(row.objectives) == "table" and row.objectives or {}) do p[i] = num(o.have) or false end
         quests[#quests + 1] = { id = row.questID, p = p, done = row.isComplete == true or nil }
     end
+    G.playClockAt = G.Now()
     G.xp, G.xpMax, G.pool = num(safe(UnitXP, "player")), num(safe(UnitXPMax, "player")), num(safe(GetXPExhaustion)) or 0
     G.loggedPool = G.pool
     record(event("login", { xpNow = G.xp, xpMax = G.xpMax, pool = G.pool, quests = quests,
@@ -760,17 +965,27 @@ local handlers = {
     PLAYER_LOGIN = login,
     PLAYER_ENTERING_WORLD = function(isLogin, isReload)
         if not G.started then login() end
+        if G.deadAt and not safe(UnitIsDeadOrGhost, "player") then G.deadAt = nil end
         loginEntry(isLogin == true, isReload == true)
         zoneCheck()
         if G.started then pcall(G.RefreshTaxi) end
         if G.started then pcall(G.RefreshFaction) end
+        pcall(G.RefreshMoveAura)
     end,
-    PLAYER_LOGOUT = function() if G.started then record(event("logout")) end end,
+    PLAYER_LOGOUT = function()
+        if G.started then
+            G.PlayClock()
+            G.playClockAt = nil
+            G.lastKillAt, G.lastKillMap = nil, nil
+            record(event("logout"))
+        end
+    end,
     ADDON_ACTION_BLOCKED = function(addon, func) actionBlocked("ADDON_ACTION_BLOCKED", addon, func) end,
     ADDON_ACTION_FORBIDDEN = function(addon, func) actionBlocked("ADDON_ACTION_FORBIDDEN", addon, func) end,
     PLAYER_DEAD = function()
+        if G.deadAt then return end
         G.deadAt = G.Now()
-        G.lastKillAt = nil
+        G.lastKillAt, G.lastKillMap = nil, nil
         record(event("death"))
     end,
     PLAYER_ALIVE = function()
@@ -789,6 +1004,9 @@ local handlers = {
     end,
     PARTY_KILL = partyKill,
     CHAT_MSG_COMBAT_XP_GAIN = xpLine,
+    CHAT_MSG_SYSTEM = systemMsg,
+    LOOT_OPENED = lootOpened,
+    LOOT_CLOSED = lootClosed,
     PLAYER_XP_UPDATE = xpUpdate,
     UPDATE_EXHAUSTION = restedUpdate,
     PLAYER_LEVEL_UP = function(level)
@@ -799,14 +1017,19 @@ local handlers = {
     MERCHANT_SHOW = merchantShow,
     MERCHANT_CLOSED = merchantClosed,
     CHARACTER_POINTS_CHANGED = function() pcall(G.RefreshStamps) end,
+    UNIT_AURA = function(unit) if unit == "player" then pcall(G.RefreshMoveAura) end end,
+    PLAYER_MOUNT_DISPLAY_CHANGED = function() pcall(G.RefreshMoveAura) end,
     QUEST_ACCEPTED = function(a, b)
         local qid = num(b) or num(a)
         if not qid then return end
         local store = QM.Data.Port.env and QM.Data.Port.env.store
         QM.Data.History.Unabandon(store, G.Char(), qid)
+        local now = G.Now()
         G.lastAction = G.lastAction or {}
-        G.lastAction[qid] = G.Now()
-        record(event("accept", { questId = qid }))
+        G.lastAction[qid] = now
+        G.MarkOpenQuest(qid, now)
+        G.lastKillAt, G.lastKillMap = nil, nil
+        record(event("accept", { questId = qid, loggedInSeconds = 0 }))
     end,
     QUEST_LOG_UPDATE = logUpdate,
     QUEST_TURNED_IN = function(qid, xp)

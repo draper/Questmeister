@@ -92,6 +92,7 @@ local rows = {
     { "ZoneEntered",            "notification", "Data",         "Logic",        "SessionEvent" },
     { "XpGained",               "notification", "Data",         "Logic",        "XpGain" },
     { "TravelLegSave",          "request",      "Logic",        "Data",         "TravelLeg" },
+    { "PlanTelemetrySave",      "request",      "Logic",        "Data",         "PlanTelemetry" },
     -- Audit log: prediction against outcome, stored per character (measurement only).
     { "AuditSave",              "request",      "Logic",        "Data",         "AuditStore" },
     { "AuditRead",              "request",      "Logic",        "Data",         nil },

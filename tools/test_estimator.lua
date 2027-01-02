@@ -94,7 +94,7 @@ local qKill = W.Quest(w, { level = 20, xp = 1200, giver = npc, objectives = { { 
 local slow = W.Cells("char:1", 1, 20, 1.5, 20)
 local sBase, sSlow = E.Quest(qKill, ctx()), E.Quest(qKill, ctx({ cells = Lr.Cells(slow) }))
 ok(near(sSlow.xp.total, sBase.xp.total) and sSlow.minutes.total > sBase.minutes.total, "calibration moves time only")
-ok(sSlow.speeds.tier == "T1" and sBase.speeds.tier == "T5", "measured cells used when filled, the model otherwise")
+ok(sSlow.speeds.tier == "T3" and sBase.speeds.tier == "T5", "measured cells used when filled, the model otherwise")
 
 -- Chain value at depth 1: lambda * 15 / (15 + leg) * follow-up XP; exclusive branches count once.
 local fu1 = W.Quest(w, { level = 21, xp = 2000, giver = npc, objectives = {} })

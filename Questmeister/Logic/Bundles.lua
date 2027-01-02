@@ -15,7 +15,7 @@ local Bundles = {
     SEEDS = 4,               -- seeds tried for each bundle
     SLICE = 4,               -- bundle scores between slice points
     NEAR = 12,               -- nearest quests tried as additions to a seed
-    GROW = 0.0,              -- an added quest must earn at least this share of the bundle's rate
+    GROW = 1.0,              -- add a quest only if it does not lower the bundle rate
     IMPROVE_STEPS = 200,     -- bounded improvement (swaps) per plan
     EXPLORE = 0.05,          -- exploration margin (7.5)
     SITE_YARDS = 150,        -- spawns this close share a site
@@ -79,17 +79,20 @@ function Bundles.ScoreSet(members, ctx)
     local inSet = {}
     for _, s in ipairs(members) do inSet[s.questId] = true end
 
-    -- Credit ledger: one entry per target; kills are the largest need, not the sum.
-    local ledger, order = {}, {}
+    -- Credit ledger: one entry per target (by real NPC id, or same site + level + area);
+    -- kills are the largest need across and within quests, not the sum.
+    local order = {}
     local extraSec = {}           -- questId -> seconds of work outside the ledger (objects, talks)
     for _, s in ipairs(members) do
         for _, item in ipairs(s.items or {}) do
             if (item.kills or 0) > 0 then
-                local t = ledger[item.target]
+                local t
+                for _, cand in ipairs(order) do
+                    if E.SameTarget(item, cand) then t = cand break end
+                end
                 if not t then
-                    t = { target = item.target, kills = 0, sec = 0, mobLevel = item.mobLevel, elite = item.elite,
+                    t = { target = item.target, targetName = item.targetName, kills = 0, sec = 0, mobLevel = item.mobLevel, elite = item.elite,
                           spawnCount = item.spawnCount, site = item.site, needs = {} }
-                    ledger[item.target] = t
                     order[#order + 1] = t
                 end
                 if item.kills > t.kills then t.kills, t.sec = item.kills, item.secPerKill or 0 end
@@ -167,11 +170,31 @@ function Bundles.ScoreSet(members, ctx)
         local f = s.facts
         local pick = (not s.inLog) and stopFor("pickup", f.giver, s.questId, s.after ~= nil) or nil
         local sites = {}
-        for _, item in ipairs(s.items or {}) do
-            local st = stopFor("site", item.site, s.questId)
+        local function addSite(loc)
+            local st = stopFor("site", loc, s.questId)
             if st then
                 sites[#sites + 1] = st
                 if pick then needs[st] = needs[st] or {} needs[st][#needs[st] + 1] = pick end
+            end
+        end
+        for _, item in ipairs(s.items or {}) do
+            addSite(item.site)
+        end
+        if not s.complete then
+            if type(s.openSites) == "table" and #s.openSites > 0 then
+                for _, loc in ipairs(s.openSites) do addSite(loc) end
+            elseif #sites == 0 and f and type(f.objectives) == "table" then
+                local ref = s.inLog and ctx.position or f.giver or ctx.position
+                local have = ctx.progress and ctx.progress[s.questId]
+                for i, o in ipairs(f.objectives) do
+                    if o.type ~= "reputation" then
+                        local k = tonumber(o.n) or i
+                        local got = have and tonumber(have[k]) or 0
+                        if not (o.count and got >= o.count) then
+                            addSite(E.SiteOf(o, ref))
+                        end
+                    end
+                end
             end
         end
         local turn = stopFor("turnin", f.turnIn, s.questId, s.after ~= nil)
@@ -336,14 +359,25 @@ local function nearPool(seed, pool, ctx)
     return out
 end
 
+local function prereqInBundle(c, members)
+    if type(c.after) ~= "table" or #c.after == 0 then return false end
+    for _, pre in ipairs(c.after) do
+        for _, m in ipairs(members) do
+            if m.questId == pre then return true end
+        end
+    end
+    return false
+end
+
 local function grow(seed, pool, ctx)
     pool = nearPool(seed, pool, ctx)
     local members = { seed }
     local cur = Bundles.Score(members, ctx)
     local horizon = (ctx.rules and ctx.rules.horizonMin) or 60
+    local base = ctx.baseline or 0
     while #members < Bundles.MAX_QUESTS do
         Logic.Pause()
-        local best, bestScore, bestMarg
+        local best, bestScore, bestMarg, bestChain
         for n, c in ipairs(pool) do
             if n % Bundles.SLICE == 0 then Logic.Pause() end
             local taken = false
@@ -352,15 +386,19 @@ local function grow(seed, pool, ctx)
                 local trial = { unpack(members) }
                 trial[#trial + 1] = c
                 local b = Bundles.Score(trial, ctx)
-                local dT = b.minutes - cur.minutes
-                local marg = dT > 0.01 and (b.xp - cur.xp) / dT or math.huge
-                if b.minutes <= horizon and (not bestMarg or marg > bestMarg) then
-                    best, bestScore, bestMarg = c, b, marg
+                local dXp = b.xp - cur.xp
+                if dXp > 0 and b.minutes <= horizon then
+                    local dT = b.minutes - cur.minutes
+                    local marg = dT > 0.01 and dXp / dT or math.huge
+                    local isChain = prereqInBundle(c, members)
+                    if (isChain or marg >= cur.xpPerMin * Bundles.GROW) and b.xpPerMin >= base
+                       and (not bestMarg or marg > bestMarg) then
+                        best, bestScore, bestMarg, bestChain = c, b, marg, isChain
+                    end
                 end
             end
         end
-        if not best or bestMarg < cur.xpPerMin * Bundles.GROW then break end
-        if bestScore.xpPerMin < (ctx.baseline or 0) then break end
+        if not best then break end
         members[#members + 1] = best
         cur = bestScore
     end
@@ -431,7 +469,7 @@ function Bundles.Build(scores, ctx)
         local tried = 0
         for _, seed in ipairs(pool) do
             if tried >= Bundles.SEEDS then break end
-            if not seed.after then
+            if not seed.after and (seed.xp and seed.xp.total or 0) > 0 then
                 tried = tried + 1
                 local b = grow(seed, pool, ctx)
                 if not best or b.xpPerMin > best.xpPerMin then best = b end
@@ -465,6 +503,7 @@ function Bundles.Build(scores, ctx)
     -- cached tables.
     for i, b in ipairs(out) do out[i] = Bundles.Copy(b) end
     if #out >= 2 and out[2].xpPerMin >= out[1].xpPerMin * (1 - Bundles.EXPLORE)
+       and out[2].xpPerMin >= (ctx.baseline or 0)
        and out[2].uncertainty > out[1].uncertainty then
         out[1], out[2] = out[2], out[1]
         out[1].explore = true

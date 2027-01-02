@@ -118,12 +118,18 @@ function Sim.Work(s, id, i)
         local M = ((o.mobLevelMin or f.level) + (o.mobLevelMax or o.mobLevelMin or f.level)) / 2
         local target = o.targetIds[1]
         local density = truth and truth.density[target] or 1
-        local tk = Lr.Action(s.cells, s.who, f.giver and f.giver.uiMapId, L, "monster",
-                             Lr.ModelKillSeconds(M - L, o.elite) + Lr.SEARCH).value
+        local ke = Lr.Kill(s.cells, M - L, o.elite, Lr.SEARCH)
+        local tk = ke.value
         -- True world: the kill itself at the objective's speed, the walk between spawns by density.
-        if truth then tk = (tk - Lr.SEARCH) * speed + Lr.SEARCH / density end
+        if truth then
+            local baseKill = math.max(1, tk - Lr.SEARCH)
+            tk = baseKill * speed + Lr.SEARCH / density
+        end
         local drop = o.type == "item" and (o.trueDrop or E.DROP) or 1
         kills = need / drop
+        if o.type == "item" and o.trophyKills and o.trophyKills > 1 and o.count < o.trophyKills then
+            kills = kills * o.trophyKills / o.count
+        end
         seconds = kills * tk + (o.type == "item" and need * Lr.MODEL_ACTION.item or 0)
         local S = o.spawnCount and o.spawnCount * density
         local before = s.killed[target] or 0

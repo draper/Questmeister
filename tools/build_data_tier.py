@@ -942,7 +942,10 @@ def build_records(caps, overrides, refs=None, xp_map=None):
             r[f] = v or None
         elif f == "giverSpot":
             sp_ov = parse_spot_override(v)
-            if sp_ov:
+            if v == "none":
+                r["giver"] = None
+                r["giverZone"] = None
+            elif sp_ov:
                 r["giver"] = sp_ov
                 r["giverZone"] = sp_ov[0]
         elif f == "turnInSpot":
