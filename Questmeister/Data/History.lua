@@ -148,6 +148,7 @@ function H.Compact(store, drop, rates)
         for i = 1, drop do
             rates.Feed(st, list[i])
         end
+        if type(rates.FlushFarm) == "function" then rates.FlushFarm(st) end
         if type(rates.CapCell) == "function" then
             for _, c in pairs(st.cells) do rates.CapCell(c) end
         end

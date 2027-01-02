@@ -687,19 +687,27 @@ end
 
 -- ------------------------------------------------------------------ mob farming
 
--- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included,
--- times the farming active fraction. The active fraction replaces WAIT_SHARE for farming only.
--- Quest objective time keeps WAIT_SHARE. The rested pool lifts it as in 4.4.
+-- XP per minute farming mobs of level M (6.9): full-cycle kill time, walk and search included.
+-- A character with at least three qualifying farming sessions whose calibration passes uses its
+-- farming active fraction. Everyone else uses WAIT_SHARE. Quest objective time keeps WAIT_SHARE.
+-- The rested pool lifts it as in 4.4.
 function Estimate.FarmRate(M, elite, ctx, o)
     local L = ctx.level
     local search = o and Estimate.SearchSeconds(o) or nil
     local k = Logic.Learn.Kill(ctx.cells, M - L, elite, search)
     -- Same kill-speed source as Estimate.Work and replay: Learn.Kill shrinks a measured cell
     -- toward the full-cycle kill prior by n / (n + KILL_K). With no samples that prior is used unchanged.
-    -- The active fraction is the share of a farming session spent in kill chains.
+    -- Only a character whose calibration passes uses its active fraction. No-data and
+    -- uncalibrated characters use WAIT_SHARE.
     local sec = k.value
-    local frac = Logic.Learn.ActiveFraction(ctx.cells, ctx.who and ctx.who.char)
-    if type(frac) ~= "number" or frac ~= frac or frac <= 0 then frac = Logic.Learn.ACTIVE_PRIOR end
+    local frac = 1 - Estimate.WAIT_SHARE
+    local char = ctx.who and ctx.who.char
+    if type(char) == "string" and char ~= "" then
+        local cal = Logic.Learn.FarmCalibration(ctx.cells, char, Estimate.MobXp)
+        if cal.pass and type(cal.fraction) == "number" and cal.fraction == cal.fraction and cal.fraction > 0 then
+            frac = cal.fraction
+        end
+    end
     sec = sec / frac
     local per = Estimate.MobXp(M, L, elite)
     local rate = per / sec * 60

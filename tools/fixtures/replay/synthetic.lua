@@ -85,7 +85,14 @@ return function(W)
         local w = W.World(83)
         local z = W.Zone(w, 1438, "Thornwood", 9000, 3000, 17, 19)
         W.Fill(w, z, { count = 9, hubs = 2, spawnLo = 3, spawnHi = 6 })
-        return w, { level = 18, pos = W.Spot(z, 0.5, 0.5) }, W.Cells("char:1", 1438, 18, 1.1, 12)
+        -- The simulated true farming rate comes from logged kill-only XP, not from FarmRate.
+        -- Derivation: tools/test_replay.lua.
+        local reference = {
+            smellyXp = 34494, smellySeconds = 9859.54,
+            knoreXp = 20006, knoreSeconds = 5050.22,
+            evenMobXp = 214.5126,
+        }
+        return w, { level = 18, pos = W.Spot(z, 0.5, 0.5), farmReference = reference }, W.Cells("char:1", 1438, 18, 1.1, 12)
     end)
 
     -- Guide favor: invented favor rows on some quests (one guide in use).

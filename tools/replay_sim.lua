@@ -186,12 +186,21 @@ function Sim.Whole(s, id)
     return Sim.TurnIn(s, { id }) or did
 end
 
+-- Independent true farming rate from logged kill-only XP. The two characters are pooled by
+-- farming time and transferred to the simulated player's level by the XP of an even-level mob.
+function Sim.ReferenceFarm(ref, level)
+    local logged = (ref.smellyXp + ref.knoreXp) / (ref.smellySeconds + ref.knoreSeconds) * 60
+    return logged * (5 * level + 45) / ref.evenMobXp
+end
+
 function Sim.Farm(s, spot, minutes, mobLevel)
     if spot then go(s, spot) end
     s.here = nil
     local ctx = { level = s.level, cells = s.cells, rested = 0 }
     local M = mobLevel or (s.level - 1)
-    local base = E.FarmRate(M, false, ctx) * minutes / (s.truth and s.truth.farm or 1)
+    local ref = s.start.state.farmReference
+    local rate = ref and Sim.ReferenceFarm(ref, s.level) or E.FarmRate(M, false, ctx)
+    local base = rate * minutes / (s.truth and s.truth.farm or 1)
     local bonus = math.min(base, s.rested)      -- rested doubles kill XP until the pool runs out
     s.rested = s.rested - bonus
     gain(s, base + bonus)

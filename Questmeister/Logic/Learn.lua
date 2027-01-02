@@ -165,6 +165,53 @@ function Learn.ActiveFraction(cells, char)
     return shrunk, sessions, raw
 end
 
+-- A character uses its active fraction only after at least three qualifying sessions and only
+-- when the per-mob model reproduces its logged kill-only rates within 10%, both inside kill
+-- chains and over whole farming sessions. Otherwise farming uses WAIT_SHARE.
+Learn.ACTIVE_MIN_SESSIONS = 3
+Learn.ACTIVE_TOLERANCE = 0.10
+
+function Learn.FarmCalibration(cells, char, mobXp)
+    local frac, sessions = Learn.ActiveFraction(cells, char)
+    local result = { pass = false, sessions = sessions, fraction = frac }
+    if sessions < Learn.ACTIVE_MIN_SESSIONS or type(mobXp) ~= "function" then return result end
+    local c = farmCell(cells, Learn.FARM_PREFIX .. char)
+    local cal = c and c.cal
+    if type(cal) ~= "table" or type(cal.mobs) ~= "table" then return result end
+    local xp, chainXp = farmNum(cal.xp), farmNum(cal.chainXp)
+    local chain, span = farmNum(c.chain), farmNum(c.span)
+    if not xp or not chainXp or not chain or not span or xp <= 0 or chainXp <= 0 or chain <= 0 or span <= 0 then
+        return result
+    end
+    local keyed = cells
+    if type(cells[Learn.FARM_PREFIX .. char]) ~= "table" then keyed = Learn.Cells(cells) end
+    local inChain, session, secs, weighted = 0, 0, 0, 0
+    for _, m in pairs(cal.mobs) do
+        if type(m) ~= "table" then return result end
+        local level, mob = farmNum(m.level), farmNum(m.mob)
+        local t, w = farmNum(m.secs), farmNum(m.weighted)
+        if not level or not mob or not t or not w or t < 0 or w < 0 then return result end
+        local elite = m.elite == true
+        local k = Learn.Kill(keyed, mob - level, elite)
+        if not k or type(k.value) ~= "number" or k.value <= 0 then return result end
+        local rate = mobXp(mob, level, elite) / k.value * 60
+        inChain = inChain + rate * t
+        session = session + rate * w
+        secs = secs + t
+        weighted = weighted + w
+    end
+    if secs <= 0 or weighted <= 0 then return result end
+    result.loggedInChain = chainXp / chain * 60
+    result.modelInChain = inChain / secs
+    result.logged = xp / span * 60
+    result.model = session / weighted * frac
+    local e1 = result.modelInChain / result.loggedInChain - 1
+    local e2 = result.model / result.logged - 1
+    result.inChainError, result.error = e1, e2
+    result.pass = math.abs(e1) <= Learn.ACTIVE_TOLERANCE + 1e-9 and math.abs(e2) <= Learn.ACTIVE_TOLERANCE + 1e-9
+    return result
+end
+
 function Learn.Kill(cells, gap, elite, search)
     local key = Learn.KillKey(gap, elite)
     local model = Learn.ModelKillSeconds(gap, elite)

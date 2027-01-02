@@ -172,61 +172,121 @@ do
 end
 
 do
-    local cells = {}
     local per = E.MobXp(29, 30, false)
-    local rate, k = E.FarmRate(29, false, { level = 30, cells = cells, rested = 0 })
+    local rate, k = E.FarmRate(29, false, { level = 30, cells = {}, rested = 0 })
     local model = k.value
-    ok(near(rate, per / (model / Lr.ACTIVE_PRIOR) * 60, 1e-6),
-        "no-data FarmRate divides the full-cycle kill time by the pooled active fraction")
-    local withChar = E.FarmRate(29, false, { level = 30, cells = {
+    ok(near(rate, per / (model / (1 - E.WAIT_SHARE)) * 60, 1e-6),
+        "no-data FarmRate divides the full-cycle kill time by 1 - WAIT_SHARE")
+
+    -- A character with stored sessions without calibration data uses WAIT_SHARE.
+    local legacy = E.FarmRate(29, false, { level = 30, cells = {
         ["farmactive:A"] = { key = "farmactive:A", sessions = 3, chain = 50, span = 100 },
     }, rested = 0, who = { char = "A" } })
-    local frac = (3 * 0.5 + 12 * Lr.ACTIVE_PRIOR) / 15
-    ok(near(withChar, per / (model / frac) * 60, 1e-6),
-        "FarmRate uses the character's shrunk active fraction")
-    ok(near(E.WAIT_SHARE, 0.1), "quest objective time keeps WAIT_SHARE")
-end
+    ok(near(legacy, rate, 1e-6), "stored farming totals without calibration data use WAIT_SHARE")
 
-do
-    local function session()
+    -- Each session: 21 kills in two chains, with 48 s between chained kills and 320 s between chains.
+    -- Kills that start a chain count only toward session XP.
+    local function sessions(char, count, xp, startXp, restedScale)
         local ev = {}
-        local last = run(ev, "A", 0, 21, 48)
-        ev[#ev + 1] = { t = last + 5, type = "turnin", char = "A" }
+        local scale = restedScale or 1
+        for j = 1, count do
+            local start = (j - 1) * 2000
+            for i = 0, 20 do
+                local e = kill(start + i * 48 + (i >= 11 and 272 or 0), char)
+                local base = (i == 0 or i == 11) and (startXp or xp) or xp
+                e.xp = base * scale
+                e.rested = base * (scale - 1) * 2
+                ev[#ev + 1] = e
+            end
+            ev[#ev + 1] = { t = start + 20 * 48 + 277, type = "turnin", char = char, xp = 2500 }
+        end
         return ev
     end
-    local function priorOnly(st)
-        local f, n = Lr.ActiveFraction(st.cells, "A")
-        return st.cells["farmactive:A"] == nil and next(st.farmOpen) == nil and n == 0 and near(f, Lr.ACTIVE_PRIOR)
+
+    -- Set the logged XP to reproduce the model exactly at the character's shrunk fraction.
+    local function xpFor(count)
+        local st = R.FromEvents(sessions("A", count, 100))
+        local cell = st.cells["farmactive:A"]
+        local frac = (count * (cell.chain / cell.span) + 12 * Lr.ACTIVE_PRIOR) / (count + 12)
+        local chainModel = E.MobXp(29, 30, false) / Lr.Kill(st.cells, -1, false).value * 60
+        local chainXp = chainModel * (cell.chain / count) / 60
+        local sessionXp = chainModel * frac * (cell.span / count) / 60
+        return chainXp / 19, frac, (sessionXp - chainXp) / 2
     end
-    local store = H.Attach({
-        version = 2, archivedCount = 500, events = session(),
-        archivedCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 3, mean = 40, m2 = 0 } },
-        compactCarry = { lastT = {}, lastKill = {}, lastKillMap = {}, where = {}, dead = {} },
-    })
-    local st = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
-    ok(priorOnly(st) and st.cells["kill:-1:normal"] ~= nil,
-        "a save compacted before farming tracking uses the prior and keeps other rate cells")
-    H.Attach(store)
-    H.Compact(store, 3, R)
-    H.Compact(store, #store.events, R)
-    st = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
-    ok(priorOnly(st) and store.compactCarry.farmLegacy == true,
-        "further compaction of an older compacted save keeps farming at the prior")
-    for _, pack in ipairs({
-        { archivedCount = 10 },
-        { archivedCells = { ["kill:-1:normal"] = { key = "kill:-1:normal", n = 3, mean = 40, m2 = 0 } } },
-        { archivedCount = 10, compactCarry = "bad" },
-    }) do
-        pack.events = session()
-        H.Attach(pack)
-        local loaded = R.FromEvents(pack.events, pack.archivedCells, pack.compactCarry)
-        ok(priorOnly(loaded), "an older compacted save without a farming boundary uses the prior")
+
+    local xp, frac, startXp = xpFor(3)
+    local ev = sessions("A", 3, xp, startXp)
+    local st = R.FromEvents(ev)
+    local cal = Lr.FarmCalibration(st.cells, "A", E.MobXp)
+    ok(cal.sessions == 3 and cal.pass, "a character with three sessions within 10% passes calibration")
+    local c = st.cells["farmactive:A"]
+    ok(c.cal and near(c.cal.xp, 57 * xp + 6 * startXp) and near(c.cal.chainXp, 57 * xp),
+        "calibration counts kill XP only and excludes quest turn-in XP")
+    local withChar, kc = E.FarmRate(29, false, { level = 30, cells = st.cells, rested = 0, who = { char = "A" } })
+    ok(near(withChar, per / (kc.value / frac) * 60, 1e-6),
+        "FarmRate uses the shrunk active fraction of a character that passes calibration")
+    local listed = Lr.FarmCalibration(R.List(st.cells), "A", E.MobXp)
+    ok(listed.pass and near(listed.model, cal.model), "calibration gives the same result from a cell list")
+
+    local xp2, _, start2 = xpFor(2)
+    local two = R.FromEvents(sessions("A", 2, xp2, start2))
+    local one = R.FromEvents(sessions("A", 1, xp, startXp))
+    local function waitRate(cells)
+        local r, kk = E.FarmRate(29, false, { level = 30, cells = cells, rested = 0, who = { char = "A" } })
+        return near(r, per / (kk.value / (1 - E.WAIT_SHARE)) * 60, 1e-6)
     end
-    local fresh = H.Attach({ version = 1, events = session() })
-    H.Attach(fresh)
-    local loaded = R.FromEvents(fresh.events, fresh.archivedCells, fresh.compactCarry)
-    ok(loaded.cells["farmactive:A"] and loaded.cells["farmactive:A"].sessions == 1,
-        "an uncompacted older save still measures its farming sessions")
+    ok(not Lr.FarmCalibration(one.cells, "A", E.MobXp).pass and waitRate(one.cells),
+        "a character with one farming session counts as no-data and uses WAIT_SHARE")
+    ok(not Lr.FarmCalibration(two.cells, "A", E.MobXp).pass and waitRate(two.cells),
+        "a character with two farming sessions uses WAIT_SHARE")
+    local off = R.FromEvents(sessions("A", 3, xp * 1.5, startXp * 1.5))
+    ok(not Lr.FarmCalibration(off.cells, "A", E.MobXp).pass and waitRate(off.cells),
+        "a character whose rate is more than 10% off uses WAIT_SHARE")
+
+    local other = R.FromEvents(sessions("B", 3, xp * 1.5, startXp * 1.5))
+    for k, cell in pairs(other.cells) do
+        if k == "farmactive:B" then st.cells[k] = cell end
+    end
+    local bRate, bKill = E.FarmRate(29, false, { level = 30, cells = st.cells, rested = 0, who = { char = "B" } })
+    ok(near(bRate, per / (bKill.value / (1 - E.WAIT_SHARE)) * 60, 1e-6)
+        and Lr.FarmCalibration(st.cells, "A", E.MobXp).pass,
+        "one character failing calibration does not change another character's result")
+    local anonymous, anonymousKill = E.FarmRate(29, false, { level = 30, cells = st.cells, rested = 0 })
+    ok(near(anonymous, per / (anonymousKill.value / (1 - E.WAIT_SHARE)) * 60, 1e-6),
+        "FarmRate without a character uses WAIT_SHARE")
+
+    local totalXp = 57 * xp + 6 * startXp
+    local rested = R.FromEvents(sessions("A", 3, xp, startXp, 2))
+    ok(near(rested.cells["farmactive:A"].cal.xp, totalXp), "calibration removes the rested bonus from kill XP")
+
+    local delayed = sessions("A", 3, xp, startXp)
+    local live = R.NewState()
+    for _, e in ipairs(delayed) do
+        local saved = e.xp
+        if e.type == "kill" then e.xp = nil end
+        R.Feed(live, e)
+        if e.type == "kill" then e.xp = saved end
+    end
+    ok(near(live.cells["farmactive:A"].cal.xp, totalXp), "kill XP logged after the kill is included in calibration")
+
+    local store = H.Attach({ events = {} })
+    for _, e in ipairs(ev) do store.events[#store.events + 1] = e end
+    H.Compact(store, 30, R)
+    H.Compact(store, 30, R)
+    local rebuilt = R.FromEvents(store.events, store.archivedCells, store.compactCarry)
+    local rc = Lr.FarmCalibration(rebuilt.cells, "A", E.MobXp)
+    ok(rc.pass == cal.pass and near(rc.model, cal.model) and near(rc.logged, cal.logged)
+        and near(rc.modelInChain, cal.modelInChain), "compaction preserves per-mob calibration data")
+
+    for _, bad in ipairs({ "bad", { xp = 0 / 0, chainXp = 1, mobs = {} },
+                           { xp = 100, chainXp = 90, mobs = { x = { level = 30, mob = 29, secs = -1, weighted = 1 } } } }) do
+        local copy = R.CopyCells(st.cells)
+        copy["farmactive:A"].cal = bad
+        local cleaned = R.FromEvents({}, copy)
+        ok(cleaned.cells["farmactive:A"] ~= nil and cleaned.cells["farmactive:A"].cal == nil and waitRate(copy),
+            "corrupt calibration data is dropped and farming uses WAIT_SHARE")
+    end
+    ok(near(E.WAIT_SHARE, 0.1), "quest objective time keeps WAIT_SHARE")
 end
 
 io.write(string.format("RESULT passed=%d failed=%d\n", passed, failed))

@@ -13,6 +13,19 @@ local function ok(cond, name)
     if cond then passed = passed + 1 io.write("PASS ", name, "\n")
     else failed = failed + 1 io.write("FAIL ", name, "\n") end
 end
+-- Contested case: the true farming rate is derived from logged kill-only XP (through Dec 31 2026),
+-- excluding turn-in, exploration and rested bonus XP.
+--   Smelly: 34494 XP over 9859.54 s = 209.9 XP/min
+--   Knore:  20006 XP over 5050.22 s = 237.7 XP/min
+-- With no character data, pool both by farming time:
+--   (34494 + 20006) / (9859.54 + 5050.22) * 60 = 219.32 XP/min.
+-- An even-level mob gives 5 * level + 45 XP. Over the same sessions that value averages 214.51 XP
+-- for these characters (about level 34). At the contested case's level 18 it is 5 * 18 + 45 = 135.
+--   true farming at level 18 = 219.32 * 135 / 214.5126 = 138.02 XP/min.
+-- The perturbed world still applies its own farming factor. The engine plans with its own estimate.
+-- The pooled no-data fraction (212 XP/min at the level 30 hub) fails this case in the perturbed world,
+-- so no-data farming falls back to WAIT_SHARE.
+
 local load = dofile(REPO .. "/tools/layers_load.lua")
 local QM = load(REPO)
 local W = dofile(REPO .. "/tools/optimizer_world.lua")
